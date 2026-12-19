@@ -173,13 +173,13 @@ impl App {
 
     fn create_bar(&mut self, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
         let surface = self.compositor.create_surface(qh);
-        let fractional = self
-            .fractional_manager
-            .as_ref()
-            .map(|m| m.get_fractional_scale(&surface, qh, ScaleData(surface.id())));
-        let viewport = match (&fractional, &self.viewporter) {
-            (Some(_), Some(viewporter)) => Some(viewporter.get_viewport(&surface, qh, Ignore)),
-            _ => None,
+        // Fractional scales need both protocols; without them, integer scales.
+        let (fractional, viewport) = match (&self.fractional_manager, &self.viewporter) {
+            (Some(manager), Some(viewporter)) => (
+                Some(manager.get_fractional_scale(&surface, qh, ScaleData(surface.id()))),
+                Some(viewporter.get_viewport(&surface, qh, Ignore)),
+            ),
+            _ => (None, None),
         };
 
         let layer = self.layer_shell.create_layer_surface(
