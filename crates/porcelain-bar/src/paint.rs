@@ -1,0 +1,562 @@
+//! Drawing the bar's pieces into images with cairo and pango, as niri's title bars do.
+//!
+//! Each piece (a text, an icon, a dot, a glow) is drawn once at the output's scale and kept as
+//! a GPU texture; frames only composite textures.
+
+use anyhow::ensure;
+use cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
+use pango::FontDescription;
+
+use crate::theme::{Color, FONT_FAMILY, GLOW_RADIUS, ICON_SIZE, ICON_STROKE};
+
+/// Converts a logical length to whole physical pixels.
+pub fn px(logical: f64, scale: f64) -> i32 {
+    (logical * scale).round() as i32
+}
+
+fn set_color(cr: &Context, color: Color) {
+    cr.set_source_rgba(
+        color.r.into(),
+        color.g.into(),
+        color.b.into(),
+        color.a.into(),
+    );
+}
+
+fn font(size: f64, scale: f64) -> FontDescription {
+    let mut font = FontDescription::new();
+    font.set_family(FONT_FAMILY);
+    font.set_absolute_size((size * scale).round() * f64::from(pango::SCALE));
+    font
+}
+
+fn layout(cr: &Context, text: &str, size: f64, scale: f64) -> pango::Layout {
+    let layout = pangocairo::functions::create_layout(cr);
+    layout.context().set_round_glyph_positions(false);
+    layout.set_single_paragraph_mode(true);
+    layout.set_font_description(Some(&font(size, scale)));
+    // Tabular digits, so the clock doesn't shift sideways as the minutes change.
+    let attributes = pango::AttrList::new();
+    attributes.insert(pango::AttrFontFeatures::new("tnum"));
+    layout.set_attributes(Some(&attributes));
+    layout.set_text(text);
+    layout
+}
+
+/// A drawn text and where its digits sit, to center it on the bar.
+pub struct Text {
+    pub image: ImageSurface,
+    /// Distance from the image's top to the top of a digit, in physical pixels.
+    pub digit_top: i32,
+    /// Height of a digit (lining figures are as tall as capitals), in physical pixels.
+    pub digit_height: i32,
+}
+
+/// Draws a single line of text in the interface font.
+pub fn text(text: &str, size: f64, scale: f64, color: Color) -> anyhow::Result<Text> {
+    let probe = ImageSurface::create(Format::ARgb32, 1, 1)?;
+    let cr = Context::new(&probe)?;
+
+    // Center on the digits so every text on the bar shares one optical middle.
+    let reference = layout(&cr, "0123456789", size, scale);
+    let (ink, _) = reference.pixel_extents();
+
+    let layout = layout(&cr, text, size, scale);
+    let (width, height) = layout.pixel_size();
+    ensure!(width > 0 && height > 0, "empty text");
+
+    let image = ImageSurface::create(Format::ARgb32, width, height)?;
+    let cr = Context::new(&image)?;
+    set_color(&cr, color);
+    pangocairo::functions::show_layout(&cr, &layout);
+    drop(cr);
+
+    Ok(Text {
+        image,
+        digit_top: ink.y(),
+        digit_height: ink.height(),
+    })
+}
+
+/// A Feather icon (feathericons.com, MIT license).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Icon {
+    Wifi,
+    WifiOff,
+    Volume,
+    Volume1,
+    Volume2,
+    VolumeX,
+    Battery,
+    BatteryCharging,
+    Bell,
+}
+
+/// Draws an icon into a square image `ICON_SIZE` logical pixels wide.
+///
+/// `fill` fills the battery's body to that fraction, as in the prototype.
+pub fn icon(
+    icon: Icon,
+    scale: f64,
+    color: Color,
+    fill: Option<f64>,
+) -> anyhow::Result<ImageSurface> {
+    let size = px(ICON_SIZE, scale).max(1);
+    let image = ImageSurface::create(Format::ARgb32, size, size)?;
+    let cr = Context::new(&image)?;
+    let pen = Pen::new(&cr, size, scale);
+
+    set_color(&cr, color);
+    cr.set_line_width(pen.stroke);
+    cr.set_line_cap(LineCap::Round);
+    cr.set_line_join(LineJoin::Round);
+    draw_feather(&pen, icon);
+    cr.stroke()?;
+
+    if let (Icon::Battery, Some(fill)) = (icon, fill) {
+        // Inside the body, with a one-stroke gap to the outline.
+        let (left, top) = pen.point(1., 6.);
+        let (right, bottom) = pen.point(19., 18.);
+        let inset = pen.stroke * 1.5;
+        let (x0, y0, x1, y1) = (left + inset, top + inset, right - inset, bottom - inset);
+        let width = ((x1 - x0) * fill.clamp(0., 1.)).round();
+        if width > 0. && y1 > y0 {
+            cr.rectangle(x0, y0, width, y1 - y0);
+            cr.fill()?;
+        }
+    }
+
+    drop(cr);
+    Ok(image)
+}
+
+/// The workspace indicator: a pill for the active workspace, a dot for the others.
+pub fn dot(width: f64, height: f64, scale: f64, color: Color) -> anyhow::Result<ImageSurface> {
+    let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
+    let image = ImageSurface::create(Format::ARgb32, w, h)?;
+    let cr = Context::new(&image)?;
+    rounded_rect(&cr, 0., 0., f64::from(w), f64::from(h), f64::from(h) / 2.);
+    set_color(&cr, color);
+    cr.fill()?;
+    drop(cr);
+    Ok(image)
+}
+
+/// A soft glow around a dot: the shape a little larger, blurred. The image is larger than the
+/// dot by `glow_margin` on every side.
+pub fn dot_glow(width: f64, height: f64, scale: f64, color: Color) -> anyhow::Result<ImageSurface> {
+    let margin = glow_margin(scale);
+    let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
+    let mut image = ImageSurface::create(Format::ARgb32, w + 2 * margin, h + 2 * margin)?;
+    {
+        let cr = Context::new(&image)?;
+        let grow = scale;
+        let (x, y) = (f64::from(margin) - grow, f64::from(margin) - grow);
+        let (gw, gh) = (f64::from(w) + 2. * grow, f64::from(h) + 2. * grow);
+        rounded_rect(&cr, x, y, gw, gh, gh / 2.);
+        set_color(&cr, color);
+        cr.fill()?;
+    }
+    blur(&mut image, (GLOW_RADIUS * scale).round().max(1.) as usize)?;
+    Ok(image)
+}
+
+/// How far a glow image reaches past its shape, in physical pixels.
+pub fn glow_margin(scale: f64) -> i32 {
+    px(GLOW_RADIUS * 2., scale)
+}
+
+fn rounded_rect(cr: &Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    use std::f64::consts::PI;
+    let r = r.min(w / 2.).min(h / 2.);
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -PI / 2., 0.);
+    cr.arc(x + w - r, y + h - r, r, 0., PI / 2.);
+    cr.arc(x + r, y + h - r, r, PI / 2., PI);
+    cr.arc(x + r, y + r, r, PI, 3. * PI / 2.);
+    cr.close_path();
+}
+
+/// Blurs an image in place, close to a Gaussian blur of `radius` (three box blurs), the same
+/// glow as niri's title bars.
+fn blur(image: &mut ImageSurface, radius: usize) -> anyhow::Result<()> {
+    image.flush();
+    let width = image.width() as usize;
+    let height = image.height() as usize;
+    let stride = image.stride() as usize;
+    let mut data = image.data()?;
+
+    let box_radius = (radius / 2).max(1);
+    let mut line = Vec::new();
+    for _ in 0..3 {
+        for y in 0..height {
+            line.clear();
+            line.extend((0..width).map(|x| y * stride + x * 4));
+            box_blur_line(&mut data, &line, box_radius);
+        }
+        for x in 0..width {
+            line.clear();
+            line.extend((0..height).map(|y| y * stride + x * 4));
+            box_blur_line(&mut data, &line, box_radius);
+        }
+    }
+    Ok(())
+}
+
+/// Box-blurs the pixels at `offsets` (one row or column), every channel; outside is clear.
+fn box_blur_line(data: &mut [u8], offsets: &[usize], radius: usize) {
+    let len = offsets.len();
+    let window = (2 * radius + 1) as u32;
+    let source: Vec<[u8; 4]> = offsets
+        .iter()
+        .map(|&o| [data[o], data[o + 1], data[o + 2], data[o + 3]])
+        .collect();
+
+    let mut sum = [0u32; 4];
+    for pixel in source.iter().take(radius.min(len)) {
+        for c in 0..4 {
+            sum[c] += u32::from(pixel[c]);
+        }
+    }
+    for (i, &offset) in offsets.iter().enumerate() {
+        if i + radius < len {
+            for c in 0..4 {
+                sum[c] += u32::from(source[i + radius][c]);
+            }
+        }
+        if i > radius {
+            for c in 0..4 {
+                sum[c] -= u32::from(source[i - radius - 1][c]);
+            }
+        }
+        for c in 0..4 {
+            data[offset + c] = ((sum[c] + window / 2) / window) as u8;
+        }
+    }
+}
+
+/// Draws on the 24-unit Feather grid, mapped onto pixels so thin lines stay crisp.
+///
+/// The grid's center (12, 12) lands on a pixel center for an odd stroke width (a pixel edge
+/// for an even one), and every line end and arc end snaps to that same kind of position, so
+/// straight lines cover whole pixels and mirrored shapes stay mirrored.
+struct Pen<'a> {
+    cr: &'a Context,
+    /// Physical pixels per grid unit.
+    unit: f64,
+    center: f64,
+    stroke: f64,
+}
+
+impl<'a> Pen<'a> {
+    fn new(cr: &'a Context, size: i32, scale: f64) -> Self {
+        let stroke = (ICON_STROKE * scale).round().max(1.);
+        let odd = stroke % 2. == 1.;
+        let center = if odd {
+            (f64::from(size) / 2.).floor() + 0.5
+        } else {
+            (f64::from(size) / 2.).round()
+        };
+        Self {
+            cr,
+            unit: f64::from(size) / 24.,
+            center,
+            stroke,
+        }
+    }
+
+    fn snap(&self, v: f64) -> f64 {
+        if self.stroke % 2. == 1. {
+            (v - 0.5).round() + 0.5
+        } else {
+            v.round()
+        }
+    }
+
+    /// A grid point in pixels, snapped.
+    fn point(&self, x: f64, y: f64) -> (f64, f64) {
+        (
+            self.snap(self.center + (x - 12.) * self.unit),
+            self.snap(self.center + (y - 12.) * self.unit),
+        )
+    }
+
+    /// A grid point in pixels, not snapped (curve control points).
+    fn raw(&self, x: f64, y: f64) -> (f64, f64) {
+        (
+            self.center + (x - 12.) * self.unit,
+            self.center + (y - 12.) * self.unit,
+        )
+    }
+
+    fn move_to(&self, x: f64, y: f64) {
+        let (x, y) = self.point(x, y);
+        self.cr.move_to(x, y);
+    }
+
+    fn line_to(&self, x: f64, y: f64) {
+        let (x, y) = self.point(x, y);
+        self.cr.line_to(x, y);
+    }
+
+    fn line(&self, x1: f64, y1: f64, x2: f64, y2: f64) {
+        self.move_to(x1, y1);
+        self.line_to(x2, y2);
+    }
+
+    fn polyline(&self, points: &[(f64, f64)]) {
+        let mut iter = points.iter();
+        if let Some(&(x, y)) = iter.next() {
+            self.move_to(x, y);
+        }
+        for &(x, y) in iter {
+            self.line_to(x, y);
+        }
+    }
+
+    fn curve_to(&self, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) {
+        let (x1, y1) = self.raw(x1, y1);
+        let (x2, y2) = self.raw(x2, y2);
+        let (x, y) = self.point(x, y);
+        self.cr.curve_to(x1, y1, x2, y2, x, y);
+    }
+
+    /// An SVG circular arc (`A r r 0 large sweep x y`) from the current point.
+    fn arc_to(&self, r: f64, large: bool, sweep: bool, x: f64, y: f64) {
+        let Some((x1, y1)) = self.cr.current_point().ok() else {
+            return;
+        };
+        let (x2, y2) = self.point(x, y);
+        svg_arc(self.cr, (x1, y1), (x2, y2), r * self.unit, large, sweep);
+    }
+
+    fn rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
+        let (x0, y0) = self.point(x, y);
+        let (x1, y1) = self.point(x + w, y + h);
+        rounded_rect(self.cr, x0, y0, x1 - x0, y1 - y0, r * self.unit);
+    }
+
+    /// A round dot (Feather's zero-length line with round caps).
+    fn dot(&self, x: f64, y: f64) {
+        let (x, y) = self.point(x, y);
+        self.cr.move_to(x, y);
+        self.cr.line_to(x + 0.01, y);
+    }
+}
+
+/// Adds an SVG endpoint-parameterized circular arc to the path (SVG 1.1, F.6.5).
+fn svg_arc(cr: &Context, p1: (f64, f64), p2: (f64, f64), r: f64, large: bool, sweep: bool) {
+    let hx = (p1.0 - p2.0) / 2.;
+    let hy = (p1.1 - p2.1) / 2.;
+    let d2 = hx * hx + hy * hy;
+    if d2 == 0. {
+        return;
+    }
+    let r = r.max(d2.sqrt());
+    let mut coef = ((r * r - d2) / d2).max(0.).sqrt();
+    if large == sweep {
+        coef = -coef;
+    }
+    let (cxp, cyp) = (coef * hy, -coef * hx);
+    let cx = cxp + (p1.0 + p2.0) / 2.;
+    let cy = cyp + (p1.1 + p2.1) / 2.;
+
+    let a1 = (hy - cyp).atan2(hx - cxp);
+    let a2 = (-hy - cyp).atan2(-hx - cxp);
+    let mut delta = a2 - a1;
+    use std::f64::consts::TAU;
+    if sweep && delta < 0. {
+        delta += TAU;
+    } else if !sweep && delta > 0. {
+        delta -= TAU;
+    }
+    // Cairo's angles grow clockwise on screen, like SVG's positive sweep.
+    if sweep {
+        cr.arc(cx, cy, r, a1, a1 + delta);
+    } else {
+        cr.arc_negative(cx, cy, r, a1, a1 + delta);
+    }
+}
+
+/// Feather's paths, in absolute grid coordinates.
+fn draw_feather(p: &Pen, icon: Icon) {
+    let speaker = || {
+        p.polyline(&[
+            (11., 5.),
+            (6., 9.),
+            (2., 9.),
+            (2., 15.),
+            (6., 15.),
+            (11., 19.),
+            (11., 5.),
+        ])
+    };
+    let small_wave = || {
+        // M15.54 8.46a5 5 0 0 1 0 7.07
+        p.move_to(15.54, 8.46);
+        p.arc_to(5., false, true, 15.54, 15.53);
+    };
+    let wifi_low = || {
+        // M8.53 16.11a6 6 0 0 1 6.95 0, and the dot
+        p.move_to(8.53, 16.11);
+        p.arc_to(6., false, true, 15.48, 16.11);
+        p.dot(12., 20.);
+    };
+    let battery_tip = || p.line(23., 13., 23., 11.);
+
+    match icon {
+        Icon::Wifi => {
+            // M5 12.55a11 11 0 0 1 14.08 0 / M1.42 9a16 16 0 0 1 21.16 0
+            p.move_to(5., 12.55);
+            p.arc_to(11., false, true, 19.08, 12.55);
+            p.move_to(1.42, 9.);
+            p.arc_to(16., false, true, 22.58, 9.);
+            wifi_low();
+        }
+        Icon::WifiOff => {
+            p.line(1., 1., 23., 23.);
+            // M16.72 11.06A10.94 10.94 0 0 1 19 12.55
+            p.move_to(16.72, 11.06);
+            p.arc_to(10.94, false, true, 19., 12.55);
+            // M5 12.55a10.94 10.94 0 0 1 5.17-2.39
+            p.move_to(5., 12.55);
+            p.arc_to(10.94, false, true, 10.17, 10.16);
+            // M10.71 5.05A16 16 0 0 1 22.58 9
+            p.move_to(10.71, 5.05);
+            p.arc_to(16., false, true, 22.58, 9.);
+            // M1.42 9a15.91 15.91 0 0 1 4.7-2.88
+            p.move_to(1.42, 9.);
+            p.arc_to(15.91, false, true, 6.12, 6.12);
+            wifi_low();
+        }
+        Icon::Volume => speaker(),
+        Icon::Volume1 => {
+            speaker();
+            small_wave();
+        }
+        Icon::Volume2 => {
+            speaker();
+            // M19.07 4.93a10 10 0 0 1 0 14.14
+            p.move_to(19.07, 4.93);
+            p.arc_to(10., false, true, 19.07, 19.07);
+            small_wave();
+        }
+        Icon::VolumeX => {
+            speaker();
+            p.line(23., 9., 17., 15.);
+            p.line(17., 9., 23., 15.);
+        }
+        Icon::Battery => {
+            p.rect(1., 6., 18., 12., 2.);
+            battery_tip();
+        }
+        Icon::BatteryCharging => {
+            // M5 18H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.19
+            p.move_to(5., 18.);
+            p.line_to(3., 18.);
+            p.arc_to(2., false, true, 1., 16.);
+            p.line_to(1., 8.);
+            p.arc_to(2., false, true, 3., 6.);
+            p.line_to(6.19, 6.);
+            // M15 6h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3.19
+            p.move_to(15., 6.);
+            p.line_to(17., 6.);
+            p.arc_to(2., false, true, 19., 8.);
+            p.line_to(19., 16.);
+            p.arc_to(2., false, true, 17., 18.);
+            p.line_to(13.81, 18.);
+            battery_tip();
+            p.polyline(&[(11., 6.), (7., 12.), (13., 12.), (9., 18.)]);
+        }
+        Icon::Bell => {
+            // M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9
+            p.move_to(18., 8.);
+            p.arc_to(6., false, false, 6., 8.);
+            p.curve_to(6., 15., 3., 17., 3., 17.);
+            p.line_to(21., 17.);
+            p.curve_to(21., 17., 18., 15., 18., 8.);
+            // M13.73 21a2 2 0 0 1-3.46 0
+            p.move_to(13.73, 21.);
+            p.arc_to(2., false, true, 10.27, 21.);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bounding box of the opaque pixels.
+    fn ink(image: &mut ImageSurface) -> Option<(i32, i32, i32, i32)> {
+        let (w, h, stride) = (image.width(), image.height(), image.stride());
+        let data = image.data().unwrap();
+        let mut bbox: Option<(i32, i32, i32, i32)> = None;
+        for y in 0..h {
+            for x in 0..w {
+                if data[(y * stride + x * 4 + 3) as usize] > 40 {
+                    let b = bbox.get_or_insert((x, y, x, y));
+                    *b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+                }
+            }
+        }
+        bbox
+    }
+
+    const ALL: [Icon; 9] = [
+        Icon::Wifi,
+        Icon::WifiOff,
+        Icon::Volume,
+        Icon::Volume1,
+        Icon::Volume2,
+        Icon::VolumeX,
+        Icon::Battery,
+        Icon::BatteryCharging,
+        Icon::Bell,
+    ];
+
+    #[test]
+    fn icons_fit_their_box() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            for icon in ALL {
+                let mut image = super::icon(icon, scale, Color::hex(0), Some(0.5)).unwrap();
+                let size = image.width();
+                let (x0, y0, x1, y1) =
+                    ink(&mut image).unwrap_or_else(|| panic!("{icon:?} is empty"));
+                assert!(
+                    x0 >= 0 && y0 >= 0 && x1 < size && y1 < size,
+                    "{icon:?} at {scale}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn battery_lines_are_crisp() {
+        // At 1x the battery's top edge is a whole row of fully opaque pixels.
+        let mut image = icon(Icon::Battery, 1., Color::hex(0), None).unwrap();
+        let stride = image.stride() as usize;
+        let height = image.height() as usize;
+        let data = image.data().unwrap();
+        let rows: Vec<usize> = (0..height)
+            .filter(|&y| (4..10).all(|x| data[y * stride + x * 4 + 3] == 255))
+            .collect();
+        assert!(!rows.is_empty(), "no crisp horizontal edge");
+    }
+
+    #[test]
+    fn wifi_is_symmetric() {
+        let mut image = icon(Icon::Wifi, 1., Color::hex(0), None).unwrap();
+        let (x0, _, x1, _) = ink(&mut image).unwrap();
+        let center = f64::from(image.width() / 2) + 0.5;
+        assert!((f64::from(x0) + f64::from(x1 + 1)) / 2. - center <= 0.5);
+    }
+
+    #[test]
+    fn glow_is_larger_and_soft() {
+        let mut glow = dot_glow(8., 8., 1., Color::white(1.)).unwrap();
+        let margin = glow_margin(1.);
+        assert_eq!(glow.width(), 8 + 2 * margin);
+        let (x0, ..) = ink(&mut glow).unwrap();
+        assert!(x0 < margin, "the glow reaches past the dot");
+    }
+}

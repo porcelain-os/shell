@@ -1,0 +1,31 @@
+[package]
+name = "porcelain-bar"
+description = "The Porcelain OS top bar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1"
+calloop = "0.14"
+calloop-wayland-source = "0.4"
+cairo-rs = { version = "0.22", default-features = false, features = ["png"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+khronos-egl = { version = "6", features = ["static"] }
+glow = "0.18"
+libpulse-binding = { version = "2.30", default-features = false }
+log = "0.4"
+env_logger = { version = "0.11", default-features = false }
+pango = { version = "0.22", features = ["v1_44"] }
+pangocairo = "0.22"
+rustix = { version = "1", features = ["time", "fs", "event"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-egl = "0.32"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+dbus = "0.9"
