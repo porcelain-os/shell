@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.2.0
+Version:        0.3.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -73,6 +73,12 @@ install -Dpm0755 target/release/porcelain-bar -t %{buildroot}%{_bindir}
 %{_bindir}/porcelain-bar
 
 %changelog
+* Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.3.0-1
+- Motion from the design deck: switches slide and settle, sliders ease, rows fade
+  in and out, menus ease to their new height, dark mode and Reduce transparency
+  crossfade
+- New reduce-motion setting: plain 120 ms fades instead
+
 * Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.2.0-1
 - Status icons open menus: Wi-Fi on/off and joining networks, volume and output,
   battery time left, notifications
