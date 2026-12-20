@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.1.1
+Version:        0.2.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -35,6 +35,7 @@ BuildRequires:  pkgconfig(pango)
 BuildRequires:  pkgconfig(pangocairo)
 BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(wayland-egl)
+BuildRequires:  pkgconfig(xkbcommon)
 # The tests draw text in the interface font.
 BuildRequires:  redhat-display-fonts
 
@@ -72,6 +73,11 @@ install -Dpm0755 target/release/porcelain-bar -t %{buildroot}%{_bindir}
 %{_bindir}/porcelain-bar
 
 %changelog
+* Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.2.0-1
+- Status icons open menus: Wi-Fi on/off and joining networks, volume and output,
+  battery time left, notifications
+- Scrolling on the sound icon changes the volume
+
 * Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.1.1-1
 - Network always shown: Wi-Fi, Ethernet, or Wi-Fi off; sound always shown
 - Hover glow at 35%

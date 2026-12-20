@@ -1,7 +1,8 @@
-//! Drawing the bar's pieces into images with cairo and pango, as niri's title bars do.
+//! Drawing the bar's and the menus' pieces into images with cairo and pango, as niri's title
+//! bars do.
 //!
-//! Each piece (a text, an icon, a dot, a glow) is drawn once at the output's scale and kept as
-//! a GPU texture; frames only composite textures.
+//! Each piece (a text, an icon, a shape, a glow) is drawn once at the output's scale and kept
+//! as a GPU texture; frames only composite textures.
 
 use anyhow::ensure;
 use cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
@@ -23,18 +24,21 @@ fn set_color(cr: &Context, color: Color) {
     );
 }
 
-fn font(size: f64, scale: f64) -> FontDescription {
+fn font(size: f64, scale: f64, medium: bool) -> FontDescription {
     let mut font = FontDescription::new();
     font.set_family(FONT_FAMILY);
+    if medium {
+        font.set_weight(pango::Weight::Medium);
+    }
     font.set_absolute_size((size * scale).round() * f64::from(pango::SCALE));
     font
 }
 
-fn layout(cr: &Context, text: &str, size: f64, scale: f64) -> pango::Layout {
+fn layout(cr: &Context, text: &str, size: f64, scale: f64, medium: bool) -> pango::Layout {
     let layout = pangocairo::functions::create_layout(cr);
     layout.context().set_round_glyph_positions(false);
     layout.set_single_paragraph_mode(true);
-    layout.set_font_description(Some(&font(size, scale)));
+    layout.set_font_description(Some(&font(size, scale, medium)));
     // Tabular digits, so the clock doesn't shift sideways as the minutes change.
     let attributes = pango::AttrList::new();
     attributes.insert(pango::AttrFontFeatures::new("tnum"));
@@ -52,16 +56,35 @@ pub struct Text {
     pub digit_height: i32,
 }
 
+/// How a text is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TextStyle {
+    /// Medium weight (menu titles), else regular.
+    pub medium: bool,
+    /// Cut off with an ellipsis past this many logical pixels.
+    pub max_width: Option<f64>,
+}
+
 /// Draws a single line of text in the interface font.
-pub fn text(text: &str, size: f64, scale: f64, color: Color) -> anyhow::Result<Text> {
+pub fn text(
+    text: &str,
+    size: f64,
+    scale: f64,
+    color: Color,
+    style: TextStyle,
+) -> anyhow::Result<Text> {
     let probe = ImageSurface::create(Format::ARgb32, 1, 1)?;
     let cr = Context::new(&probe)?;
 
     // Center on the digits so every text on the bar shares one optical middle.
-    let reference = layout(&cr, "0123456789", size, scale);
+    let reference = layout(&cr, "0123456789", size, scale, style.medium);
     let (ink, _) = reference.pixel_extents();
 
-    let layout = layout(&cr, text, size, scale);
+    let layout = layout(&cr, text, size, scale, style.medium);
+    if let Some(max) = style.max_width {
+        layout.set_width(px(max, scale) * pango::SCALE);
+        layout.set_ellipsize(pango::EllipsizeMode::End);
+    }
     let (width, height) = layout.pixel_size();
     ensure!(width > 0 && height > 0, "empty text");
 
@@ -82,7 +105,11 @@ pub fn text(text: &str, size: f64, scale: f64, color: Color) -> anyhow::Result<T
 /// comes from Lucide (lucide.dev, ISC license), a fork of Feather on the same grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
+    Check,
     Ethernet,
+    Headphones,
+    Lock,
+    Speaker,
     Wifi,
     WifiOff,
     Volume,
@@ -144,22 +171,78 @@ pub fn dot(width: f64, height: f64, scale: f64, color: Color) -> anyhow::Result<
     Ok(image)
 }
 
-/// A soft glow around a dot: the shape a little larger, blurred. The image is larger than the
-/// dot by `glow_margin` on every side.
-pub fn dot_glow(width: f64, height: f64, scale: f64, color: Color) -> anyhow::Result<ImageSurface> {
+/// A soft glow around a drawn piece (`shape`, drawn opaque in the glow's color): the shape a
+/// pixel wider, blurred, at `alpha`. The image is larger than the shape by `glow_margin` on
+/// every side.
+pub fn glow(shape: &ImageSurface, alpha: f32, scale: f64) -> anyhow::Result<ImageSurface> {
     let margin = glow_margin(scale);
-    let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
-    let mut image = ImageSurface::create(Format::ARgb32, w + 2 * margin, h + 2 * margin)?;
+    let (w, h) = (shape.width(), shape.height());
+    let mut wide = ImageSurface::create(Format::ARgb32, w + 2 * margin, h + 2 * margin)?;
+    {
+        let cr = Context::new(&wide)?;
+        let grow = scale.round().max(1.);
+        let m = f64::from(margin);
+        for (dx, dy) in [(0., 0.), (-grow, 0.), (grow, 0.), (0., -grow), (0., grow)] {
+            cr.set_source_surface(shape, m + dx, m + dy)?;
+            cr.paint()?;
+        }
+    }
+    blur(&mut wide, (GLOW_RADIUS * scale).round().max(1.) as usize)?;
+    let image = ImageSurface::create(Format::ARgb32, wide.width(), wide.height())?;
     {
         let cr = Context::new(&image)?;
-        let grow = scale;
-        let (x, y) = (f64::from(margin) - grow, f64::from(margin) - grow);
-        let (gw, gh) = (f64::from(w) + 2. * grow, f64::from(h) + 2. * grow);
-        rounded_rect(&cr, x, y, gw, gh, gh / 2.);
-        set_color(&cr, color);
-        cr.fill()?;
+        cr.set_source_surface(&wide, 0., 0.)?;
+        cr.paint_with_alpha(alpha.into())?;
     }
-    blur(&mut image, (GLOW_RADIUS * scale).round().max(1.) as usize)?;
+    Ok(image)
+}
+
+/// How far a shape's shadow reaches past it, in physical pixels.
+pub fn shadow_margin(scale: f64) -> i32 {
+    px(4., scale)
+}
+
+/// A rounded rectangle (the menus, switches, the slider, the password field). With a
+/// shadow, the image is larger by `shadow_margin` on every side.
+pub fn shape(
+    width: f64,
+    height: f64,
+    radius: f64,
+    color: Color,
+    shadow: bool,
+    scale: f64,
+) -> anyhow::Result<ImageSurface> {
+    let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
+    let margin = if shadow { shadow_margin(scale) } else { 0 };
+    let mut image = ImageSurface::create(Format::ARgb32, w + 2 * margin, h + 2 * margin)?;
+    let (x, y, w, h, r) = (
+        f64::from(margin),
+        f64::from(margin),
+        f64::from(w),
+        f64::from(h),
+        (radius * scale).min(f64::from(h) / 2.),
+    );
+    if shadow {
+        // A soft drop shadow, a pixel down, as on Apple's slider knobs.
+        {
+            let cr = Context::new(&image)?;
+            rounded_rect(&cr, x, y + scale, w, h, r);
+            set_color(&cr, Color::hex(0).fade(0.18));
+            cr.fill()?;
+        }
+        blur(&mut image, (2. * scale).round().max(1.) as usize)?;
+    }
+    let cr = Context::new(&image)?;
+    rounded_rect(&cr, x, y, w, h, r);
+    set_color(&cr, color);
+    cr.fill_preserve()?;
+    if shadow {
+        // A hairline edge, so a white knob stays visible on white.
+        set_color(&cr, Color::hex(0).fade(0.08));
+        cr.set_line_width(0.5 * scale);
+        cr.stroke()?;
+    }
+    drop(cr);
     Ok(image)
 }
 
@@ -411,6 +494,47 @@ fn draw_feather(p: &Pen, icon: Icon) {
     let battery_tip = || p.line(23., 13., 23., 11.);
 
     match icon {
+        Icon::Check => p.polyline(&[(20., 6.), (9., 17.), (4., 12.)]),
+        Icon::Lock => {
+            p.rect(3., 11., 18., 11., 2.);
+            // M7 11V7a5 5 0 0 1 10 0v4
+            p.move_to(7., 11.);
+            p.line_to(7., 7.);
+            p.arc_to(5., false, true, 17., 7.);
+            p.line_to(17., 11.);
+        }
+        Icon::Speaker => {
+            p.rect(4., 2., 16., 20., 2.);
+            p.move_to(8., 14.);
+            p.arc_to(4., false, true, 16., 14.);
+            p.arc_to(4., false, true, 8., 14.);
+            p.dot(12., 6.);
+        }
+        Icon::Headphones => {
+            // M3 18v-6a9 9 0 0 1 18 0v6
+            p.move_to(3., 18.);
+            p.line_to(3., 12.);
+            p.arc_to(9., false, true, 21., 12.);
+            p.line_to(21., 18.);
+            // M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z
+            p.move_to(21., 19.);
+            p.arc_to(2., false, true, 19., 21.);
+            p.line_to(18., 21.);
+            p.arc_to(2., false, true, 16., 19.);
+            p.line_to(16., 16.);
+            p.arc_to(2., false, true, 18., 14.);
+            p.line_to(21., 14.);
+            p.close();
+            // M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z
+            p.move_to(3., 19.);
+            p.arc_to(2., false, false, 5., 21.);
+            p.line_to(6., 21.);
+            p.arc_to(2., false, false, 8., 19.);
+            p.line_to(8., 16.);
+            p.arc_to(2., false, false, 6., 14.);
+            p.line_to(3., 14.);
+            p.close();
+        }
         Icon::Ethernet => {
             // Lucide "ethernet-port": the socket, then its four pins (M6 8v1 ... M18 8v1).
             p.move_to(19., 17.);
@@ -531,7 +655,11 @@ mod tests {
         bbox
     }
 
-    const ALL: [Icon; 10] = [
+    const ALL: [Icon; 14] = [
+        Icon::Check,
+        Icon::Headphones,
+        Icon::Lock,
+        Icon::Speaker,
         Icon::Ethernet,
         Icon::Wifi,
         Icon::WifiOff,
@@ -583,10 +711,32 @@ mod tests {
 
     #[test]
     fn glow_is_larger_and_soft() {
-        let mut glow = dot_glow(8., 8., 1., Color::white(1.)).unwrap();
+        let shape = dot(8., 8., 1., Color::white(1.)).unwrap();
+        let mut glow = glow(&shape, 0.5, 1.).unwrap();
         let margin = glow_margin(1.);
         assert_eq!(glow.width(), 8 + 2 * margin);
         let (x0, ..) = ink(&mut glow).unwrap();
         assert!(x0 < margin, "the glow reaches past the dot");
+    }
+
+    #[test]
+    fn long_text_is_cut_off() {
+        let style = TextStyle {
+            medium: false,
+            max_width: Some(100.),
+        };
+        let long = "A very long network name that won't fit in the menu";
+        let cut = text(long, 14., 1., Color::hex(0), style).unwrap();
+        assert!(cut.image.width() <= 100);
+        let full = text(long, 14., 1., Color::hex(0), TextStyle::default()).unwrap();
+        assert!(full.image.width() > 100);
+    }
+
+    #[test]
+    fn shadowed_shapes_have_room_for_the_shadow() {
+        let plain = shape(24., 24., 12., Color::white(1.), false, 1.).unwrap();
+        assert_eq!(plain.width(), 24);
+        let knob = shape(24., 24., 12., Color::white(1.), true, 2.).unwrap();
+        assert_eq!(knob.width(), 48 + 2 * shadow_margin(2.));
     }
 }

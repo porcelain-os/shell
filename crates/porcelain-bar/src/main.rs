@@ -7,7 +7,9 @@
 
 mod app;
 mod bar;
+mod canvas;
 mod clock;
+mod menu;
 mod niri;
 mod paint;
 mod preview;
@@ -30,8 +32,11 @@ use crate::app::App;
 pub enum Message {
     Workspaces(Vec<niri::Workspace>),
     Network(system::Network),
+    NetworkDetails(system::NetworkDetails),
+    /// Joining this Wi-Fi network failed.
+    JoinFailed(String),
     Battery(Option<system::Battery>),
-    Sound(Option<sound::Sound>),
+    Audio(sound::Audio),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -43,7 +48,7 @@ fn main() -> anyhow::Result<()> {
         Some("--preview") => {
             let path = args
                 .next()
-                .context("usage: porcelain-bar --preview FILE.png [--dark] [--reduce-transparency] [--scale N] [--width N] [--hover]")?;
+                .context("usage: porcelain-bar --preview FILE.png [--dark] [--reduce-transparency] [--scale N] [--width N] [--hover] [--menu network|sound|battery|notifications]")?;
             let mut options = preview::Options::default();
             while let Some(arg) = args.next() {
                 match arg.as_str() {
@@ -56,6 +61,17 @@ fn main() -> anyhow::Result<()> {
                         options.width = args.next().context("--width needs a number")?.parse()?
                     }
                     "--hover" => options.hover = true,
+                    "--menu" => {
+                        options.menu = Some(match args.next().as_deref() {
+                            Some("network") => menu::MenuKind::Network,
+                            Some("sound") => menu::MenuKind::Sound,
+                            Some("battery") => menu::MenuKind::Battery,
+                            Some("notifications") => menu::MenuKind::Notifications,
+                            _ => anyhow::bail!(
+                                "--menu needs network, sound, battery or notifications"
+                            ),
+                        })
+                    }
                     other => anyhow::bail!("unknown option {other}"),
                 }
             }
@@ -117,11 +133,10 @@ fn run() -> anyhow::Result<()> {
         Err(err) => log::warn!("can't watch the settings: {err}"),
     }
 
-    let mut app = App::new(&globals, &qh, conn)?;
-
     niri::spawn(sender.clone());
     system::spawn(sender.clone());
-    sound::spawn(sender);
+    let sound = sound::spawn(sender.clone());
+    let mut app = App::new(&globals, &qh, conn, sender, sound)?;
 
     while !app.exit {
         event_loop.dispatch(None, &mut app)?;

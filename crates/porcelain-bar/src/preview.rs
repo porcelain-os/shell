@@ -6,20 +6,24 @@ use std::fs::File;
 
 use cairo::{Context, Format, ImageSurface, LinearGradient};
 
-use crate::bar::{Model, Piece, Size, layout};
+use crate::bar::{BarTarget, Model, layout};
+use crate::canvas::{Piece, Size};
+use crate::menu::{self, MenuKind};
 use crate::niri::Workspace;
 use crate::paint::px;
-use crate::sound::Sound;
-use crate::system::{Battery, Network};
-use crate::theme::{Appearance, BAR_HEIGHT};
+use crate::sound::{Output, Sound};
+use crate::system::{Battery, Network, NetworkDetails, WifiNetwork};
+use crate::theme::{Appearance, BAR_HEIGHT, MENU_GAP};
 
 pub struct Options {
     pub dark: bool,
     pub reduce_transparency: bool,
     pub scale: f64,
     pub width: u32,
-    /// Show the hover glow on the second workspace.
+    /// Show the hover glow on the second workspace (and a menu's second row).
     pub hover: bool,
+    /// Show this menu open under its icon.
+    pub menu: Option<MenuKind>,
 }
 
 impl Default for Options {
@@ -30,6 +34,7 @@ impl Default for Options {
             scale: 1.,
             width: 1920,
             hover: false,
+            menu: None,
         }
     }
 }
@@ -49,13 +54,28 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         time: "13:41".into(),
         workspaces: vec![ws(1, true), ws(2, false), ws(3, false)],
         network: Network::Wifi,
+        network_details: Some(sample_networks()),
         sound: Some(Sound {
-            volume: 0.6,
+            volume: 0.62,
             muted: false,
         }),
+        outputs: vec![
+            Output {
+                name: "speakers".into(),
+                label: "Speakers".into(),
+                active: true,
+            },
+            Output {
+                name: "headphones".into(),
+                label: "Headphones".into(),
+                active: false,
+            },
+        ],
         battery: Some(Battery {
-            percent: 100.,
+            percent: 42.,
             charging: false,
+            full: false,
+            seconds_left: Some(7800),
         }),
         appearance: Appearance {
             dark_mode: options.dark,
@@ -66,8 +86,23 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     let scale = options.scale;
     let width = px(f64::from(options.width), scale);
     let bar_height = px(f64::from(BAR_HEIGHT), scale);
-    // The bar and a strip of desktop under it.
-    let height = bar_height * 3;
+    let size_of = |piece: &Piece| {
+        let painted = piece.paint(scale).expect("draw");
+        Size {
+            width: painted.image.width(),
+            height: painted.image.height(),
+            digits: painted.digits,
+        }
+    };
+    let hover = options.hover;
+    let menu = options
+        .menu
+        .map(|kind| menu::preview(kind, &model, scale, size_of, hover.then_some(4)));
+    // The bar and a strip of desktop under it (and the menu).
+    let height = match &menu {
+        Some((_, h)) => bar_height + px(MENU_GAP, scale) + h + bar_height,
+        None => bar_height * 3,
+    };
     let image = ImageSurface::create(Format::ARgb32, width, height)?;
     let cr = Context::new(&image)?;
 
@@ -117,25 +152,56 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     cr.rectangle(0., 0., f64::from(width), f64::from(bar_height));
     cr.fill()?;
 
-    let size_of = |piece: &Piece| {
-        let painted = piece.paint(scale).expect("draw");
-        Size {
-            width: painted.image.width(),
-            height: painted.image.height(),
-            digits: painted.digits,
-        }
-    };
-    let hover = options.hover;
-    let (placed, _) = layout(&model, None, scale, width, size_of, |id| {
-        if hover && id == 2 { 1. } else { 0. }
+    let open = options.menu;
+    let laid = layout(&model, None, scale, width, size_of, |target| match target {
+        BarTarget::Workspace(2) if hover => 1.,
+        BarTarget::Menu(kind) if Some(kind) == open => 1.,
+        _ => 0.,
     });
-    for p in placed {
+    for p in &laid.placed {
         let painted = p.piece.paint(scale)?;
         cr.set_source_surface(&painted.image, f64::from(p.x), f64::from(p.y))?;
         cr.paint_with_alpha(p.alpha.into())?;
+    }
+    if let (Some((placed, _)), Some(kind)) = (menu, open) {
+        // Hung under its icon, its right edge at the icon's, as the compositor places it.
+        let anchor = laid
+            .anchors
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, r)| *r)
+            .expect("the icon is on the bar");
+        let x = f64::from(anchor.x + anchor.w - px(crate::theme::MENU_WIDTH, scale));
+        let y = f64::from(bar_height + px(MENU_GAP, scale));
+        for p in placed {
+            let painted = p.piece.paint(scale)?;
+            cr.set_source_surface(&painted.image, x + f64::from(p.x), y + f64::from(p.y))?;
+            cr.paint_with_alpha(p.alpha.into())?;
+        }
     }
     drop(cr);
 
     image.write_to_png(&mut File::create(path)?)?;
     Ok(())
+}
+
+fn sample_networks() -> NetworkDetails {
+    let net = |ssid: &str, strength, secured, connected| WifiNetwork {
+        ssid: ssid.into(),
+        strength,
+        secured,
+        connected,
+        known: connected,
+    };
+    NetworkDetails {
+        wifi_device: true,
+        wifi_enabled: true,
+        networks: vec![
+            net("Home", 80, true, true),
+            net("Office", 60, true, false),
+            net("Café guest", 40, false, false),
+        ],
+        ethernet_device: true,
+        ethernet_connected: false,
+    }
 }

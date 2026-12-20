@@ -1,0 +1,493 @@
+//! What the bar and the menus have in common: pieces drawn into textures (cached), frames that
+//! send only what changed, and hover glows that fade in and out.
+
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::time::{Duration, Instant};
+
+use cairo::ImageSurface;
+
+use crate::paint::{self, Icon, TextStyle};
+use crate::render::{Draw, Gpu, Rect, Target, Texture};
+use crate::theme::*;
+
+/// Something drawn on the bar or in a menu. Sizes are logical pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Piece {
+    Text {
+        text: String,
+        size: f64,
+        color: Color,
+        style: TextStyle,
+    },
+    Icon {
+        icon: Icon,
+        color: Color,
+        fill: Option<f64>,
+    },
+    /// A workspace dot (or the active workspace's pill).
+    Dot { width: f64, color: Color },
+    /// A rounded rectangle; with a shadow, its image is larger by `paint::shadow_margin`.
+    Shape {
+        width: f64,
+        height: f64,
+        radius: f64,
+        color: Color,
+        shadow: bool,
+    },
+    /// A soft glow around another piece; its image is larger by `paint::glow_margin`.
+    Glow { of: Box<Piece>, color: Color },
+}
+
+impl Piece {
+    pub fn text(text: impl Into<String>, size: f64, color: Color) -> Self {
+        Piece::Text {
+            text: text.into(),
+            size,
+            color,
+            style: TextStyle::default(),
+        }
+    }
+
+    /// The glow around this piece, in `color`.
+    pub fn glow(&self, color: Color) -> Self {
+        Piece::Glow {
+            of: Box::new(self.clone()),
+            color,
+        }
+    }
+
+    /// Identifies the drawn image, for the texture cache.
+    pub fn key(&self) -> String {
+        match self {
+            Piece::Text {
+                text,
+                size,
+                color,
+                style,
+            } => format!(
+                "text|{size}|{:08x}|{}|{:?}|{text}",
+                color.key(),
+                style.medium,
+                style.max_width
+            ),
+            Piece::Icon { icon, color, fill } => {
+                format!(
+                    "icon|{icon:?}|{:08x}|{:?}",
+                    color.key(),
+                    fill.map(|f| (f * 100.).round())
+                )
+            }
+            Piece::Dot { width, color } => format!("dot|{width}|{:08x}", color.key()),
+            Piece::Shape {
+                width,
+                height,
+                radius,
+                color,
+                shadow,
+            } => format!(
+                "shape|{width}|{height}|{radius}|{:08x}|{shadow}",
+                color.key()
+            ),
+            Piece::Glow { of, color } => format!("glow|{:08x}|{}", color.key(), of.key()),
+        }
+    }
+
+    /// The same piece in another color.
+    fn recolored(&self, new: Color) -> Self {
+        let mut piece = self.clone();
+        match &mut piece {
+            Piece::Text { color, .. }
+            | Piece::Icon { color, .. }
+            | Piece::Dot { color, .. }
+            | Piece::Shape { color, .. }
+            | Piece::Glow { color, .. } => *color = new,
+        }
+        piece
+    }
+
+    pub fn paint(&self, scale: f64) -> anyhow::Result<Painted> {
+        Ok(match self {
+            Piece::Text {
+                text,
+                size,
+                color,
+                style,
+            } => {
+                let text = paint::text(text, *size, scale, *color, *style)?;
+                Painted {
+                    image: text.image,
+                    digits: Some((text.digit_top, text.digit_height)),
+                }
+            }
+            Piece::Icon { icon, color, fill } => Painted {
+                image: paint::icon(*icon, scale, *color, *fill)?,
+                digits: None,
+            },
+            Piece::Dot { width, color } => Painted {
+                image: paint::dot(*width, DOT_SIZE, scale, *color)?,
+                digits: None,
+            },
+            Piece::Shape {
+                width,
+                height,
+                radius,
+                color,
+                shadow,
+            } => Painted {
+                image: paint::shape(*width, *height, *radius, *color, *shadow, scale)?,
+                digits: None,
+            },
+            Piece::Glow { of, color } => {
+                let shape = of.recolored(Color { a: 1., ..*color }).paint(scale)?;
+                Painted {
+                    image: paint::glow(&shape.image, color.a, scale)?,
+                    digits: None,
+                }
+            }
+        })
+    }
+}
+
+/// A piece drawn into an image.
+pub struct Painted {
+    pub image: ImageSurface,
+    /// For text: the digits' top and height in the image.
+    pub digits: Option<(i32, i32)>,
+}
+
+/// A piece's size, as the layout needs it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Size {
+    pub width: i32,
+    pub height: i32,
+    pub digits: Option<(i32, i32)>,
+}
+
+/// A piece at its place, in physical pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub piece: Piece,
+    pub x: i32,
+    pub y: i32,
+    pub alpha: f32,
+}
+
+/// Something clickable, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hit<T> {
+    pub target: T,
+    pub rect: Rect,
+}
+
+impl<T: Copy> Hit<T> {
+    pub fn find(hits: &[Hit<T>], x: f64, y: f64) -> Option<T> {
+        hits.iter()
+            .find(|h| {
+                let r = h.rect;
+                x >= f64::from(r.x)
+                    && x < f64::from(r.x + r.w)
+                    && y >= f64::from(r.y)
+                    && y < f64::from(r.y + r.h)
+            })
+            .map(|h| h.target)
+    }
+}
+
+struct Cached {
+    texture: Texture,
+    size: Size,
+    used: bool,
+}
+
+/// What was drawn where, to find what changed between frames.
+#[derive(Debug, Clone, PartialEq)]
+struct Drawn {
+    key: String,
+    rect: Rect,
+    alpha: f32,
+}
+
+/// One surface's textures and last frame.
+#[derive(Default)]
+pub struct Canvas {
+    scale: f64,
+    cache: HashMap<String, Cached>,
+    last: Vec<Drawn>,
+    last_frame: Option<([f32; 4], i32, i32)>,
+}
+
+impl Canvas {
+    /// Starts a frame at `scale`: binds the target and drops textures of another scale.
+    pub fn begin(&mut self, gpu: &Gpu, target: &Target, scale: f64) -> anyhow::Result<()> {
+        gpu.bind(target)?;
+        if self.scale != scale {
+            self.release_textures(gpu);
+            self.scale = scale;
+        }
+        Ok(())
+    }
+
+    /// A piece's size at the current scale (drawing it into a texture if it's new).
+    pub fn size_of(&mut self, gpu: &Gpu, piece: &Piece) -> Size {
+        ensure_texture(&mut self.cache, gpu, piece, self.scale)
+            .map(|c| c.size)
+            .unwrap_or_default()
+    }
+
+    /// Draws `placed` over `background` and presents it, sending only what changed since the
+    /// last frame. `before_present` runs right before the commit, with `animating`.
+    pub fn present(
+        &mut self,
+        gpu: &Gpu,
+        target: &Target,
+        background: [f32; 4],
+        placed: &[Placed],
+        animating: bool,
+        before_present: impl FnOnce(bool),
+    ) -> anyhow::Result<()> {
+        let mut drawn = Vec::with_capacity(placed.len());
+        for p in placed {
+            if let Some(cached) = ensure_texture(&mut self.cache, gpu, &p.piece, self.scale) {
+                let rect = Rect {
+                    x: p.x,
+                    y: p.y,
+                    w: cached.size.width,
+                    h: cached.size.height,
+                };
+                drawn.push(Drawn {
+                    key: p.piece.key(),
+                    rect,
+                    alpha: p.alpha,
+                });
+            }
+        }
+
+        let frame = (background, target.width, target.height);
+        let damage = if self.last_frame == Some(frame) {
+            diff(&self.last, &drawn)
+        } else {
+            Vec::new()
+        };
+        if self.last_frame == Some(frame) && damage.is_empty() && !animating {
+            self.prune(gpu);
+            return Ok(());
+        }
+
+        let draws: Vec<Draw> = drawn
+            .iter()
+            .filter_map(|d| {
+                self.cache.get(&d.key).map(|c| Draw {
+                    texture: &c.texture,
+                    x: d.rect.x,
+                    y: d.rect.y,
+                    alpha: d.alpha,
+                })
+            })
+            .collect();
+        before_present(animating);
+        gpu.present(target, background, &draws, &damage)?;
+        self.prune(gpu);
+
+        self.last = drawn;
+        self.last_frame = Some(frame);
+        Ok(())
+    }
+
+    /// Drops textures this frame didn't use (old clock texts, finished glows).
+    fn prune(&mut self, gpu: &Gpu) {
+        let unused: Vec<String> = self
+            .cache
+            .iter()
+            .filter(|(_, c)| !c.used)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in unused {
+            if let Some(cached) = self.cache.remove(&key) {
+                gpu.delete(cached.texture);
+            }
+        }
+        for cached in self.cache.values_mut() {
+            cached.used = false;
+        }
+    }
+
+    /// Forgets the last frame, so the next one is drawn in full.
+    pub fn invalidate(&mut self) {
+        self.last_frame = None;
+    }
+
+    pub fn release_textures(&mut self, gpu: &Gpu) {
+        for (_, cached) in self.cache.drain() {
+            gpu.delete(cached.texture);
+        }
+    }
+}
+
+fn ensure_texture<'a>(
+    cache: &'a mut HashMap<String, Cached>,
+    gpu: &Gpu,
+    piece: &Piece,
+    scale: f64,
+) -> Option<&'a mut Cached> {
+    let key = piece.key();
+    if !cache.contains_key(&key) {
+        let painted = piece
+            .paint(scale)
+            .map_err(|err| log::debug!("can't draw {piece:?}: {err:#}"))
+            .ok()?;
+        let size = Size {
+            width: painted.image.width(),
+            height: painted.image.height(),
+            digits: painted.digits,
+        };
+        let texture = gpu
+            .upload(painted.image)
+            .map_err(|err| log::warn!("can't upload a texture: {err:#}"))
+            .ok()?;
+        cache.insert(
+            key.clone(),
+            Cached {
+                texture,
+                size,
+                used: false,
+            },
+        );
+    }
+    let cached = cache.get_mut(&key)?;
+    cached.used = true;
+    Some(cached)
+}
+
+/// Rectangles that differ between two frames.
+fn diff(old: &[Drawn], new: &[Drawn]) -> Vec<Rect> {
+    let mut damage: Vec<Rect> = old
+        .iter()
+        .filter(|d| !new.contains(d))
+        .map(|d| d.rect)
+        .collect();
+    damage.extend(new.iter().filter(|d| !old.contains(d)).map(|d| d.rect));
+    damage
+}
+
+/// The hover glow fading in or out.
+#[derive(Debug, Clone, Copy)]
+struct Fade {
+    from: f32,
+    to: f32,
+    start: Instant,
+    duration: Duration,
+}
+
+impl Fade {
+    fn value(&self, now: Instant) -> f32 {
+        let t = if self.duration.is_zero() {
+            1.
+        } else {
+            (now.saturating_duration_since(self.start).as_secs_f32() / self.duration.as_secs_f32())
+                .min(1.)
+        };
+        let eased = 1. - (1. - t).powi(3);
+        self.from + (self.to - self.from) * eased
+    }
+
+    fn done(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start) >= self.duration
+    }
+}
+
+/// Which target is hovered and pressed, and the glows fading in and out.
+pub struct Hover<K> {
+    hovered: Option<K>,
+    pressed: Option<K>,
+    fades: HashMap<K, Fade>,
+}
+
+impl<K> Default for Hover<K> {
+    fn default() -> Self {
+        Self {
+            hovered: None,
+            pressed: None,
+            fades: HashMap::new(),
+        }
+    }
+}
+
+impl<K: Copy + Eq + Hash> Hover<K> {
+    /// Glow strength, 0 to 1; a pressed target's glow dims.
+    pub fn strength(&self, target: K, now: Instant) -> f32 {
+        let value = self.fades.get(&target).map_or(0., |f| f.value(now));
+        if self.pressed == Some(target) && self.hovered == Some(target) {
+            value * PRESSED_GLOW
+        } else {
+            value
+        }
+    }
+
+    /// Drops finished fade-outs. Call once per frame.
+    pub fn prune(&mut self, now: Instant) {
+        self.fades.retain(|_, f| !(f.done(now) && f.to == 0.));
+    }
+
+    pub fn animating(&self, now: Instant) -> bool {
+        self.fades.values().any(|f| !f.done(now))
+    }
+
+    /// The pointer is over `target` (or nothing). Returns whether to redraw.
+    pub fn set(&mut self, target: Option<K>) -> bool {
+        if target == self.hovered {
+            return false;
+        }
+        let now = Instant::now();
+        if let Some(old) = self.hovered {
+            self.fade(old, 0., now);
+        }
+        if let Some(new) = target {
+            self.fade(new, 1., now);
+        }
+        self.hovered = target;
+        true
+    }
+
+    pub fn left(&mut self) -> bool {
+        self.pressed = None;
+        self.set(None)
+    }
+
+    fn fade(&mut self, target: K, to: f32, now: Instant) {
+        let from = self.fades.get(&target).map_or(0., |f| f.value(now));
+        let ms = if to > from {
+            HOVER_FADE_IN_MS
+        } else {
+            HOVER_FADE_OUT_MS
+        };
+        self.fades.insert(
+            target,
+            Fade {
+                from,
+                to,
+                start: now,
+                duration: Duration::from_millis(ms),
+            },
+        );
+    }
+
+    /// The primary button went down; returns the target under it.
+    pub fn press(&mut self) -> Option<K> {
+        self.pressed = self.hovered;
+        self.pressed
+    }
+
+    /// The primary button came up. Returns whether to redraw, and the clicked target (pressed
+    /// and released on the same one).
+    pub fn release(&mut self) -> (bool, Option<K>) {
+        let pressed = self.pressed.take();
+        let clicked = pressed.filter(|p| self.hovered == Some(*p));
+        (pressed.is_some(), clicked)
+    }
+
+    /// Forgets a press without clicking (the press opened a menu instead).
+    pub fn cancel_press(&mut self) {
+        self.pressed = None;
+    }
+}

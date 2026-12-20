@@ -16,9 +16,23 @@ The top bar, 30 px tall, on every output:
   there is no output), the battery with its percentage, and notifications. Only the battery
   hides, on machines that have none.
 
+Clicking a status icon opens its menu under it (click again, Esc or a click elsewhere closes it):
+
+- Network: turn Wi-Fi on or off, see nearby networks, join one (a password field opens for a
+  new secured network), and the Ethernet state.
+- Sound: a volume slider (click the speaker in it to mute) and the output to play on.
+  Scrolling on the sound icon changes the volume too.
+- Battery: the percentage and the time left or until full.
+- Notifications: empty until the notification daemon exists.
+
+Menus are popups of the bar (xdg_popup), so the compositor closes them on an outside click and
+gives them the keyboard while open. Joining networks goes through NetworkManager, which asks
+polkit; an active local session is allowed by default.
+
 Looks follow the Porcelain design deck: Red Hat Display, thin 1 px Feather icons, the glass
 material (white 55% light, 8% dark, over niri's blur) and a solid color with Reduce
-transparency. Hovering a workspace dot fades in a soft glow (150 ms in, 220 ms out).
+transparency. Hovering a dot, an icon or a menu row fades in a soft glow (150 ms in, 220 ms
+out).
 
 It is event-driven and never polls: it wakes for Wayland input, a real-time timer at the start
 of each minute, D-Bus signals (NetworkManager, UPower), PipeWire events (through its
@@ -50,6 +64,12 @@ layer-rule {
         blur true
         xray false
     }
+    popups {
+        geometry-corner-radius 12
+        background-effect {
+            blur true
+        }
+    }
 }
 
 spawn-at-startup "porcelain-bar"
@@ -57,12 +77,14 @@ spawn-at-startup "porcelain-bar"
 
 ### Preview
 
-`porcelain-bar --preview bar.png [--dark] [--reduce-transparency] [--scale 2] [--hover]`
-draws the bar with sample content into a PNG, without a compositor.
+`porcelain-bar --preview bar.png [--dark] [--reduce-transparency] [--scale 2] [--hover]
+[--menu network|sound|battery|notifications]` draws the bar, and a menu open under its icon,
+with sample content into a PNG, without a compositor.
 
 ## Building
 
-Needs Rust and the development files for cairo, pango, EGL, Wayland, libpulse and D-Bus
+Needs Rust and the development files for cairo, pango, EGL, Wayland, xkbcommon, libpulse and
+D-Bus
 (see `porcelain/porcelain-shell.spec`).
 
 ```bash

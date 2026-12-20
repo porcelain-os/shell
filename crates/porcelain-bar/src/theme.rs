@@ -57,6 +57,41 @@ pub const GLOW_STRENGTH: f32 = 0.35;
 pub const PRESSED_GLOW: f32 = 0.5;
 
 /// An sRGB color with straight (not premultiplied) alpha.
+/// The status menus (glass, 12 px corners per the deck's "Widget cards, menus"). Their inner
+/// layout isn't in the deck; it follows the mockup the user approved, on the 6 px grid.
+pub const MENU_WIDTH: f64 = 288.;
+pub const MENU_RADIUS: f64 = 12.;
+/// Space between the bar and a menu.
+pub const MENU_GAP: f64 = 6.;
+/// Space above the first row and below the last.
+pub const MENU_PADDING: f64 = 6.;
+/// Where row contents start and end, from the menu's sides.
+pub const MENU_INSET: f64 = 18.;
+pub const ROW_HEIGHT: f64 = 36.;
+/// A section label ("Output") row.
+pub const LABEL_ROW_HEIGHT: f64 = 24.;
+/// A separator row; its line is inset this much less than the rows.
+pub const SEPARATOR_HEIGHT: f64 = 13.;
+pub const SEPARATOR_INSET: f64 = 12.;
+/// An empty menu's message ("No notifications").
+pub const EMPTY_ROW_HEIGHT: f64 = 66.;
+pub const MENU_FONT_SIZE: f64 = 14.;
+pub const LABEL_FONT_SIZE: f64 = 12.;
+/// Space between a row's icon and its text.
+pub const ROW_ICON_GAP: f64 = 12.;
+/// The Wi-Fi switch.
+pub const SWITCH_WIDTH: f64 = 30.;
+pub const SWITCH_HEIGHT: f64 = 18.;
+pub const SWITCH_KNOB_INSET: f64 = 2.;
+/// The volume slider, Apple-style: a capsule that fills, its knob as tall as the capsule.
+pub const SLIDER_HEIGHT: f64 = 24.;
+/// The password field (8 px corners: the deck's "Buttons, search field").
+pub const FIELD_HEIGHT: f64 = 30.;
+pub const FIELD_RADIUS: f64 = 8.;
+pub const FIELD_ROW_HEIGHT: f64 = 42.;
+/// At most this many Wi-Fi networks are listed.
+pub const MAX_NETWORKS: usize = 8;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
     pub r: f32,
@@ -114,6 +149,15 @@ pub struct Palette {
     pub solid: Color,
     /// Hover glow: the accent.
     pub glow: Color,
+    pub accent: Color,
+    /// Separators.
+    pub line: Color,
+    /// The empty part of the slider, the off switch and the password field.
+    pub track: Color,
+    /// The slider's filled part and knob, and the switch's knob.
+    pub fill: Color,
+    /// The speaker icon on the slider's fill.
+    pub on_fill: Color,
 }
 
 pub const LIGHT: Palette = Palette {
@@ -126,6 +170,17 @@ pub const LIGHT: Palette = Palette {
         a: 0.6 * GLOW_STRENGTH,
         ..Color::hex(0x35577F)
     },
+    accent: Color::hex(0x35577F),
+    line: Color {
+        a: 0.10,
+        ..Color::hex(0x223149)
+    },
+    track: Color {
+        a: 0.16,
+        ..Color::hex(0x223149)
+    },
+    fill: Color::white(1.),
+    on_fill: Color::hex(0x516078),
 };
 
 pub const DARK: Palette = Palette {
@@ -135,6 +190,11 @@ pub const DARK: Palette = Palette {
     solid: Color::hex(0x2E2F34),
     // The dark accent is white 90%.
     glow: Color::white(0.9 * GLOW_STRENGTH),
+    accent: Color::white(0.9),
+    line: Color::white(0.10),
+    track: Color::white(0.18),
+    fill: Color::white(0.9),
+    on_fill: Color::hex(0x2E2F34),
 };
 
 /// The appearance settings, from the `porcelain {}` section of niri's config.
