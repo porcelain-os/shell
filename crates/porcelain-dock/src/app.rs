@@ -8,10 +8,13 @@ use std::time::{Duration, Instant};
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{LoopHandle, RegistrationToken};
 use porcelain_ui::autohide::AutoHide;
+use porcelain_ui::canvas::Canvas;
 use porcelain_ui::render::{Gpu, Target};
 use porcelain_ui::theme::{Appearance, DOCK_HEIGHT, DOCK_MARGIN, Look, LookMotion, MENU_GAP};
 use porcelain_ui::{config, niri, settings};
-use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, FrameCallbackData};
+use smithay_client_toolkit::compositor::{
+    CompositorHandler, CompositorState, FrameCallbackData, Region,
+};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::error::GlobalError;
 use smithay_client_toolkit::globals::ProvidesBoundGlobal;
@@ -46,7 +49,10 @@ use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_wm_base};
 
 use crate::apps::{self, App as DesktopApp};
-use crate::dock::{self, DockView, Model, SEARCH_X, Target as DockTarget, tile_id};
+use crate::dock::{
+    self, DockView, LABEL_DELAY_MS, LABEL_GAP, LABEL_HEIGHT, Model, SEARCH_X, Target as DockTarget,
+    tile_id,
+};
 use crate::search::{self, PANEL_WIDTH, Search};
 
 /// The layer-shell namespace; niri's layer-rule matches it to blur behind the dock.
@@ -74,6 +80,24 @@ struct OpenSearch {
     dirty: bool,
     reposition_token: u32,
 }
+
+/// The name label over the icon the pointer rests on: an xdg_popup of the dock, with no input.
+struct OpenLabel {
+    tile: u64,
+    name: String,
+    popup: Popup,
+    viewport: Option<WpViewport>,
+    target: Option<Target>,
+    canvas: Canvas,
+    size: (u32, u32),
+    scale120: u32,
+    configured: bool,
+}
+
+/// The caret's blink: on and off this long, while search has the keyboard. It stops (solid)
+/// after `CARET_BLINKS` changes without typing, so an idle field costs nothing.
+const CARET_BLINK: Duration = Duration::from_millis(500);
+const CARET_BLINKS: u32 = 20;
 
 impl OpenSearch {
     fn scale(&self) -> f64 {
@@ -142,6 +166,14 @@ pub struct App {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     xdg_shell: WmBase,
     search: Option<OpenSearch>,
+    /// The dock has the keyboard (search is open and focused): the caret blinks.
+    search_focused: bool,
+    caret_timer: Option<RegistrationToken>,
+    caret_blinks: u32,
+    label: Option<OpenLabel>,
+    /// A label about to show: the dock and the tile, once the pointer has rested.
+    label_pending: Option<(usize, u64)>,
+    label_timer: Option<RegistrationToken>,
     handle: LoopHandle<'static, App>,
     hide_timer: Option<RegistrationToken>,
     /// Drives auto-hide slides; frame callbacks stop once a surface is off screen.
@@ -202,6 +234,12 @@ impl App {
             keyboard: None,
             xdg_shell,
             search: None,
+            search_focused: false,
+            caret_timer: None,
+            caret_blinks: 0,
+            label: None,
+            label_pending: None,
+            label_timer: None,
             handle,
             hide_timer: None,
             slide_timer: None,
@@ -673,6 +711,7 @@ impl App {
     /// without one (the shortcut), the panel opens when the keyboard arrives, with its serial.
     fn open_search(&mut self, index: usize, serial: Option<u32>) {
         self.close_search();
+        self.hide_label();
         let dock = &mut self.docks[index];
         dock.layer
             .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
@@ -753,6 +792,8 @@ impl App {
         // Dropping the popup destroys it and its surface.
         drop(open.popup.take());
         self.model.query = None;
+        self.search_focused = false;
+        self.stop_caret();
         if let Some(i) = self.docks.iter().position(|d| d.output == open.output) {
             let dock = &mut self.docks[i];
             dock.layer
@@ -819,6 +860,12 @@ impl App {
         open.dirty = true;
         self.model.query = Some(query);
         let output = open.output.clone();
+        // Typing shows the caret solid, then it blinks again.
+        if self.search_focused {
+            self.model.caret = true;
+            self.caret_blinks = 0;
+            self.start_caret();
+        }
         self.draw_search();
         if let Some(i) = self.docks.iter().position(|d| d.output == output) {
             self.docks[i].dirty = true;
@@ -968,6 +1015,20 @@ impl App {
                         self.launch_selected();
                     }
                 }
+                // The wheel scrolls a row a notch; a touchpad, by its pixels.
+                PointerEventKind::Axis { vertical, .. } => {
+                    let dy = if vertical.value120 != 0 {
+                        f64::from(vertical.value120) / 120. * 36.
+                    } else if vertical.discrete != 0 {
+                        f64::from(vertical.discrete) * 36.
+                    } else {
+                        vertical.absolute
+                    };
+                    if dy != 0. && open.view.scroll_by(dy) {
+                        open.dirty = true;
+                        self.draw_search();
+                    }
+                }
                 _ => {}
             }
             return;
@@ -1022,6 +1083,232 @@ impl App {
         if redraw {
             self.docks[index].dirty = true;
             self.draw(index);
+        }
+        self.update_label(index);
+    }
+
+    /// The caret blinks: shown now, flipping every `CARET_BLINK`.
+    fn start_caret(&mut self) {
+        if let Some(token) = self.caret_timer.take() {
+            self.handle.remove(token);
+        }
+        let timer = Timer::from_duration(CARET_BLINK);
+        match self.handle.insert_source(timer, |_, _, app: &mut App| {
+            app.caret_blinks += 1;
+            let stop = app.caret_blinks >= CARET_BLINKS;
+            app.model.caret = stop || !app.model.caret;
+            app.redraw_search_dock();
+            if stop {
+                app.caret_timer = None;
+                TimeoutAction::Drop
+            } else {
+                TimeoutAction::ToDuration(CARET_BLINK)
+            }
+        }) {
+            Ok(token) => self.caret_timer = Some(token),
+            Err(err) => log::error!("can't blink the caret: {err}"),
+        }
+    }
+
+    /// No keyboard: no caret, no timer.
+    fn stop_caret(&mut self) {
+        if let Some(token) = self.caret_timer.take() {
+            self.handle.remove(token);
+        }
+        self.model.caret = false;
+    }
+
+    /// Redraws the dock search is open on.
+    fn redraw_search_dock(&mut self) {
+        let Some(output) = self.search.as_ref().map(|o| o.output.clone()) else {
+            return;
+        };
+        if let Some(i) = self.docks.iter().position(|d| d.output == output) {
+            self.docks[i].dirty = true;
+            self.draw(i);
+        }
+    }
+
+    /// The pointer moved on a dock: show the name of the icon it rests on, after
+    /// `LABEL_DELAY_MS` (at once when moving from one icon to the next).
+    fn update_label(&mut self, index: usize) {
+        let under = if self.search.is_some() {
+            None
+        } else {
+            self.docks[index].view.tile_under().map(|(id, _)| id)
+        };
+        let showing = self.label.as_ref().map(|l| l.tile);
+        if under.is_some()
+            && (under == showing || self.label_pending == under.map(|id| (index, id)))
+        {
+            return;
+        }
+        let was_showing = showing.is_some();
+        self.hide_label();
+        self.label_pending = None;
+        if let Some(token) = self.label_timer.take() {
+            self.handle.remove(token);
+        }
+        let Some(id) = under else {
+            return;
+        };
+        if was_showing {
+            self.show_label(index, id);
+            return;
+        }
+        self.label_pending = Some((index, id));
+        let timer = Timer::from_duration(Duration::from_millis(LABEL_DELAY_MS));
+        match self.handle.insert_source(timer, |_, _, app: &mut App| {
+            app.label_timer = None;
+            if let Some((index, id)) = app.label_pending.take()
+                && index < app.docks.len()
+            {
+                app.show_label(index, id);
+            }
+            TimeoutAction::Drop
+        }) {
+            Ok(token) => self.label_timer = Some(token),
+            Err(err) => log::error!("can't time the label: {err}"),
+        }
+    }
+
+    /// Shows a tile's name over it, if the pointer is still on it.
+    fn show_label(&mut self, index: usize, id: u64) {
+        let dock = &self.docks[index];
+        let Some((under, rect)) = dock.view.tile_under() else {
+            return;
+        };
+        if under != id || self.search.is_some() {
+            return;
+        }
+        let Some(name) = self
+            .model
+            .tiles
+            .iter()
+            .find(|t| tile_id(&t.key) == id)
+            .map(|t| t.name.clone())
+        else {
+            return;
+        };
+        let scale = dock.scale();
+        let text_width = match dock::label_text(&name, &self.model.look).paint(scale) {
+            Ok(painted) => painted.image.width(),
+            Err(err) => {
+                log::error!("can't draw the label: {err:#}");
+                return;
+            }
+        };
+        let size = (dock::label_width(text_width, scale), LABEL_HEIGHT as u32);
+        let logical = |v: i32| (f64::from(v) / scale).round() as i32;
+        let (x, y, w, h) = (
+            logical(rect.x),
+            logical(rect.y),
+            logical(rect.w),
+            logical(rect.h),
+        );
+        let positioner = match XdgPositioner::new(&self.xdg_shell) {
+            Ok(positioner) => positioner,
+            Err(err) => {
+                log::error!("can't show the label: {err}");
+                return;
+            }
+        };
+        positioner.set_size(size.0 as i32, size.1 as i32);
+        positioner.set_anchor_rect(x, y, w.max(1), h.max(1));
+        positioner.set_anchor(xdg_positioner::Anchor::Top);
+        positioner.set_gravity(xdg_positioner::Gravity::Top);
+        // Its bottom edge `LABEL_GAP` above the dock's top (the tile sits `y` below it).
+        positioner.set_offset(0, -(y + LABEL_GAP as i32));
+        positioner.set_constraint_adjustment(xdg_positioner::ConstraintAdjustment::SlideX);
+        let surface = self.compositor.create_surface(&self.qh);
+        // The pointer passes through it.
+        if let Ok(region) = Region::new(&self.compositor) {
+            surface.set_input_region(Some(region.wl_region()));
+        }
+        let popup = match Popup::from_surface(None, &positioner, &self.qh, surface, &self.xdg_shell)
+        {
+            Ok(popup) => popup,
+            Err(err) => {
+                log::error!("can't show the label: {err}");
+                return;
+            }
+        };
+        dock.layer.get_popup(popup.xdg_popup());
+        let viewport = self
+            .viewporter
+            .as_ref()
+            .map(|v| v.get_viewport(popup.wl_surface(), &self.qh, Ignore));
+        popup.wl_surface().commit();
+        self.label = Some(OpenLabel {
+            tile: id,
+            name,
+            popup,
+            viewport,
+            target: None,
+            canvas: Canvas::default(),
+            size,
+            scale120: dock.scale120,
+            configured: false,
+        });
+    }
+
+    fn hide_label(&mut self) {
+        let Some(mut label) = self.label.take() else {
+            return;
+        };
+        label.canvas.release_textures(&self.gpu);
+        if let Some(target) = label.target.take() {
+            self.gpu.destroy_target(target);
+        }
+        if let Some(viewport) = label.viewport.take() {
+            viewport.destroy();
+        }
+    }
+
+    fn draw_label(&mut self) {
+        let Some(label) = &mut self.label else {
+            return;
+        };
+        if !label.configured {
+            return;
+        }
+        let scale = f64::from(label.scale120) / 120.;
+        let physical = |v: u32| ((u64::from(v) * u64::from(label.scale120) + 60) / 120) as i32;
+        let (width, height) = (physical(label.size.0), physical(label.size.1));
+        let surface = label.popup.wl_surface().clone();
+        match &mut label.target {
+            Some(target) => self.gpu.resize(target, width, height),
+            None => match self.gpu.create_target(&surface, width, height) {
+                Ok(target) => label.target = Some(target),
+                Err(err) => {
+                    log::error!("can't draw the label: {err:#}");
+                    return;
+                }
+            },
+        }
+        let target = label.target.as_ref().expect("created above");
+        let look = self.look.look(Instant::now());
+        let logical = (label.size.0 as i32, label.size.1 as i32);
+        let viewport = label.viewport.clone();
+        let xdg_surface = label.popup.xdg_surface().clone();
+        let gpu = &self.gpu;
+        let result = label.canvas.begin(gpu, target, scale).and_then(|()| {
+            let canvas = &mut label.canvas;
+            let placed = dock::label_layout(&label.name, &look, scale, width, height, |p| {
+                canvas.size_of(gpu, p)
+            });
+            label
+                .canvas
+                .present(gpu, target, [0.; 4], &placed, None, false, |_| {
+                    match &viewport {
+                        Some(viewport) => viewport.set_destination(logical.0, logical.1),
+                        None => surface.set_buffer_scale((scale.round() as i32).max(1)),
+                    }
+                    xdg_surface.set_window_geometry(0, 0, logical.0, logical.1);
+                })
+        });
+        if let Err(err) = result {
+            log::error!("can't draw the label: {err:#}");
         }
     }
 }
@@ -1380,6 +1667,14 @@ impl KeyboardHandler for App {
         {
             self.show_panel(i, serial);
         }
+        // The field has the keyboard: the caret shows and blinks.
+        if self.search.is_some() && !self.search_focused {
+            self.search_focused = true;
+            self.model.caret = true;
+            self.caret_blinks = 0;
+            self.start_caret();
+            self.redraw_search_dock();
+        }
     }
 
     fn leave(
@@ -1390,6 +1685,11 @@ impl KeyboardHandler for App {
         _: &wl_surface::WlSurface,
         _: u32,
     ) {
+        if self.search_focused {
+            self.search_focused = false;
+            self.stop_caret();
+            self.redraw_search_dock();
+        }
     }
 
     fn press_key(
@@ -1444,6 +1744,13 @@ impl PopupHandler for App {
         popup: &Popup,
         config: PopupConfigure,
     ) {
+        if let Some(label) = &mut self.label
+            && &label.popup == popup
+        {
+            label.configured = true;
+            self.draw_label();
+            return;
+        }
         let Some(open) = &mut self.search else {
             return;
         };
@@ -1461,6 +1768,10 @@ impl PopupHandler for App {
     }
 
     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        if self.label.as_ref().is_some_and(|l| &l.popup == popup) {
+            self.hide_label();
+            return;
+        }
         // A click elsewhere: search closes.
         if self
             .search

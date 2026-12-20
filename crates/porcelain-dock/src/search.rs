@@ -36,8 +36,9 @@ const BEST_NAME_SIZE: f64 = 16.;
 const KIND_SIZE: f64 = 12.;
 /// "No apps match": its padding.
 const EMPTY_PADDING: f64 = 14.;
-/// At most this many apps are listed (the rest are a few letters away).
-const MAX_ROWS: usize = 8;
+/// The panel is at most this tall: a label and eight rows. Longer lists scroll.
+const MAX_HEIGHT: f64 =
+    PANEL_PADDING * 2. + LABEL_TOP + LABEL_HEIGHT + LABEL_BOTTOM + 8. * ROW_HEIGHT;
 /// New rows fade in; the panel's height eases.
 const ROW_FADE_MS: u64 = 150;
 const HEIGHT_MS: u64 = 200;
@@ -77,7 +78,33 @@ pub fn results<'a>(apps: &'a HashMap<String, App>, query: &str) -> Vec<&'a App> 
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.id.cmp(&b.id))
     });
-    found.into_iter().map(|(a, _)| a).take(MAX_ROWS).collect()
+    found.into_iter().map(|(a, _)| a).collect()
+}
+
+/// Where `query` first appears in `name`, ignoring case: a byte range of `name`, for drawing
+/// the matched letters in medium weight.
+pub fn matched(name: &str, query: &str) -> Option<(usize, usize)> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return None;
+    }
+    let bounds: Vec<usize> = name
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain([name.len()])
+        .collect();
+    for (a, &start) in bounds.iter().enumerate() {
+        for &end in &bounds[a + 1..] {
+            let part = name[start..end].to_lowercase();
+            if part == query {
+                return Some((start, end));
+            }
+            if part.len() >= query.len() {
+                break;
+            }
+        }
+    }
+    None
 }
 
 /// One listed app.
@@ -116,8 +143,34 @@ impl Listing {
         !self.query.trim().is_empty()
     }
 
-    /// The panel's height for this listing, in logical pixels.
+    /// The panel's height for this listing, in logical pixels: all of it, up to `MAX_HEIGHT`.
     pub fn height(&self) -> f64 {
+        self.content_height().min(MAX_HEIGHT)
+    }
+
+    /// Each entry's row: its top and height, in logical pixels from the top of the content.
+    pub fn rows(&self) -> Vec<(f64, f64)> {
+        let label = LABEL_TOP + LABEL_HEIGHT + LABEL_BOTTOM;
+        let searching = self.searching();
+        let mut y = PANEL_PADDING;
+        let mut rows = Vec::with_capacity(self.entries.len());
+        for i in 0..self.entries.len() {
+            if i == 0 || (searching && i == 1) {
+                y += label;
+            }
+            let h = if searching && i == 0 {
+                BEST_HEIGHT
+            } else {
+                ROW_HEIGHT
+            };
+            rows.push((y, h));
+            y += h;
+        }
+        rows
+    }
+
+    /// The whole listing's height, scrolled or not.
+    pub fn content_height(&self) -> f64 {
         let label = LABEL_TOP + LABEL_HEIGHT + LABEL_BOTTOM;
         let body = match self.entries.len() {
             0 => EMPTY_PADDING * 2. + LABEL_HEIGHT + 4.,
@@ -134,13 +187,15 @@ pub struct PanelLayout {
     pub hits: Vec<Hit<usize>>,
 }
 
-/// Lays out the panel, `height` physical pixels tall. `glow` is a row's selection glow;
-/// `fade` how far a row has faded in.
+/// Lays out the panel, `height` physical pixels tall, its content scrolled up by `scroll`
+/// logical pixels. `glow` is a row's selection glow; `fade` how far a row has faded in.
+#[allow(clippy::too_many_arguments)]
 pub fn layout(
     listing: &Listing,
     look: &Look,
     scale: f64,
     height: i32,
+    scroll: f64,
     mut size_of: impl FnMut(&Piece) -> Size,
     glow: impl Fn(usize) -> f32,
     fade: impl Fn(&str) -> f32,
@@ -182,9 +237,12 @@ pub fn layout(
                 medium,
                 max_width: max,
                 letter_spacing: spacing,
+                bold: None,
             },
         };
-    let mut y = PANEL_PADDING;
+    // Content scrolls under the panel; pieces wholly outside it aren't drawn.
+    let content = placed.len();
+    let mut y = PANEL_PADDING - scroll;
     let label = |placed: &mut Vec<Placed>, y: &mut f64, t: &str| {
         let piece = text(
             t,
@@ -268,8 +326,23 @@ pub fn layout(
         );
         let x = p(INSET + icon_size + ROW_GAP);
         let max = Some(PANEL_WIDTH - INSET * 2. - icon_size - ROW_GAP);
+        let bold = matched(&entry.name, &listing.query);
+        let with_bold = |piece: Piece| match piece {
+            Piece::Text {
+                text,
+                size,
+                color,
+                style,
+            } => Piece::Text {
+                text,
+                size,
+                color,
+                style: TextStyle { bold, ..style },
+            },
+            other => other,
+        };
         if best {
-            let name = text(&entry.name, BEST_NAME_SIZE, color, max, 0., false);
+            let name = with_bold(text(&entry.name, BEST_NAME_SIZE, color, max, 0., false));
             let kind = text("App", KIND_SIZE, palette.secondary_text, None, 0., false);
             let (ns, ks) = (size_of(&name), size_of(&kind));
             let block = ns.height + p(1.) + ks.height;
@@ -277,7 +350,7 @@ pub fn layout(
             put(&mut placed, name, x, ny, strength, alpha);
             put(&mut placed, kind, x, ny + ns.height + p(1.), 0., alpha);
         } else {
-            let name = text(&entry.name, NAME_SIZE, color, max, 0., false);
+            let name = with_bold(text(&entry.name, NAME_SIZE, color, max, 0., false));
             let s = size_of(&name);
             let ny = match s.digits {
                 Some((dt, dh)) if dh > 0 => top + (band - dh) / 2 - dt,
@@ -285,17 +358,28 @@ pub fn layout(
             };
             put(&mut placed, name, x, ny, strength, alpha);
         }
-        hits.push(Hit {
-            target: i,
-            rect: Rect {
-                x: 0,
-                y: top,
-                w: p(PANEL_WIDTH),
-                h: band,
-            },
-        });
+        // Only the part of the row inside the panel can be clicked.
+        let (from, to) = (top.max(0), (top + band).min(height));
+        if to > from {
+            hits.push(Hit {
+                target: i,
+                rect: Rect {
+                    x: 0,
+                    y: from,
+                    w: p(PANEL_WIDTH),
+                    h: to - from,
+                },
+            });
+        }
         y += row_h;
     }
+    // Skip what's scrolled out of view (a glow reaches a little past its piece).
+    let mut kept = placed.split_off(content);
+    kept.retain(|p| {
+        let reach = margin + paint::glow_margin(scale) + px(BEST_HEIGHT, scale);
+        p.y < height + reach && p.y > -reach
+    });
+    placed.extend(kept);
     PanelLayout { placed, hits }
 }
 
@@ -310,6 +394,8 @@ pub struct Search {
     /// When each listed app appeared, for its fade.
     appeared: HashMap<String, Instant>,
     height: Tween,
+    /// How far the list is scrolled, in logical pixels.
+    scroll: f64,
 }
 
 impl Search {
@@ -323,6 +409,7 @@ impl Search {
             hits: Vec::new(),
             glow: Hover::default(),
             appeared: HashMap::new(),
+            scroll: 0.,
         };
         search.glow.set(Some(0));
         search
@@ -359,7 +446,34 @@ impl Search {
             self.height.set(height, ms, GLIDE, now);
         }
         self.listing = listing;
+        self.scroll = 0.;
         self.select(0);
+    }
+
+    /// Scrolls the list by `dy` logical pixels, staying within it. Returns whether it moved.
+    pub fn scroll_by(&mut self, dy: f64) -> bool {
+        let max = (self.listing.content_height() - self.height.target()).max(0.);
+        let scroll = (self.scroll + dy).clamp(0., max);
+        let moved = scroll != self.scroll;
+        self.scroll = scroll;
+        moved
+    }
+
+    /// Scrolls just enough to show the selected row whole.
+    fn reveal_selected(&mut self) {
+        let Some(&(top, h)) = self.listing.rows().get(self.selected) else {
+            return;
+        };
+        let view = self.height.target() - PANEL_PADDING;
+        if top - PANEL_PADDING < self.scroll {
+            self.scroll = (top - PANEL_PADDING).max(0.);
+        } else if top + h > self.scroll + view {
+            self.scroll = top + h - view;
+        }
+        // The first row brings its label back into view too.
+        if self.selected == 0 {
+            self.scroll = 0.;
+        }
     }
 
     /// Moves the selection by `step`, staying in the list. Returns whether it moved.
@@ -370,6 +484,7 @@ impl Search {
             return false;
         }
         self.select(next);
+        self.reveal_selected();
         true
     }
 
@@ -435,6 +550,7 @@ impl Search {
             look,
             scale,
             target.height,
+            self.scroll,
             |piece| canvas.size_of(gpu, piece),
             |i| glow.strength(i, now),
             |id| {
@@ -529,6 +645,40 @@ mod tests {
     }
 
     #[test]
+    fn matched_letters_ignore_case() {
+        assert_eq!(matched("Text Editor", "ed"), Some((5, 7)));
+        assert_eq!(matched("Text Editor", "TE"), Some((0, 2)));
+        assert_eq!(matched("Café", "fé"), Some((2, 5)));
+        assert_eq!(matched("Terminal", "shell"), None);
+        assert_eq!(matched("Terminal", ""), None);
+    }
+
+    #[test]
+    fn long_lists_scroll_and_arrows_follow() {
+        let many: HashMap<String, App> = (0..20)
+            .map(|i| app(&format!("app{i:02}"), &format!("App {i:02}"), &[]))
+            .map(|a| (a.id.clone(), a))
+            .collect();
+        let mut s = Search::new(&many);
+        assert_eq!(s.listing.entries.len(), 20);
+        assert_eq!(s.target_height(), MAX_HEIGHT);
+        // Down to the ninth row: the list scrolls one row.
+        for _ in 0..8 {
+            s.step(1);
+        }
+        assert_eq!(s.scroll, ROW_HEIGHT);
+        // The wheel stops at the end.
+        assert!(s.scroll_by(10_000.));
+        assert_eq!(s.scroll, s.listing.content_height() - MAX_HEIGHT);
+        assert!(!s.scroll_by(10.));
+        // Back to the first row: the label shows again.
+        for _ in 0..8 {
+            s.step(-1);
+        }
+        assert_eq!(s.scroll, 0.);
+    }
+
+    #[test]
     fn arrows_stay_in_the_list() {
         let a = apps();
         let mut s = Search::new(&a);
@@ -558,6 +708,7 @@ mod tests {
             &Look::of(Appearance::default()),
             1.,
             listing.height() as i32,
+            0.,
             measure,
             |i| if i == 0 { 1. } else { 0. },
             |_| 1.,

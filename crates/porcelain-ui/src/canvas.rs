@@ -84,10 +84,12 @@ impl Piece {
                 color,
                 style,
             } => format!(
-                "text|{size}|{:08x}|{}|{:?}|{text}",
+                "text|{size}|{:08x}|{}|{:?}|{}|{:?}|{text}",
                 color.key(),
                 style.medium,
-                style.max_width
+                style.max_width,
+                style.letter_spacing,
+                style.bold
             ),
             Piece::Icon { icon, color, fill } => {
                 format!(

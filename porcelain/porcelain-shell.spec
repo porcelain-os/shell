@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.5.0
+Version:        0.5.1
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -86,6 +86,12 @@ install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hi
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
 
 %changelog
+* Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.5.1-1
+- Search: the caret blinks while the field has the keyboard, matched letters
+  are drawn in the Medium face, and long lists scroll (wheel, touchpad, and
+  the arrow keys keep the selection in view)
+- Dock: resting on an icon shows the app's name above it
+
 * Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.5.0-1
 - Liquid workspace dots: only desktops in use get a dot; the active pill moves
   as one drop; resting on the dots grows a pill that pinches off and makes a

@@ -22,6 +22,8 @@ use crate::apps::{self, App, Picture};
 pub struct Tile {
     /// A pinned app's desktop id, or `window:<app id>` for an open app that isn't pinned.
     pub key: String,
+    /// The app's name (its desktop entry's Name), for the label over its icon.
+    pub name: String,
     pub picture: Picture,
     /// Its windows, most recently reported first.
     pub windows: Vec<u64>,
@@ -38,6 +40,8 @@ pub struct Model {
     pub reduce_motion: bool,
     /// What's typed in the search field while search is open.
     pub query: Option<String>,
+    /// The caret shows (it blinks while the field has the keyboard).
+    pub caret: bool,
 }
 
 /// Builds the tiles: the pinned apps in order, then open apps that aren't pinned, in the
@@ -55,6 +59,7 @@ pub fn tiles(
         };
         tiles.push(Tile {
             key: app.id.clone(),
+            name: app.name.clone(),
             picture: apps::picture(app.icon.as_deref()),
             windows: Vec::new(),
             exec: app.exec.clone(),
@@ -75,6 +80,7 @@ pub fn tiles(
             Some(tile) => tile.windows.push(window.id),
             None => tiles.push(Tile {
                 key,
+                name: owner.map_or_else(|| app_id.to_owned(), |a| a.name.clone()),
                 picture: apps::picture(owner.and_then(|a| a.icon.as_deref())),
                 windows: vec![window.id],
                 exec: owner.map(|a| a.exec.clone()).unwrap_or_default(),
@@ -277,7 +283,7 @@ pub fn layout(
         },
         1.,
     );
-    if model.query.is_some() {
+    if model.query.is_some() && model.caret {
         // The caret: after what's typed, or before the placeholder.
         let caret_x = if typed.is_some() {
             text_x + s.width
@@ -396,6 +402,63 @@ pub fn layout(
     DockLayout { placed, hits }
 }
 
+/// The name label over an icon the pointer rests on: a small glass pill above the dock.
+pub const LABEL_HEIGHT: f64 = 24.;
+pub const LABEL_PADDING: f64 = 12.;
+pub const LABEL_FONT_SIZE: f64 = 12.;
+/// Above the dock's top edge.
+pub const LABEL_GAP: f64 = 12.;
+/// How long the pointer rests on an icon before its name shows.
+pub const LABEL_DELAY_MS: u64 = 400;
+
+/// The label's text piece.
+pub fn label_text(name: &str, look: &Look) -> Piece {
+    Piece::text(name, LABEL_FONT_SIZE, look.palette.text)
+}
+
+/// The label's width in logical pixels, for its text's measured width (physical).
+pub fn label_width(text_width: i32, scale: f64) -> u32 {
+    (f64::from(text_width) / scale + 2. * LABEL_PADDING).ceil() as u32
+}
+
+/// Lays out the label in a `width` x `height` surface (physical pixels).
+pub fn label_layout(
+    name: &str,
+    look: &Look,
+    scale: f64,
+    width: i32,
+    height: i32,
+    mut size_of: impl FnMut(&Piece) -> Size,
+) -> Vec<Placed> {
+    let text = label_text(name, look);
+    let s = size_of(&text);
+    let y = match s.digits {
+        Some((top, h)) if h > 0 => (height - h) / 2 - top,
+        _ => (height - s.height) / 2,
+    };
+    vec![
+        Placed {
+            piece: Piece::Shape {
+                width: f64::from(width) / scale,
+                height: f64::from(height) / scale,
+                // The deck's menu corners: niri blurs the dock's popups with them.
+                radius: MENU_RADIUS,
+                color: look.background,
+                shadow: false,
+            },
+            x: 0,
+            y: 0,
+            alpha: 1.,
+        },
+        Placed {
+            piece: text,
+            x: (width - s.width) / 2,
+            y,
+            alpha: 1.,
+        },
+    ]
+}
+
 /// Launching pulses the icon's glow: in like a hover, then out.
 const PULSE_IN: Duration = Duration::from_millis(HOVER_FADE_IN_MS);
 const PULSE_OUT: Duration = Duration::from_millis(HOVER_FADE_OUT_MS);
@@ -422,6 +485,8 @@ pub struct DockView {
     started: bool,
     /// The search field's width: wider while search is open.
     search_width: Tween,
+    /// What the pointer is over.
+    under: Option<Target>,
 }
 
 impl Default for DockView {
@@ -434,6 +499,7 @@ impl Default for DockView {
             tiles: Vec::new(),
             started: false,
             search_width: Tween::at(SEARCH_WIDTH),
+            under: None,
         }
     }
 }
@@ -580,11 +646,24 @@ impl DockView {
     /// The pointer moved; returns whether to redraw.
     pub fn pointer_at(&mut self, x: f64, y: f64) -> bool {
         let target = self.target_at(x, y);
+        self.under = target;
         self.hover.set(target)
     }
 
     pub fn pointer_left(&mut self) -> bool {
+        self.under = None;
         self.hover.left()
+    }
+
+    /// The tile under the pointer and its box (physical pixels), for its name label.
+    pub fn tile_under(&self) -> Option<(u64, Rect)> {
+        let Some(target @ Target::Tile(id)) = self.under else {
+            return None;
+        };
+        self.hits
+            .iter()
+            .find(|h| h.target == target)
+            .map(|h| (id, h.rect))
     }
 
     pub fn press(&mut self) -> bool {

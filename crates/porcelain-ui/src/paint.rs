@@ -41,6 +41,7 @@ fn layout(
     scale: f64,
     medium: bool,
     letter_spacing: f64,
+    bold: Option<(usize, usize)>,
 ) -> pango::Layout {
     let layout = pangocairo::functions::create_layout(cr);
     layout.context().set_round_glyph_positions(false);
@@ -53,6 +54,14 @@ fn layout(
         attributes.insert(pango::AttrInt::new_letter_spacing(
             (letter_spacing * scale * f64::from(pango::SCALE)).round() as i32,
         ));
+    }
+    if let Some((start, end)) = bold {
+        // Red Hat Display's Medium face reports a weight fontconfig places near SemiBold, so
+        // that's the weight that picks it (asking for Medium falls back to Regular).
+        let mut weight = pango::AttrInt::new_weight(pango::Weight::Semibold);
+        weight.set_start_index(start as u32);
+        weight.set_end_index(end as u32);
+        attributes.insert(weight);
     }
     layout.set_attributes(Some(&attributes));
     layout.set_text(text);
@@ -77,6 +86,8 @@ pub struct TextStyle {
     pub max_width: Option<f64>,
     /// Extra space between letters, in logical pixels (small capitals labels).
     pub letter_spacing: f64,
+    /// A part in the Medium face, by byte range (search's matched letters).
+    pub bold: Option<(usize, usize)>,
 }
 
 /// Draws a single line of text in the interface font.
@@ -91,10 +102,18 @@ pub fn text(
     let cr = Context::new(&probe)?;
 
     // Center on the digits so every text on the bar shares one optical middle.
-    let reference = layout(&cr, "0123456789", size, scale, style.medium, 0.);
+    let reference = layout(&cr, "0123456789", size, scale, style.medium, 0., None);
     let (ink, _) = reference.pixel_extents();
 
-    let layout = layout(&cr, text, size, scale, style.medium, style.letter_spacing);
+    let layout = layout(
+        &cr,
+        text,
+        size,
+        scale,
+        style.medium,
+        style.letter_spacing,
+        style.bold,
+    );
     if let Some(max) = style.max_width {
         layout.set_width(px(max, scale) * pango::SCALE);
         layout.set_ellipsize(pango::EllipsizeMode::End);
@@ -895,5 +914,30 @@ mod tests {
         assert_eq!(plain.width(), 24);
         let knob = shape(24., 24., 12., Color::white(1.), true, 2.).unwrap();
         assert_eq!(knob.width(), 48 + 2 * shadow_margin(2.));
+    }
+}
+
+#[cfg(test)]
+mod tests_bold {
+    use super::*;
+
+    /// The matched letters really draw heavier (the font's Medium face is found).
+    #[test]
+    fn bold_range_draws_heavier() {
+        let ink = |bold| {
+            let style = TextStyle {
+                bold,
+                ..TextStyle::default()
+            };
+            let mut image = text("Terminal", 14., 2., Color::hex(0), style)
+                .unwrap()
+                .image;
+            let (w, stride) = (image.width() as usize, image.stride() as usize);
+            let data = image.data().unwrap();
+            data.chunks(stride)
+                .flat_map(|row| row[..w * 4].chunks(4).map(|p| u64::from(p[3])))
+                .sum::<u64>()
+        };
+        assert!(ink(Some((0, 2))) > ink(None));
     }
 }

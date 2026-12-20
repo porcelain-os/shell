@@ -48,6 +48,12 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     };
     let tile = |key: &str, icon, open: bool| Tile {
         key: key.into(),
+        name: match key {
+            "foot" => "Terminal",
+            "porcelain-settings" => "Settings",
+            _ => "Unknown app",
+        }
+        .into(),
         picture: Picture::Glyph(icon),
         windows: if open { vec![1] } else { Vec::new() },
         exec: Vec::new(),
@@ -61,6 +67,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         look: Look::of(appearance),
         reduce_motion: false,
         query: options.search.clone(),
+        caret: options.search.is_some(),
         logo: concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/logo.png").into(),
     };
     let scale = options.scale;
@@ -161,6 +168,29 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     cr.set_source_surface(&surface, f64::from(x0), f64::from(y0))?;
     cr.paint()?;
 
+    // Hovering the Terminal: its name label, centered over it, above the dock.
+    if hover
+        && let Some(hit) = laid
+            .hits
+            .iter()
+            .find(|h| h.target == Target::Tile(terminal))
+    {
+        let text = crate::dock::label_text("Terminal", &model.look);
+        let w = px(
+            f64::from(crate::dock::label_width(size_of(&text).width, scale)),
+            scale,
+        );
+        let h = px(crate::dock::LABEL_HEIGHT, scale);
+        let placed = crate::dock::label_layout("Terminal", &model.look, scale, w, h, size_of);
+        let lx = x0 + hit.rect.x + hit.rect.w / 2 - w / 2;
+        let ly = y0 - px(crate::dock::LABEL_GAP, scale) - h;
+        for p in &placed {
+            let painted = p.piece.paint(scale)?;
+            cr.set_source_surface(&painted.image, f64::from(lx + p.x), f64::from(ly + p.y))?;
+            cr.paint_with_alpha(p.alpha.into())?;
+        }
+    }
+
     if let Some(query) = &options.search {
         let sample = |id: &str, name: &str, icon: &str, words: &[&str]| crate::apps::App {
             id: id.into(),
@@ -200,6 +230,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             &model.look,
             scale,
             panel_h,
+            0.,
             size_of,
             |i| if i == 0 { 1. } else { 0. },
             |_| 1.,
