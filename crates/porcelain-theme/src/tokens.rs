@@ -42,6 +42,14 @@ pub struct Palette {
     pub fill: crate::Color,
     /// An icon drawn on a fill (the speaker on the volume slider).
     pub on_fill: crate::Color,
+    /// A switch's knob.
+    pub knob: crate::Color,
+    /// A switch's knob while the switch is on: dark in dark mode, against the light track.
+    pub knob_on: crate::Color,
+    /// The volume slider knob's soft shadow.
+    pub knob_shadow: crate::Color,
+    /// A hairline around the volume slider's knob, so a white knob stays visible on white.
+    pub knob_edge: crate::Color,
     /// The top of the desktop's background gradient. The wallpaper covers it.
     pub desktop_top: crate::Color,
     /// The bottom of the desktop's background gradient, and niri's base color behind the wallpaper.
@@ -66,6 +74,10 @@ pub const LIGHT: Palette = Palette {
     track: crate::Color::hex(0x223149).with_alpha(0.16),
     fill: crate::Color::hex(0xFFFFFF),
     on_fill: crate::Color::hex(0x516078),
+    knob: crate::Color::hex(0xFFFFFF),
+    knob_on: crate::Color::hex(0xFFFFFF),
+    knob_shadow: crate::Color::hex(0x000000).with_alpha(0.18),
+    knob_edge: crate::Color::hex(0x000000).with_alpha(0.08),
     desktop_top: crate::Color::hex(0xFBFCFD),
     desktop_bottom: crate::Color::hex(0xEEF2F8),
     status_red: crate::Color::hex(0xED6666),
@@ -85,6 +97,10 @@ pub const DARK: Palette = Palette {
     track: crate::Color::hex(0xFFFFFF).with_alpha(0.18),
     fill: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
     on_fill: crate::Color::hex(0x2E2F34),
+    knob: crate::Color::hex(0xFFFFFF),
+    knob_on: crate::Color::hex(0x1C1D22),
+    knob_shadow: crate::Color::hex(0x000000).with_alpha(0.18),
+    knob_edge: crate::Color::hex(0x000000).with_alpha(0.08),
     desktop_top: crate::Color::hex(0x1C1D22),
     desktop_bottom: crate::Color::hex(0x08080A),
     status_red: crate::Color::hex(0xED6666),
@@ -104,6 +120,10 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
         track: a.track.mix(b.track, t),
         fill: a.fill.mix(b.fill, t),
         on_fill: a.on_fill.mix(b.on_fill, t),
+        knob: a.knob.mix(b.knob, t),
+        knob_on: a.knob_on.mix(b.knob_on, t),
+        knob_shadow: a.knob_shadow.mix(b.knob_shadow, t),
+        knob_edge: a.knob_edge.mix(b.knob_edge, t),
         desktop_top: a.desktop_top.mix(b.desktop_top, t),
         desktop_bottom: a.desktop_bottom.mix(b.desktop_bottom, t),
         status_red: a.status_red.mix(b.status_red, t),
@@ -371,6 +391,17 @@ pub mod menu {
     pub const SWITCH_STRETCH: f64 = 4.0;
     /// The volume slider (Apple-style: a capsule that fills, its knob as tall as the capsule).
     pub const SLIDER_HEIGHT: f64 = 24.0;
+    /// The slider knob's shadow: how far it spreads, how far down it sits, and how far past the
+    /// knob it can reach.
+    pub const KNOB_SHADOW_BLUR: f64 = 2.0;
+    /// The slider knob's shadow: how far it spreads, how far down it sits, and how far past the
+    /// knob it can reach.
+    pub const KNOB_SHADOW_OFFSET: f64 = 1.0;
+    /// The slider knob's shadow: how far it spreads, how far down it sits, and how far past the
+    /// knob it can reach.
+    pub const KNOB_SHADOW_REACH: f64 = 4.0;
+    /// The width of the knob's hairline edge.
+    pub const KNOB_EDGE_WIDTH: f64 = 0.5;
     /// A click or scroll on the volume eases the slider in this time.
     pub const SLIDER_EASE_MS: u32 = 120;
     /// New rows fade in; the menu's height eases.
