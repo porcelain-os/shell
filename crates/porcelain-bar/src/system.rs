@@ -1,4 +1,4 @@
-//! Wi-Fi (NetworkManager) and battery (UPower) over D-Bus.
+//! Network (NetworkManager) and battery (UPower) over D-Bus.
 //!
 //! Each runs on its own thread that sleeps in libdbus until a signal arrives, re-reads the
 //! state and sends it to the bar only when it changed. Nothing polls.
@@ -15,15 +15,16 @@ use dbus::message::{MatchRule, MessageType};
 
 use crate::Message;
 
-/// What the Wi-Fi icon shows.
+/// What the network icon shows. It is always shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Wifi {
-    /// No Wi-Fi hardware (a desktop or a VM): no icon.
+pub enum Network {
+    /// Not connected (or NetworkManager isn't running): Wi-Fi off.
     #[default]
-    Absent,
-    /// Wi-Fi is off or not connected.
     Disconnected,
-    Connected,
+    /// Connected by cable.
+    Ethernet,
+    /// Connected over Wi-Fi (shown even if a cable is connected too).
+    Wifi,
 }
 
 /// The battery, if the machine has one.
@@ -37,6 +38,7 @@ pub struct Battery {
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 const NM_DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+const NM_DEVICE_TYPE_ETHERNET: u32 = 1;
 const NM_DEVICE_TYPE_WIFI: u32 = 2;
 const NM_DEVICE_STATE_ACTIVATED: u32 = 100;
 
@@ -53,15 +55,15 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub fn spawn(sender: calloop::channel::Sender<Message>) {
-    let wifi_sender = sender.clone();
+    let network_sender = sender.clone();
     thread::Builder::new()
-        .name("wifi".into())
+        .name("network".into())
         .spawn(move || {
-            let result = follow(NM_RULE, read_wifi, |wifi| {
-                wifi_sender.send(Message::Wifi(wifi)).is_ok()
+            let result = follow(NM_RULE, read_network, |network| {
+                network_sender.send(Message::Network(network)).is_ok()
             });
             if let Err(err) = result {
-                log::warn!("Wi-Fi status unavailable: {err:#}");
+                log::warn!("network status unavailable: {err:#}");
             }
         })
         .expect("can't start a thread");
@@ -148,30 +150,27 @@ fn follow<T: PartialEq + Copy>(
     }
 }
 
-fn read_wifi(conn: &Connection) -> Wifi {
-    let result = (|| -> Result<Wifi, dbus::Error> {
+fn read_network(conn: &Connection) -> Network {
+    let result = (|| -> Result<Network, dbus::Error> {
         let nm = conn.with_proxy(NM, NM_PATH, CALL_TIMEOUT);
         let devices: Vec<dbus::Path<'static>> = nm.get(NM, "Devices")?;
-        let mut found = false;
+        let mut network = Network::Disconnected;
         for path in devices {
             let device = conn.with_proxy(NM, path, CALL_TIMEOUT);
-            if device.get::<u32>(NM_DEVICE, "DeviceType")? != NM_DEVICE_TYPE_WIFI {
+            if device.get::<u32>(NM_DEVICE, "State")? != NM_DEVICE_STATE_ACTIVATED {
                 continue;
             }
-            found = true;
-            if device.get::<u32>(NM_DEVICE, "State")? == NM_DEVICE_STATE_ACTIVATED {
-                return Ok(Wifi::Connected);
+            match device.get::<u32>(NM_DEVICE, "DeviceType")? {
+                NM_DEVICE_TYPE_WIFI => return Ok(Network::Wifi),
+                NM_DEVICE_TYPE_ETHERNET => network = Network::Ethernet,
+                _ => {}
             }
         }
-        Ok(if found {
-            Wifi::Disconnected
-        } else {
-            Wifi::Absent
-        })
+        Ok(network)
     })();
     result.unwrap_or_else(|err| {
-        log::debug!("can't read Wi-Fi state: {err}");
-        Wifi::Absent
+        log::debug!("can't read the network state: {err}");
+        Network::Disconnected
     })
 }
 

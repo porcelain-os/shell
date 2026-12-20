@@ -10,7 +10,7 @@ use crate::bar::{Model, Piece, Size, layout};
 use crate::niri::Workspace;
 use crate::paint::px;
 use crate::sound::Sound;
-use crate::system::{Battery, Wifi};
+use crate::system::{Battery, Network};
 use crate::theme::{Appearance, BAR_HEIGHT};
 
 pub struct Options {
@@ -48,7 +48,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         date: "Tue 8 Dec".into(),
         time: "13:41".into(),
         workspaces: vec![ws(1, true), ws(2, false), ws(3, false)],
-        wifi: Wifi::Connected,
+        network: Network::Wifi,
         sound: Some(Sound {
             volume: 0.6,
             muted: false,

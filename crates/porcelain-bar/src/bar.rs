@@ -9,7 +9,7 @@ use crate::niri::Workspace;
 use crate::paint::{self, Icon, px};
 use crate::render::{Draw, Gpu, Rect, Target, Texture};
 use crate::sound::Sound;
-use crate::system::{Battery, Wifi};
+use crate::system::{Battery, Network};
 use crate::theme::*;
 
 /// Everything the bar shows. Shared by the bars of all outputs.
@@ -18,7 +18,7 @@ pub struct Model {
     pub date: String,
     pub time: String,
     pub workspaces: Vec<Workspace>,
-    pub wifi: Wifi,
+    pub network: Network,
     pub sound: Option<Sound>,
     pub battery: Option<Battery>,
     pub appearance: Appearance,
@@ -268,24 +268,23 @@ pub fn layout(
         }
     }
 
-    if let Some(sound) = model.sound {
-        let icon = if sound.muted {
-            Icon::VolumeX
-        } else if sound.volume < 0.005 {
-            Icon::Volume
-        } else if sound.volume < 0.5 {
-            Icon::Volume1
-        } else {
-            Icon::Volume2
-        };
-        push_icon(&mut placed, &mut right, icon, None);
-    }
+    // Sound is always shown: muted when there is no output device or no sound server.
+    let sound_icon = match model.sound {
+        None => Icon::VolumeX,
+        Some(sound) if sound.muted => Icon::VolumeX,
+        Some(sound) if sound.volume < 0.005 => Icon::Volume,
+        Some(sound) if sound.volume < 0.5 => Icon::Volume1,
+        Some(_) => Icon::Volume2,
+    };
+    push_icon(&mut placed, &mut right, sound_icon, None);
 
-    match model.wifi {
-        Wifi::Absent => {}
-        Wifi::Disconnected => push_icon(&mut placed, &mut right, Icon::WifiOff, None),
-        Wifi::Connected => push_icon(&mut placed, &mut right, Icon::Wifi, None),
-    }
+    // The network is always shown too.
+    let network_icon = match model.network {
+        Network::Disconnected => Icon::WifiOff,
+        Network::Ethernet => Icon::Ethernet,
+        Network::Wifi => Icon::Wifi,
+    };
+    push_icon(&mut placed, &mut right, network_icon, None);
 
     (placed, hits)
 }
@@ -602,7 +601,7 @@ mod tests {
             date: "Tue 8 Dec".into(),
             time: "13:41".into(),
             workspaces: vec![ws(1, 1, true), ws(2, 2, false), ws(3, 3, false)],
-            wifi: Wifi::Connected,
+            network: Network::Wifi,
             sound: Some(Sound {
                 volume: 0.6,
                 muted: false,
@@ -683,9 +682,9 @@ mod tests {
     }
 
     #[test]
-    fn absent_hardware_has_no_icon() {
+    fn only_the_battery_hides() {
         let mut m = model();
-        m.wifi = Wifi::Absent;
+        m.network = Network::Disconnected;
         m.battery = None;
         m.sound = None;
         let (placed, _) = layout(&m, None, 1., 1920, measure(1.), |_| 0.);
@@ -693,7 +692,7 @@ mod tests {
             .iter()
             .filter(|p| matches!(p.piece, Piece::Icon { .. }))
             .count();
-        assert_eq!(icons, 1, "only the bell");
+        assert_eq!(icons, 3, "network, sound and the bell");
         assert!(
             !placed
                 .iter()

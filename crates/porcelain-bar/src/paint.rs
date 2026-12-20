@@ -78,9 +78,11 @@ pub fn text(text: &str, size: f64, scale: f64, color: Color) -> anyhow::Result<T
     })
 }
 
-/// A Feather icon (feathericons.com, MIT license).
+/// A Feather icon (feathericons.com, MIT license). Feather has no Ethernet icon, so that one
+/// comes from Lucide (lucide.dev, ISC license), a fork of Feather on the same grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
+    Ethernet,
     Wifi,
     WifiOff,
     Volume,
@@ -299,6 +301,10 @@ impl<'a> Pen<'a> {
         self.cr.line_to(x, y);
     }
 
+    fn close(&self) {
+        self.cr.close_path();
+    }
+
     fn line(&self, x1: f64, y1: f64, x2: f64, y2: f64) {
         self.move_to(x1, y1);
         self.line_to(x2, y2);
@@ -405,6 +411,29 @@ fn draw_feather(p: &Pen, icon: Icon) {
     let battery_tip = || p.line(23., 13., 23., 11.);
 
     match icon {
+        Icon::Ethernet => {
+            // Lucide "ethernet-port": the socket, then its four pins (M6 8v1 ... M18 8v1).
+            p.move_to(19., 17.);
+            p.arc_to(2., false, false, 17.235, 18.059);
+            p.line_to(16.765, 18.941);
+            p.arc_to(2., false, true, 15., 20.);
+            p.line_to(9., 20.);
+            p.arc_to(2., false, true, 7.235, 18.941);
+            p.line_to(6.765, 18.059);
+            p.arc_to(2., false, false, 5., 17.);
+            p.line_to(4., 17.);
+            p.arc_to(2., false, true, 2., 15.);
+            p.line_to(2., 6.);
+            p.arc_to(2., false, true, 4., 4.);
+            p.line_to(20., 4.);
+            p.arc_to(2., false, true, 22., 6.);
+            p.line_to(22., 15.);
+            p.arc_to(2., false, true, 20., 17.);
+            p.close();
+            for x in [6., 10., 14., 18.] {
+                p.line(x, 8., x, 9.);
+            }
+        }
         Icon::Wifi => {
             // M5 12.55a11 11 0 0 1 14.08 0 / M1.42 9a16 16 0 0 1 21.16 0
             p.move_to(5., 12.55);
@@ -502,7 +531,8 @@ mod tests {
         bbox
     }
 
-    const ALL: [Icon; 9] = [
+    const ALL: [Icon; 10] = [
+        Icon::Ethernet,
         Icon::Wifi,
         Icon::WifiOff,
         Icon::Volume,

@@ -49,6 +49,10 @@ pub const GLOW_RADIUS: f64 = 6.;
 pub const HOVER_FADE_IN_MS: u64 = 150;
 pub const HOVER_FADE_OUT_MS: u64 = 220;
 
+/// How strong the hover glow is (the user's choice: 35% of the first version), as on the
+/// title bars.
+pub const GLOW_STRENGTH: f32 = 0.35;
+
 /// A pressed control's glow dims to this fraction.
 pub const PRESSED_GLOW: f32 = 0.5;
 
@@ -117,9 +121,9 @@ pub const LIGHT: Palette = Palette {
     secondary_text: Color::hex(0x516078),
     glass_tint: Color::white(0.55),
     solid: Color::hex(0xF7F9FC),
-    // The accent #35577F; 60% as on the title bars.
+    // The accent #35577F, as on the title bars.
     glow: Color {
-        a: 0.6,
+        a: 0.6 * GLOW_STRENGTH,
         ..Color::hex(0x35577F)
     },
 };
@@ -130,7 +134,7 @@ pub const DARK: Palette = Palette {
     glass_tint: Color::white(0.08),
     solid: Color::hex(0x2E2F34),
     // The dark accent is white 90%.
-    glow: Color::white(0.9),
+    glow: Color::white(0.9 * GLOW_STRENGTH),
 };
 
 /// The appearance settings, from the `porcelain {}` section of niri's config.

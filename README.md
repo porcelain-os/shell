@@ -12,8 +12,9 @@ The top bar, 30 px tall, on every output:
 
 - Left: one dot per workspace on that output; the active one is a pill. Click a dot to switch.
 - Center: the date and time ("Tue 8 Dec  13:41").
-- Right: Wi-Fi, sound, battery with its percentage, and notifications. Wi-Fi and the battery
-  show only on machines that have them.
+- Right: the network (Wi-Fi, Ethernet, or Wi-Fi off when not connected), sound (muted when
+  there is no output), the battery with its percentage, and notifications. Only the battery
+  hides, on machines that have none.
 
 Looks follow the Porcelain design deck: Red Hat Display, thin 1 px Feather icons, the glass
 material (white 55% light, 8% dark, over niri's blur) and a solid color with Reduce
@@ -77,4 +78,5 @@ Release with a `SHA256SUMS` file; porcelain-os pins the release in its `build_fi
 
 ## License
 
-GPL-3.0-or-later. Feather icons (feathericons.com) are MIT licensed.
+GPL-3.0-or-later. Feather icons (feathericons.com) are MIT licensed; the Ethernet icon is
+Lucide's "ethernet-port" (lucide.dev, ISC licensed).

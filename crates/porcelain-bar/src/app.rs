@@ -125,7 +125,7 @@ impl App {
         let before = self.model.clone();
         match message {
             Message::Workspaces(workspaces) => self.model.workspaces = workspaces,
-            Message::Wifi(wifi) => self.model.wifi = wifi,
+            Message::Network(network) => self.model.network = network,
             Message::Battery(battery) => self.model.battery = battery,
             Message::Sound(sound) => self.model.sound = sound,
         }

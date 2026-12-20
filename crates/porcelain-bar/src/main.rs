@@ -29,7 +29,7 @@ use crate::app::App;
 /// Updates from the threads that follow the system, for the main loop.
 pub enum Message {
     Workspaces(Vec<niri::Workspace>),
-    Wifi(system::Wifi),
+    Network(system::Network),
     Battery(Option<system::Battery>),
     Sound(Option<sound::Sound>),
 }

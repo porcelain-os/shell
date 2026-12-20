@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.1.0
+Version:        0.1.1
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -72,5 +72,9 @@ install -Dpm0755 target/release/porcelain-bar -t %{buildroot}%{_bindir}
 %{_bindir}/porcelain-bar
 
 %changelog
+* Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.1.1-1
+- Network always shown: Wi-Fi, Ethernet, or Wi-Fi off; sound always shown
+- Hover glow at 35%
+
 * Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.1.0-1
 - First release: the top bar
