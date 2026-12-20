@@ -25,6 +25,7 @@ use smithay_client_toolkit::shell::xdg::XdgPositioner;
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
+use std::time::Instant;
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
@@ -40,7 +41,7 @@ use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_wm_base};
 use crate::bar::{BarTarget, BarView, Model};
 use crate::menu::{self, Action, MenuKind, MenuView};
 use crate::render::{Gpu, Target};
-use crate::theme::{BAR_HEIGHT, MENU_GAP};
+use crate::theme::{BAR_HEIGHT, Look, LookMotion, MENU_GAP};
 use crate::{Message, clock, niri, settings, sound, system};
 
 /// The layer-shell namespace; niri's layer-rule matches it to blur the bar's background.
@@ -60,6 +61,8 @@ struct Bar {
     view: BarView,
     frame_pending: bool,
     dirty: bool,
+    /// Whether the opaque region is set (Reduce transparency, once fully faded in).
+    opaque: bool,
 }
 
 impl Bar {
@@ -122,6 +125,8 @@ pub struct App {
     /// The bar under the pointer, by surface.
     pointer_surface: Option<ObjectId>,
     menu: Option<OpenMenu>,
+    /// Colors crossfading after dark mode or Reduce transparency changes.
+    look: LookMotion,
     sender: calloop::channel::Sender<Message>,
     sound: sound::Control,
     pub model: Model,
@@ -144,6 +149,7 @@ impl App {
         let viewporter = globals.bind(qh, 1..=1, Ignore).ok();
         let gpu = Gpu::new(&conn)?;
         let (date, time) = clock::now();
+        let appearance = settings::load();
         Ok(Self {
             registry_state: RegistryState::new(globals),
             seat_state: SeatState::new(globals, qh),
@@ -168,9 +174,11 @@ impl App {
             model: Model {
                 date,
                 time,
-                appearance: settings::load(),
+                appearance,
+                look: Look::of(appearance),
                 ..Model::default()
             },
+            look: LookMotion::new(appearance),
             exit: false,
         })
     }
@@ -218,9 +226,9 @@ impl App {
         if appearance != self.model.appearance {
             log::info!("appearance: {appearance:?}");
             self.model.appearance = appearance;
+            self.look.set(appearance, Instant::now());
             for bar in &mut self.bars {
                 bar.view.invalidate();
-                set_opaque_region(&self.compositor, bar, appearance.reduce_transparency);
             }
             self.redraw_all();
             if let Some(menu) = &mut self.menu {
@@ -283,6 +291,7 @@ impl App {
             view: BarView::default(),
             frame_pending: false,
             dirty: true,
+            opaque: false,
         });
     }
 
@@ -331,6 +340,15 @@ impl App {
         }
 
         bar.dirty = false;
+        let now = Instant::now();
+        self.model.look = self.look.look(now);
+        let look_moving = self.look.animating(now);
+        // Opaque only once the solid color has fully faded in.
+        let opaque = self.model.appearance.reduce_transparency && !look_moving;
+        if opaque != bar.opaque {
+            bar.opaque = opaque;
+            set_opaque_region(&self.compositor, bar, opaque);
+        }
         let scale = bar.scale();
         let logical = (bar.width as i32, BAR_HEIGHT as i32);
         let viewport = bar.viewport.clone();
@@ -348,7 +366,7 @@ impl App {
                     Some(viewport) => viewport.set_destination(logical.0, logical.1),
                     None => surface.set_buffer_scale((scale.round() as i32).max(1)),
                 }
-                if animating {
+                if animating || look_moving {
                     surface.frame(&qh, FrameCallbackData(surface.clone()));
                     wants_frame = true;
                 }
@@ -500,7 +518,15 @@ impl App {
         if !menu.configured || menu.frame_pending || !menu.dirty {
             return;
         }
-        let (width, height) = (menu.physical(menu.size.0), menu.physical(menu.size.1));
+        // The height eases when rows come and go: the surface and its geometry (which the
+        // compositor's blur follows) grow or shrink a little every frame.
+        let reduce_motion = self.model.appearance.reduce_motion;
+        let logical_height = menu
+            .view
+            .height(menu.size.1, reduce_motion, Instant::now())
+            .round()
+            .max(1.) as u32;
+        let (width, height) = (menu.physical(menu.size.0), menu.physical(logical_height));
         if width <= 0 || height <= 0 {
             return;
         }
@@ -516,9 +542,12 @@ impl App {
             },
         }
         menu.dirty = false;
+        self.model.look = self.look.look(Instant::now());
+        let look_moving = self.look.animating(Instant::now());
         let scale = menu.scale();
-        let logical = (menu.size.0 as i32, menu.size.1 as i32);
+        let logical = (menu.size.0 as i32, logical_height as i32);
         let viewport = menu.viewport.clone();
+        let xdg_surface = menu.popup.xdg_surface().clone();
         let qh = self.qh.clone();
         let mut wants_frame = false;
         let target = menu.target.as_ref().expect("created above");
@@ -529,7 +558,8 @@ impl App {
                     Some(viewport) => viewport.set_destination(logical.0, logical.1),
                     None => surface.set_buffer_scale((scale.round() as i32).max(1)),
                 }
-                if animating {
+                xdg_surface.set_window_geometry(0, 0, logical.0, logical.1);
+                if animating || look_moving {
                     surface.frame(&qh, FrameCallbackData(surface.clone()));
                     wants_frame = true;
                 }
@@ -726,7 +756,7 @@ impl CompositorHandler for App {
             && menu.popup.wl_surface() == surface
         {
             menu.frame_pending = false;
-            if menu.view.animating() {
+            if menu.view.animating() || self.look.animating(Instant::now()) {
                 menu.dirty = true;
             }
             self.draw_menu();
@@ -735,7 +765,7 @@ impl CompositorHandler for App {
         if let Some(i) = self.bar_index(surface) {
             let bar = &mut self.bars[i];
             bar.frame_pending = false;
-            if bar.view.animating() {
+            if bar.view.animating() || self.look.animating(Instant::now()) {
                 bar.dirty = true;
             }
             self.draw(i);
@@ -824,11 +854,7 @@ impl LayerShellHandler for App {
         if bar.width != width {
             bar.width = width;
             bar.view.invalidate();
-            set_opaque_region(
-                &self.compositor,
-                bar,
-                self.model.appearance.reduce_transparency,
-            );
+            set_opaque_region(&self.compositor, bar, bar.opaque);
         }
         bar.dirty = true;
         // A configure needs a new frame even if one is pending.

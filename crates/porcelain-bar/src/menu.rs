@@ -5,10 +5,12 @@
 //! shapes). The volume slider is Apple-style: a capsule that fills, with a knob as tall as the
 //! capsule.
 
-use std::time::Instant;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use crate::bar::{Model, sound_icon};
 use crate::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
+use crate::motion::{GLIDE, LINEAR, REDUCED_MS, SETTLE, Tween};
 use crate::paint::{self, Icon, TextStyle, px};
 use crate::render::{Gpu, Rect, Target};
 use crate::sound::Sound;
@@ -95,6 +97,20 @@ impl Row {
         }
     }
 
+    /// Names the row across model changes, to fade in rows that are new.
+    fn key(&self) -> String {
+        match self {
+            Row::Head { title, .. } => format!("head {title}"),
+            Row::Item { label, .. } => format!("item {label}"),
+            Row::Label(label) => format!("label {label}"),
+            Row::Separator => "separator".into(),
+            Row::Slider(_) => "slider".into(),
+            Row::Password { .. } => "password".into(),
+            Row::Info(info) => format!("info {info}"),
+            Row::Empty(message) => format!("empty {message}"),
+        }
+    }
+
     fn action(&self) -> Option<&RowAction> {
         match self {
             Row::Head { action, .. } | Row::Item { action, .. } => action.as_ref(),
@@ -122,6 +138,35 @@ struct Password {
 const PASSWORD_MIN: usize = 8;
 const PASSWORD_MAX: usize = 63;
 
+/// The Wi-Fi switch in motion.
+struct SwitchMotion {
+    /// The knob, 0 off to 1 on (passes 1 a little as it settles).
+    position: Tween,
+    /// The track's color, 0 off to 1 on.
+    color: Tween,
+    /// The knob's stretch while pressed, 0 to 1.
+    stretch: Tween,
+    /// Clicked to this state; shown until NetworkManager agrees (or gives up).
+    pending: Option<(bool, Instant)>,
+}
+
+/// How long a clicked switch waits for NetworkManager before showing its real state.
+const SWITCH_PENDING: Duration = Duration::from_secs(5);
+
+/// One frame's animated values, for the layout.
+#[derive(Debug, Clone, Default)]
+struct Motion {
+    switch_position: f64,
+    switch_color: f64,
+    switch_stretch: f64,
+    /// The slider's volume as shown (easing, or following a drag).
+    volume: Option<f64>,
+    /// Each row's opacity, by index.
+    row_alpha: Vec<f32>,
+    reduce: bool,
+    dark_mode: bool,
+}
+
 /// One open menu: its rows, hover state, slider drag and password field.
 pub struct MenuView {
     pub kind: MenuKind,
@@ -136,6 +181,14 @@ pub struct MenuView {
     password: Option<Password>,
     joining: Option<String>,
     failed: Option<String>,
+    switch: Option<SwitchMotion>,
+    volume: Option<Tween>,
+    /// Rows shown so far (none fade in on the first frame), and rows fading in.
+    seen_rows: Option<HashSet<String>>,
+    row_fades: HashMap<String, Tween>,
+    /// The menu's height in logical pixels, easing when rows come and go.
+    height: Option<Tween>,
+    reduce_motion: bool,
 }
 
 impl MenuView {
@@ -151,7 +204,127 @@ impl MenuView {
             password: None,
             joining: None,
             failed: None,
+            switch: None,
+            volume: None,
+            seen_rows: None,
+            row_fades: HashMap::new(),
+            height: None,
+            reduce_motion: false,
         }
+    }
+
+    /// The height to draw now, in logical pixels: eases toward `size()` when rows come and go.
+    pub fn height(&mut self, target: u32, reduce_motion: bool, now: Instant) -> f64 {
+        let target = f64::from(target);
+        let height = self.height.get_or_insert_with(|| Tween::at(target));
+        if height.target() != target {
+            if reduce_motion {
+                height.jump(target);
+            } else {
+                height.set(target, MENU_RESIZE_MS, GLIDE, now);
+            }
+        }
+        height.value(now)
+    }
+
+    /// Updates the animated values for this frame from the model.
+    fn motion(&mut self, model: &Model, now: Instant) -> Motion {
+        let reduce = model.appearance.reduce_motion;
+        self.reduce_motion = reduce;
+        let mut motion = Motion {
+            reduce,
+            dark_mode: model.appearance.dark_mode,
+            ..Motion::default()
+        };
+
+        // The switch shows a click at once, then what NetworkManager says.
+        let model_on = self.rows.iter().find_map(|r| match r {
+            Row::Head {
+                right: HeadRight::Switch(on),
+                ..
+            } => Some(*on),
+            _ => None,
+        });
+        if let Some(model_on) = model_on {
+            let switch = self.switch.get_or_insert_with(|| {
+                let v = if model_on { 1. } else { 0. };
+                SwitchMotion {
+                    position: Tween::at(v),
+                    color: Tween::at(v),
+                    stretch: Tween::at(0.),
+                    pending: None,
+                }
+            });
+            if let Some((pending, since)) = switch.pending
+                && (pending == model_on || now.duration_since(since) > SWITCH_PENDING)
+            {
+                switch.pending = None;
+            }
+            let on = switch.pending.map_or(model_on, |(p, _)| p);
+            let v = if on { 1. } else { 0. };
+            if switch.position.target() != v {
+                if reduce {
+                    switch.position.set(v, REDUCED_MS, LINEAR, now);
+                    switch.color.set(v, REDUCED_MS, LINEAR, now);
+                } else {
+                    switch.position.set(v, SWITCH_MS, SETTLE, now);
+                    switch.color.set(v, SWITCH_MS, GLIDE, now);
+                    switch.stretch.set(0., SWITCH_MS, GLIDE, now);
+                }
+            }
+            motion.switch_position = switch.position.value(now);
+            motion.switch_color = switch.color.value(now).clamp(0., 1.);
+            motion.switch_stretch = switch.stretch.value(now).clamp(0., 1.);
+        }
+
+        // The slider follows a drag exactly, and eases to a clicked or scrolled volume.
+        if let Some(sound) = self.rows.iter().find_map(|r| match r {
+            Row::Slider(sound) => Some(*sound),
+            _ => None,
+        }) {
+            let target = self.dragging.unwrap_or(sound.volume).clamp(0., 1.);
+            let volume = self.volume.get_or_insert_with(|| Tween::at(target));
+            if volume.target() != target {
+                if self.dragging.is_some() {
+                    volume.jump(target);
+                } else {
+                    volume.set(target, SLIDER_EASE_MS, GLIDE, now);
+                }
+            }
+            motion.volume = Some(volume.value(now).clamp(0., 1.));
+        }
+
+        // Rows that weren't there before fade in.
+        let keys: Vec<String> = self.rows.iter().map(Row::key).collect();
+        match &mut self.seen_rows {
+            None => self.seen_rows = Some(keys.iter().cloned().collect()),
+            Some(seen) => {
+                for key in &keys {
+                    if seen.insert(key.clone()) {
+                        let mut fade = Tween::at(0.);
+                        fade.set(1., ROW_FADE_MS, GLIDE, now);
+                        self.row_fades.insert(key.clone(), fade);
+                    }
+                }
+                // A row that left fades in again if it comes back.
+                seen.retain(|k| keys.contains(k));
+            }
+        }
+        self.row_fades.retain(|_, f| !f.done(now));
+        motion.row_alpha = keys
+            .iter()
+            .map(|k| self.row_fades.get(k).map_or(1., |f| f.value(now) as f32))
+            .collect();
+        motion
+    }
+
+    fn moving(&self, now: Instant) -> bool {
+        self.switch
+            .as_ref()
+            .is_some_and(|s| !(s.position.done(now) && s.color.done(now) && s.stretch.done(now)))
+            || self.volume.as_ref().is_some_and(|v| !v.done(now))
+            || !self.row_fades.is_empty()
+            || self.height.as_ref().is_some_and(|h| !h.done(now))
     }
 
     /// The menu's size in logical pixels for this model.
@@ -298,13 +471,15 @@ impl MenuView {
         self.canvas.begin(gpu, target, scale)?;
         let now = Instant::now();
         self.hover.prune(now);
-        let animating = self.hover.animating(now);
         self.rows = self.rows(model);
+        let motion = self.motion(model, now);
+        let animating = self.hover.animating(now) || self.moving(now);
         let hover = &self.hover;
         let canvas = &mut self.canvas;
         let laid = layout(
             &self.rows,
-            model.appearance,
+            &motion,
+            &model.look,
             scale,
             target.height,
             |piece| canvas.size_of(gpu, piece),
@@ -323,7 +498,8 @@ impl MenuView {
     }
 
     pub fn animating(&self) -> bool {
-        self.hover.animating(Instant::now())
+        let now = Instant::now();
+        self.hover.animating(now) || self.moving(now)
     }
 
     pub fn invalidate(&mut self) {
@@ -358,6 +534,7 @@ impl MenuView {
     }
 
     pub fn pointer_left(&mut self) -> bool {
+        self.unstretch();
         self.hover.left()
     }
 
@@ -371,9 +548,44 @@ impl MenuView {
                 return (false, Some(Action::ToggleMute));
             }
             self.dragging = self.slider_value(x);
+            // The click eases there; dragging from then on follows the pointer exactly.
+            if let (Some(v), Some(volume)) = (self.dragging, &mut self.volume) {
+                let ms = if self.reduce_motion {
+                    0
+                } else {
+                    SLIDER_EASE_MS
+                };
+                volume.set(v, ms, GLIDE, Instant::now());
+            }
             return (true, self.dragging.map(Action::SetVolume));
         }
-        (self.hover.press().is_some(), None)
+        let pressed = self.hover.press();
+        if let Some(MenuHit::Row(i)) = pressed
+            && matches!(
+                self.rows.get(i),
+                Some(Row::Head {
+                    right: HeadRight::Switch(_),
+                    ..
+                })
+            )
+            && !self.reduce_motion
+            && let Some(switch) = &mut self.switch
+        {
+            // Apple's switch: the knob stretches while pressed.
+            switch
+                .stretch
+                .set(1., HOVER_FADE_IN_MS, GLIDE, Instant::now());
+        }
+        (pressed.is_some(), None)
+    }
+
+    /// The pointer left while pressed, or the press was cancelled: the knob unstretches.
+    fn unstretch(&mut self) {
+        if let Some(switch) = &mut self.switch
+            && switch.stretch.target() != 0.
+        {
+            switch.stretch.set(0., SWITCH_MS, GLIDE, Instant::now());
+        }
     }
 
     /// The primary button came up.
@@ -383,13 +595,20 @@ impl MenuView {
         }
         let (redraw, clicked) = self.hover.release();
         let Some(MenuHit::Row(i)) = clicked else {
+            self.unstretch();
             return (redraw, None);
         };
         let Some(action) = self.rows.get(i).and_then(Row::action).cloned() else {
             return (redraw, None);
         };
         match action {
-            RowAction::ToggleWifi(on) => (true, Some(Action::SetWifi(!on))),
+            RowAction::ToggleWifi(on) => {
+                // Slides at once; NetworkManager catches up.
+                if let Some(switch) = &mut self.switch {
+                    switch.pending = Some((!on, Instant::now()));
+                }
+                (true, Some(Action::SetWifi(!on)))
+            }
             RowAction::Output(name) => (true, Some(Action::SetOutput(name))),
             RowAction::Network {
                 ssid,
@@ -566,17 +785,26 @@ pub fn preview(
     size_of: impl FnMut(&Piece) -> Size,
     hovered_row: Option<usize>,
 ) -> (Vec<Placed>, i32) {
-    let view = MenuView::new(kind);
-    let rows = view.rows(model);
+    let mut view = MenuView::new(kind);
+    view.rows = view.rows(model);
+    let motion = view.motion(model, Instant::now());
     let (_, h) = view.size(model);
     let height = px(f64::from(h), scale);
-    let laid = layout(&rows, model.appearance, scale, height, size_of, |hit| {
-        if Some(hit) == hovered_row.map(MenuHit::Row) {
-            1.
-        } else {
-            0.
-        }
-    });
+    let laid = layout(
+        &view.rows,
+        &motion,
+        &model.look,
+        scale,
+        height,
+        size_of,
+        |hit| {
+            if Some(hit) == hovered_row.map(MenuHit::Row) {
+                1.
+            } else {
+                0.
+            }
+        },
+    );
     (laid.placed, height)
 }
 
@@ -589,13 +817,14 @@ struct MenuLayout {
 
 fn layout(
     rows: &[Row],
-    appearance: Appearance,
+    motion: &Motion,
+    look: &Look,
     scale: f64,
     height: i32,
     mut size_of: impl FnMut(&Piece) -> Size,
     glow: impl Fn(MenuHit) -> f32,
 ) -> MenuLayout {
-    let palette = appearance.palette();
+    let palette = &look.palette;
     let p = |v: f64| px(v, scale);
     let mut placed = Vec::new();
     let mut hits = Vec::new();
@@ -605,11 +834,7 @@ fn layout(
     let margin = paint::glow_margin(scale);
     let shadow = paint::shadow_margin(scale);
 
-    let background = if appearance.reduce_transparency {
-        palette.solid
-    } else {
-        palette.glass_tint
-    };
+    let background = look.background;
     placed.push(Placed {
         piece: Piece::Shape {
             width: MENU_WIDTH,
@@ -623,22 +848,18 @@ fn layout(
         alpha: 1.,
     });
 
-    let put = |placed: &mut Vec<Placed>, piece: Piece, x: i32, y: i32, strength: f32| {
-        if strength > 0. {
-            placed.push(Placed {
-                piece: piece.glow(palette.glow),
-                x: x - margin,
-                y: y - margin,
-                alpha: strength,
-            });
-        }
-        placed.push(Placed {
-            piece,
-            x,
-            y,
-            alpha: 1.,
-        });
-    };
+    let put =
+        |placed: &mut Vec<Placed>, piece: Piece, x: i32, y: i32, strength: f32, alpha: f32| {
+            if strength > 0. {
+                placed.push(Placed {
+                    piece: piece.glow(palette.glow),
+                    x: x - margin,
+                    y: y - margin,
+                    alpha: strength * alpha,
+                });
+            }
+            placed.push(Placed { piece, x, y, alpha });
+        };
     // Vertically centers text (on its digits, like the bar) in a band.
     let text_y = |s: Size, top: i32, h: i32| match s.digits {
         Some((dt, dh)) => top + (h - dh) / 2 - dt,
@@ -665,6 +886,9 @@ fn layout(
         let top = p(y);
         let h = p(y + row.height()) - top;
         let strength = glow(MenuHit::Row(i));
+        // Every piece of a row takes the row's opacity (a new row fades in).
+        let row_alpha = motion.row_alpha.get(i).copied().unwrap_or(1.);
+        let first = placed.len();
         if row.action().is_some() {
             hits.push(Hit {
                 target: MenuHit::Row(i),
@@ -680,49 +904,69 @@ fn layout(
             Row::Head { title, right, .. } => {
                 let piece = text(title, MENU_FONT_SIZE, palette.text, true, None);
                 let s = size_of(&piece);
-                put(&mut placed, piece, x0, text_y(s, top, h), strength);
+                put(&mut placed, piece, x0, text_y(s, top, h), strength, 1.);
                 match right {
                     HeadRight::Nothing => {}
-                    HeadRight::Switch(on) => {
-                        let track = Piece::Shape {
-                            width: SWITCH_WIDTH,
-                            height: SWITCH_HEIGHT,
-                            radius: SWITCH_HEIGHT / 2.,
-                            color: if *on { palette.accent } else { palette.track },
+                    HeadRight::Switch(_) => {
+                        // The track fades from off to on; the knob slides (with a small
+                        // settle), stretching while pressed. Its far edge stays put as it
+                        // stretches, so an on switch's knob grows to the left.
+                        let shape = |width: f64, height: f64, color: Color| Piece::Shape {
+                            width,
+                            height,
+                            radius: height / 2.,
+                            color,
                             shadow: false,
                         };
+                        let on = motion.switch_color as f32;
                         let tx = x1 - p(SWITCH_WIDTH);
                         let ty = top + (h - p(SWITCH_HEIGHT)) / 2;
-                        put(&mut placed, track, tx, ty, strength);
-                        let knob_size = SWITCH_HEIGHT - 2. * SWITCH_KNOB_INSET;
-                        let knob_color = if *on && appearance.dark_mode {
-                            Color::hex(0x1C1D22)
-                        } else {
-                            Color::white(1.)
+                        let track = shape(SWITCH_WIDTH, SWITCH_HEIGHT, palette.track);
+                        put(&mut placed, track, tx, ty, strength, 1.);
+                        if on > 0. {
+                            let lit = shape(SWITCH_WIDTH, SWITCH_HEIGHT, palette.accent);
+                            put(&mut placed, lit, tx, ty, 0., on);
+                        }
+                        let base = SWITCH_HEIGHT - 2. * SWITCH_KNOB_INSET;
+                        let knob_w = base + SWITCH_STRETCH * motion.switch_stretch;
+                        let travel = SWITCH_WIDTH - 2. * SWITCH_KNOB_INSET - knob_w;
+                        let ky = ty + p(SWITCH_KNOB_INSET);
+                        let knob_x = |position: f64| {
+                            tx + p(SWITCH_KNOB_INSET) + (p(travel) as f64 * position).round() as i32
                         };
-                        let kx = if *on {
-                            tx + p(SWITCH_WIDTH - SWITCH_KNOB_INSET - knob_size)
-                        } else {
-                            tx + p(SWITCH_KNOB_INSET)
+                        let mut knob = |x: i32, alpha: f32| {
+                            put(
+                                &mut placed,
+                                shape(knob_w, base, Color::white(1.)),
+                                x,
+                                ky,
+                                0.,
+                                alpha,
+                            );
+                            // Dark mode's on knob is dark.
+                            if motion.dark_mode && on > 0. {
+                                let dark = shape(knob_w, base, Color::hex(0x1C1D22));
+                                put(&mut placed, dark, x, ky, 0., alpha * on);
+                            }
                         };
-                        placed.push(Placed {
-                            piece: Piece::Shape {
-                                width: knob_size,
-                                height: knob_size,
-                                radius: knob_size / 2.,
-                                color: knob_color,
-                                shadow: false,
-                            },
-                            x: kx,
-                            y: ty + p(SWITCH_KNOB_INSET),
-                            alpha: 1.,
-                        });
+                        if motion.reduce {
+                            // Reduce motion: the knob fades from one end to the other.
+                            let v = motion.switch_position.clamp(0., 1.) as f32;
+                            if v < 1. {
+                                knob(knob_x(0.), 1. - v);
+                            }
+                            if v > 0. {
+                                knob(knob_x(1.), v);
+                            }
+                        } else {
+                            knob(knob_x(motion.switch_position), 1.);
+                        }
                     }
                     HeadRight::Text(value) => {
                         let piece =
                             text(value, LABEL_FONT_SIZE, palette.secondary_text, false, None);
                         let s = size_of(&piece);
-                        put(&mut placed, piece, x1 - s.width, text_y(s, top, h), 0.);
+                        put(&mut placed, piece, x1 - s.width, text_y(s, top, h), 0., 1.);
                     }
                 }
             }
@@ -735,26 +979,33 @@ fn layout(
                 ..
             } => {
                 let iy = top + (h - icon_px) / 2;
-                put(&mut placed, icon(*row_icon, palette.text), x0, iy, strength);
+                put(
+                    &mut placed,
+                    icon(*row_icon, palette.text),
+                    x0,
+                    iy,
+                    strength,
+                    1.,
+                );
                 let mut right = x1;
                 let end_icon = if *check { Some(Icon::Check) } else { *trailing };
                 if let Some(end) = end_icon {
                     right -= icon_px;
-                    put(&mut placed, icon(end, palette.text), right, iy, 0.);
+                    put(&mut placed, icon(end, palette.text), right, iy, 0., 1.);
                     right -= p(ROW_ICON_GAP);
                 }
                 if let Some(sub) = sub {
                     let piece = text(sub, LABEL_FONT_SIZE, palette.secondary_text, false, None);
                     let s = size_of(&piece);
                     right -= s.width;
-                    put(&mut placed, piece, right, text_y(s, top, h), 0.);
+                    put(&mut placed, piece, right, text_y(s, top, h), 0., 1.);
                     right -= p(ROW_ICON_GAP);
                 }
                 let lx = x0 + icon_px + p(ROW_ICON_GAP);
                 let max = f64::from((right - lx).max(1)) / scale;
                 let piece = text(label, MENU_FONT_SIZE, palette.text, false, Some(max));
                 let s = size_of(&piece);
-                put(&mut placed, piece, lx, text_y(s, top, h), strength);
+                put(&mut placed, piece, lx, text_y(s, top, h), strength, 1.);
             }
             Row::Label(label) => {
                 let piece = text(label, LABEL_FONT_SIZE, palette.secondary_text, false, None);
@@ -766,6 +1017,7 @@ fn layout(
                     x0,
                     text_y(s, top + p(4.), h - p(4.)),
                     0.,
+                    1.,
                 );
             }
             Row::Separator => {
@@ -810,8 +1062,8 @@ fn layout(
                     alpha: 1.,
                 });
                 // The fill always covers the knob, and ends at the knob's far edge.
-                let fill_px =
-                    ch + ((f64::from(cw - ch)) * sound.volume.clamp(0., 1.)).round() as i32;
+                let volume = motion.volume.unwrap_or(sound.volume).clamp(0., 1.);
+                let fill_px = ch + ((f64::from(cw - ch)) * volume).round() as i32;
                 placed.push(Placed {
                     piece: Piece::Shape {
                         width: f64::from(fill_px) / scale,
@@ -869,14 +1121,14 @@ fn layout(
                         None,
                     );
                     let s = size_of(&piece);
-                    put(&mut placed, piece, tx, text_y(s, fy, fh), 0.);
+                    put(&mut placed, piece, tx, text_y(s, fy, fh), 0., 1.);
                     tx
                 } else {
                     // Only as many dots as fit; the newest stay visible.
                     let dots = "•".repeat((*len).min(28));
                     let piece = text(&dots, MENU_FONT_SIZE, palette.text, false, None);
                     let s = size_of(&piece);
-                    put(&mut placed, piece, tx, text_y(s, fy, fh), 0.);
+                    put(&mut placed, piece, tx, text_y(s, fy, fh), 0., 1.);
                     tx + s.width + p(1.)
                 };
                 placed.push(Placed {
@@ -895,7 +1147,7 @@ fn layout(
             Row::Info(info) => {
                 let piece = text(info, MENU_FONT_SIZE, palette.secondary_text, false, None);
                 let s = size_of(&piece);
-                put(&mut placed, piece, x0, text_y(s, top, h), 0.);
+                put(&mut placed, piece, x0, text_y(s, top, h), 0., 1.);
             }
             Row::Empty(message) => {
                 let piece = text(message, MENU_FONT_SIZE, palette.secondary_text, false, None);
@@ -906,7 +1158,13 @@ fn layout(
                     (width - s.width) / 2,
                     text_y(s, top, h),
                     0.,
+                    1.,
                 );
+            }
+        }
+        if row_alpha < 1. {
+            for p in &mut placed[first..] {
+                p.alpha *= row_alpha;
             }
         }
         y += row.height();
@@ -982,10 +1240,12 @@ mod tests {
 
     fn laid(view: &mut MenuView, model: &Model) -> MenuLayout {
         view.rows = view.rows(model);
+        let motion = view.motion(model, Instant::now());
         let (_, h) = view.size(model);
         let laid = layout(
             &view.rows,
-            model.appearance,
+            &motion,
+            &model.look,
             1.,
             h as i32,
             measure(1.),
@@ -1106,6 +1366,96 @@ mod tests {
         let mut view = MenuView::new(MenuKind::Network);
         laid(&mut view, &m);
         assert_eq!(click(&mut view, &m, 0).1, Some(Action::SetWifi(false)));
+    }
+
+    #[test]
+    fn the_switch_slides_at_once_and_waits_for_network_manager() {
+        let m = model();
+        let mut view = MenuView::new(MenuKind::Network);
+        laid(&mut view, &m);
+        let start = Instant::now();
+        assert_eq!(view.motion(&m, start).switch_position, 1.);
+        let (x, y) = center(&view, 0);
+        view.pointer_at(x, y);
+        view.press(x, y);
+        // Pressed: the knob stretches.
+        let pressed = view.motion(&m, start + Duration::from_millis(150));
+        assert!(pressed.switch_stretch > 0.9);
+        view.release();
+        // The model still says on: the click shows anyway, sliding off from the next frame.
+        let now = Instant::now();
+        view.motion(&m, now);
+        let mid = view.motion(&m, now + Duration::from_millis(60));
+        assert!(mid.switch_position > 0. && mid.switch_position < 1.);
+        assert!(view.moving(now + Duration::from_millis(60)));
+        let end = view.motion(&m, now + Duration::from_millis(SWITCH_MS));
+        assert!(end.switch_position.abs() < 1e-6);
+        assert!(end.switch_stretch < 1e-6);
+        // NetworkManager never agrees: after a while the switch shows the truth again.
+        let later = now + SWITCH_PENDING + Duration::from_secs(1);
+        view.motion(&m, later);
+        let back = view.motion(&m, later + Duration::from_millis(SWITCH_MS));
+        assert!((back.switch_position - 1.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn reduce_motion_fades_the_switch() {
+        let mut m = model();
+        m.appearance.reduce_motion = true;
+        let mut view = MenuView::new(MenuKind::Network);
+        laid(&mut view, &m);
+        click(&mut view, &m, 0);
+        let now = Instant::now();
+        view.motion(&m, now);
+        let motion = view.motion(&m, now + Duration::from_millis(60));
+        assert!(motion.reduce);
+        // Linear 120 ms, no stretch.
+        assert!((motion.switch_position - 0.5).abs() < 0.1);
+        assert_eq!(motion.switch_stretch, 0.);
+        let knobs = layout(&view.rows, &motion, &m.look, 1., 300, measure(1.), |_| 0.)
+            .placed
+            .iter()
+            .filter(|p| matches!(p.piece, Piece::Shape { width, height, .. } if width == 14. && height == 14.))
+            .count();
+        assert_eq!(knobs, 2, "one fading out, one fading in");
+    }
+
+    #[test]
+    fn new_networks_fade_in() {
+        let mut m = model();
+        let mut view = MenuView::new(MenuKind::Network);
+        laid(&mut view, &m);
+        let now = Instant::now();
+        assert!(view.motion(&m, now).row_alpha.iter().all(|a| *a == 1.));
+        m.network_details
+            .as_mut()
+            .unwrap()
+            .networks
+            .push(WifiNetwork {
+                ssid: "Library".into(),
+                strength: 30,
+                secured: false,
+                connected: false,
+                known: false,
+            });
+        view.rows = view.rows(&m);
+        let now = Instant::now();
+        let motion = view.motion(&m, now);
+        let i = view
+            .rows
+            .iter()
+            .position(|r| r.key() == "item Library")
+            .unwrap();
+        assert!(motion.row_alpha[i] < 0.1);
+        assert!(
+            motion
+                .row_alpha
+                .iter()
+                .enumerate()
+                .all(|(j, a)| j == i || *a == 1.)
+        );
+        let later = view.motion(&m, now + Duration::from_millis(ROW_FADE_MS));
+        assert!(later.row_alpha.iter().all(|a| *a == 1.));
     }
 
     #[test]

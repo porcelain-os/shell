@@ -83,6 +83,14 @@ pub const ROW_ICON_GAP: f64 = 12.;
 pub const SWITCH_WIDTH: f64 = 30.;
 pub const SWITCH_HEIGHT: f64 = 18.;
 pub const SWITCH_KNOB_INSET: f64 = 2.;
+/// The Wi-Fi switch slides both ways in 220 ms; its knob stretches 14 to 18 px while pressed.
+pub const SWITCH_MS: u64 = 220;
+pub const SWITCH_STRETCH: f64 = 4.;
+/// A click or scroll on the volume eases the knob and fill.
+pub const SLIDER_EASE_MS: u64 = 120;
+/// New rows (Wi-Fi networks appearing) fade in; the menu's height eases.
+pub const ROW_FADE_MS: u64 = 150;
+pub const MENU_RESIZE_MS: u64 = 200;
 /// The volume slider, Apple-style: a capsule that fills, its knob as tall as the capsule.
 pub const SLIDER_HEIGHT: f64 = 24.;
 /// The password field (8 px corners: the deck's "Buttons, search field").
@@ -91,6 +99,10 @@ pub const FIELD_RADIUS: f64 = 8.;
 pub const FIELD_ROW_HEIGHT: f64 = 42.;
 /// At most this many Wi-Fi networks are listed.
 pub const MAX_NETWORKS: usize = 8;
+
+use std::time::Instant;
+
+use crate::motion::{GLIDE, Tween};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
@@ -202,6 +214,8 @@ pub const DARK: Palette = Palette {
 pub struct Appearance {
     pub dark_mode: bool,
     pub reduce_transparency: bool,
+    /// Slides, settles and stretches become a plain fade.
+    pub reduce_motion: bool,
 }
 
 impl Appearance {
@@ -217,5 +231,103 @@ impl Appearance {
         } else {
             palette.glass_tint
         }
+    }
+}
+
+/// What the bar and menus draw with right now: the palette and background, mid-crossfade while
+/// dark mode or Reduce transparency changes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    pub palette: Palette,
+    pub background: Color,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self::of(Appearance::default())
+    }
+}
+
+impl Look {
+    pub fn of(appearance: Appearance) -> Self {
+        Self {
+            palette: *appearance.palette(),
+            background: appearance.background(),
+        }
+    }
+}
+
+/// Light and dark crossfade in 250 ms; Reduce transparency's solid fades in or out in 150 ms.
+pub const DARK_MODE_FADE_MS: u64 = 250;
+pub const SOLID_FADE_MS: u64 = 150;
+
+impl Color {
+    fn mix(self, other: Self, t: f32) -> Self {
+        let m = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            r: m(self.r, other.r),
+            g: m(self.g, other.g),
+            b: m(self.b, other.b),
+            a: m(self.a, other.a),
+        }
+    }
+}
+
+impl Palette {
+    fn mix(&self, other: &Self, t: f32) -> Self {
+        Self {
+            text: self.text.mix(other.text, t),
+            secondary_text: self.secondary_text.mix(other.secondary_text, t),
+            glass_tint: self.glass_tint.mix(other.glass_tint, t),
+            solid: self.solid.mix(other.solid, t),
+            glow: self.glow.mix(other.glow, t),
+            accent: self.accent.mix(other.accent, t),
+            line: self.line.mix(other.line, t),
+            track: self.track.mix(other.track, t),
+            fill: self.fill.mix(other.fill, t),
+            on_fill: self.on_fill.mix(other.on_fill, t),
+        }
+    }
+}
+
+/// The look crossfading between appearances.
+pub struct LookMotion {
+    dark: Tween,
+    solid: Tween,
+}
+
+impl LookMotion {
+    pub fn new(appearance: Appearance) -> Self {
+        let v = |on: bool| Tween::at(if on { 1. } else { 0. });
+        Self {
+            dark: v(appearance.dark_mode),
+            solid: v(appearance.reduce_transparency),
+        }
+    }
+
+    pub fn set(&mut self, appearance: Appearance, now: Instant) {
+        let v = |on: bool| if on { 1. } else { 0. };
+        if self.dark.target() != v(appearance.dark_mode) {
+            self.dark
+                .set(v(appearance.dark_mode), DARK_MODE_FADE_MS, GLIDE, now);
+        }
+        if self.solid.target() != v(appearance.reduce_transparency) {
+            self.solid
+                .set(v(appearance.reduce_transparency), SOLID_FADE_MS, GLIDE, now);
+        }
+    }
+
+    pub fn look(&self, now: Instant) -> Look {
+        let dark = self.dark.value(now).clamp(0., 1.) as f32;
+        let solid = self.solid.value(now).clamp(0., 1.) as f32;
+        let palette = LIGHT.mix(&DARK, dark);
+        Look {
+            background: palette.glass_tint.mix(palette.solid, solid),
+            palette,
+        }
+    }
+
+    pub fn animating(&self, now: Instant) -> bool {
+        !(self.dark.done(now) && self.solid.done(now))
     }
 }

@@ -10,6 +10,7 @@ mod bar;
 mod canvas;
 mod clock;
 mod menu;
+mod motion;
 mod niri;
 mod paint;
 mod preview;

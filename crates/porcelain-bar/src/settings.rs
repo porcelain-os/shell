@@ -1,4 +1,4 @@
-//! Appearance settings: dark mode and Reduce transparency.
+//! Appearance settings: dark mode, Reduce transparency and Reduce motion.
 //!
 //! Until Porcelain has a settings app, they live in niri's config, which the compositor's own
 //! title bars read too:
@@ -7,6 +7,7 @@
 //! porcelain {
 //!     dark-mode
 //!     reduce-transparency
+//!     reduce-motion
 //! }
 //! ```
 //!
@@ -130,6 +131,7 @@ pub fn parse(text: &str) -> Appearance {
             match child.name.as_str() {
                 "dark-mode" => appearance.dark_mode = value,
                 "reduce-transparency" => appearance.reduce_transparency = value,
+                "reduce-motion" => appearance.reduce_motion = value,
                 _ => {}
             }
         }
@@ -368,7 +370,8 @@ mod tests {
     #[test]
     fn reads_flags() {
         let a = parse("porcelain {\n    dark-mode\n    reduce-transparency\n}\n");
-        assert!(a.dark_mode && a.reduce_transparency);
+        assert!(a.dark_mode && a.reduce_transparency && !a.reduce_motion);
+        assert!(parse("porcelain { reduce-motion; }").reduce_motion);
     }
 
     #[test]

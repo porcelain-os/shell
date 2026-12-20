@@ -13,7 +13,7 @@ use crate::niri::Workspace;
 use crate::paint::px;
 use crate::sound::{Output, Sound};
 use crate::system::{Battery, Network, NetworkDetails, WifiNetwork};
-use crate::theme::{Appearance, BAR_HEIGHT, MENU_GAP};
+use crate::theme::{Appearance, BAR_HEIGHT, Look, MENU_GAP};
 
 pub struct Options {
     pub dark: bool,
@@ -49,6 +49,11 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         is_active: active,
         is_focused: active,
     };
+    let appearance = Appearance {
+        dark_mode: options.dark,
+        reduce_transparency: options.reduce_transparency,
+        reduce_motion: false,
+    };
     let model = Model {
         date: "Tue 8 Dec".into(),
         time: "13:41".into(),
@@ -77,10 +82,8 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             full: false,
             seconds_left: Some(7800),
         }),
-        appearance: Appearance {
-            dark_mode: options.dark,
-            reduce_transparency: options.reduce_transparency,
-        },
+        appearance,
+        look: Look::of(appearance),
     };
 
     let scale = options.scale;

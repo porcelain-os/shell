@@ -24,6 +24,8 @@ pub struct Model {
     pub outputs: Vec<Output>,
     pub battery: Option<Battery>,
     pub appearance: Appearance,
+    /// The colors drawn now (crossfading after an appearance change).
+    pub look: Look,
 }
 
 /// What can be clicked on the bar.
@@ -52,7 +54,7 @@ pub fn layout(
     mut size_of: impl FnMut(&Piece) -> Size,
     glow: impl Fn(BarTarget) -> f32,
 ) -> BarLayout {
-    let palette = model.appearance.palette();
+    let palette = &model.look.palette;
     let height = px(f64::from(BAR_HEIGHT), scale);
     let pad = px(EDGE_PADDING, scale);
     let mut placed = Vec::new();
@@ -300,7 +302,7 @@ impl BarView {
         );
         self.hits = laid.hits;
         self.anchors = laid.anchors;
-        let background = model.appearance.background().premultiplied();
+        let background = model.look.background.premultiplied();
         self.canvas.present(
             gpu,
             target,

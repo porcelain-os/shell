@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use cairo::ImageSurface;
 
+use crate::motion::{GLIDE, Tween};
 use crate::paint::{self, Icon, TextStyle};
 use crate::render::{Draw, Gpu, Rect, Target, Texture};
 use crate::theme::*;
@@ -370,37 +371,12 @@ fn diff(old: &[Drawn], new: &[Drawn]) -> Vec<Rect> {
     damage
 }
 
-/// The hover glow fading in or out.
-#[derive(Debug, Clone, Copy)]
-struct Fade {
-    from: f32,
-    to: f32,
-    start: Instant,
-    duration: Duration,
-}
-
-impl Fade {
-    fn value(&self, now: Instant) -> f32 {
-        let t = if self.duration.is_zero() {
-            1.
-        } else {
-            (now.saturating_duration_since(self.start).as_secs_f32() / self.duration.as_secs_f32())
-                .min(1.)
-        };
-        let eased = 1. - (1. - t).powi(3);
-        self.from + (self.to - self.from) * eased
-    }
-
-    fn done(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.start) >= self.duration
-    }
-}
-
 /// Which target is hovered and pressed, and the glows fading in and out.
 pub struct Hover<K> {
     hovered: Option<K>,
     pressed: Option<K>,
-    fades: HashMap<K, Fade>,
+    /// Glows fading in and out, 0 to 1.
+    fades: HashMap<K, Tween>,
 }
 
 impl<K> Default for Hover<K> {
@@ -416,7 +392,7 @@ impl<K> Default for Hover<K> {
 impl<K: Copy + Eq + Hash> Hover<K> {
     /// Glow strength, 0 to 1; a pressed target's glow dims.
     pub fn strength(&self, target: K, now: Instant) -> f32 {
-        let value = self.fades.get(&target).map_or(0., |f| f.value(now));
+        let value = self.fades.get(&target).map_or(0., |f| f.value(now)) as f32;
         if self.pressed == Some(target) && self.hovered == Some(target) {
             value * PRESSED_GLOW
         } else {
@@ -426,7 +402,7 @@ impl<K: Copy + Eq + Hash> Hover<K> {
 
     /// Drops finished fade-outs. Call once per frame.
     pub fn prune(&mut self, now: Instant) {
-        self.fades.retain(|_, f| !(f.done(now) && f.to == 0.));
+        self.fades.retain(|_, f| !(f.done(now) && f.target() == 0.));
     }
 
     pub fn animating(&self, now: Instant) -> bool {
@@ -454,22 +430,16 @@ impl<K: Copy + Eq + Hash> Hover<K> {
         self.set(None)
     }
 
-    fn fade(&mut self, target: K, to: f32, now: Instant) {
-        let from = self.fades.get(&target).map_or(0., |f| f.value(now));
-        let ms = if to > from {
+    fn fade(&mut self, target: K, to: f64, now: Instant) {
+        let ms = if to > 0. {
             HOVER_FADE_IN_MS
         } else {
             HOVER_FADE_OUT_MS
         };
-        self.fades.insert(
-            target,
-            Fade {
-                from,
-                to,
-                start: now,
-                duration: Duration::from_millis(ms),
-            },
-        );
+        self.fades
+            .entry(target)
+            .or_insert_with(|| Tween::at(0.))
+            .set(to, ms, GLIDE, now);
     }
 
     /// The primary button went down; returns the target under it.
