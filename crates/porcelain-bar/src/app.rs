@@ -51,7 +51,7 @@ use porcelain_ui::{niri, settings};
 /// The layer-shell namespace; niri's layer-rule matches it to blur the bar's background.
 pub const NAMESPACE: &str = "porcelain-bar";
 /// How often a slide is drawn: about once a frame at 60 Hz.
-const SLIDE_FRAME: Duration = Duration::from_millis(16);
+const SLIDE_FRAME: Duration = Duration::from_millis(16); // not a design value: frame pacing
 
 /// The invisible strip at the top edge that brings a hidden bar back (no blur, no rule).
 pub const EDGE_NAMESPACE: &str = "porcelain-bar-edge";

@@ -7,60 +7,24 @@
 
 use std::time::{Duration, Instant};
 
-/// A cubic Bézier easing curve from (0, 0) to (1, 1), as in CSS.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Curve {
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-}
+pub use porcelain_theme::Curve;
 
 /// "Calm glide": the curve for everything.
-pub const GLIDE: Curve = Curve::new(0.22, 1., 0.36, 1.);
-/// The switch knob's settle: it passes its end by 2% of its travel, then comes back (the deck's
-/// "2% settle", as in the approved demo).
-pub const SETTLE: Curve = Curve::new(0.3, 1.25, 0.6, 1.);
+pub const GLIDE: Curve = porcelain_theme::motion::GLIDE;
+/// The switch knob's settle: it passes its end by 2% of its travel, then comes back.
+pub const SETTLE: Curve = porcelain_theme::motion::SETTLE;
 /// Linear, for Reduce motion's fades.
-pub const LINEAR: Curve = Curve::new(0., 0., 1., 1.);
+pub const LINEAR: Curve = porcelain_theme::motion::LINEAR;
 
 /// Reduce motion's fade, which replaces scales, slides, settles and stretches.
-pub const REDUCED_MS: u64 = 120;
+pub const REDUCED_MS: u64 = porcelain_theme::motion::REDUCED_FADE_MS as u64;
 
-impl Curve {
-    pub const fn new(x1: f64, y1: f64, x2: f64, y2: f64) -> Self {
-        Self { x1, y1, x2, y2 }
-    }
-
-    fn bezier(t: f64, p1: f64, p2: f64) -> f64 {
-        let u = 1. - t;
-        3. * u * u * t * p1 + 3. * u * t * t * p2 + t * t * t
-    }
-
-    /// Progress at time `x`, both 0 to 1 (progress may pass 1 on an overshooting curve).
-    pub fn y(&self, x: f64) -> f64 {
-        if x <= 0. {
-            return 0.;
-        }
-        if x >= 1. {
-            return 1.;
-        }
-        // x(t) is monotonic for control points inside 0..1: bisect for t.
-        let (mut lo, mut hi) = (0., 1.);
-        for _ in 0..32 {
-            let mid = (lo + hi) / 2.;
-            if Self::bezier(mid, self.x1, self.x2) < x {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        Self::bezier((lo + hi) / 2., self.y1, self.y2)
-    }
-
-    /// The curve's slope at the start.
-    fn initial_slope(&self) -> f64 {
-        if self.x1 > 0. { self.y1 / self.x1 } else { 0. }
+/// A curve's slope at the start.
+fn initial_slope(curve: &Curve) -> f64 {
+    if curve.x1 > 0. {
+        curve.y1 / curve.x1
+    } else {
+        0.
     }
 }
 
@@ -109,7 +73,7 @@ impl Tween {
         if self.done(now) {
             return 0.;
         }
-        let dt = Duration::from_millis(1);
+        let dt = Duration::from_millis(1); // not a design value: a numeric derivative's step
         (self.value(now + dt) - self.value(now)) / dt.as_secs_f64()
     }
 
@@ -128,7 +92,7 @@ impl Tween {
         let duration = Duration::from_millis(ms);
         // A moving value keeps its speed: replace the curve's own starting speed with it.
         let kick = if velocity != 0. && !duration.is_zero() {
-            velocity * duration.as_secs_f64() - (to - from) * curve.initial_slope()
+            velocity * duration.as_secs_f64() - (to - from) * initial_slope(&curve)
         } else {
             0.
         };

@@ -10,7 +10,9 @@ use calloop::{LoopHandle, RegistrationToken};
 use porcelain_ui::autohide::AutoHide;
 use porcelain_ui::canvas::Canvas;
 use porcelain_ui::render::{Gpu, Target};
-use porcelain_ui::theme::{Appearance, DOCK_HEIGHT, DOCK_MARGIN, Look, LookMotion, MENU_GAP};
+use porcelain_ui::theme::{
+    Appearance, DOCK_HEIGHT, DOCK_MARGIN, Look, LookMotion, MENU_GAP, token,
+};
 use porcelain_ui::{config, niri, settings};
 use smithay_client_toolkit::compositor::{
     CompositorHandler, CompositorState, FrameCallbackData, Region,
@@ -58,7 +60,7 @@ use crate::search::{self, PANEL_WIDTH, Search};
 /// The layer-shell namespace; niri's layer-rule matches it to blur behind the dock.
 pub const NAMESPACE: &str = "porcelain-dock";
 /// How often a slide is drawn: about once a frame at 60 Hz.
-const SLIDE_FRAME: Duration = Duration::from_millis(16);
+const SLIDE_FRAME: Duration = Duration::from_millis(16); // not a design value: frame pacing
 
 /// The invisible strip at the bottom edge that brings a hidden dock back.
 pub const EDGE_NAMESPACE: &str = "porcelain-dock-edge";
@@ -96,8 +98,8 @@ struct OpenLabel {
 
 /// The caret's blink: on and off this long, while search has the keyboard. It stops (solid)
 /// after `CARET_BLINKS` changes without typing, so an idle field costs nothing.
-const CARET_BLINK: Duration = Duration::from_millis(500);
-const CARET_BLINKS: u32 = 20;
+const CARET_BLINK: Duration = Duration::from_millis(token::dock::CARET_BLINK_MS as u64);
+const CARET_BLINKS: u32 = token::dock::CARET_BLINKS as u32;
 
 impl OpenSearch {
     fn scale(&self) -> f64 {

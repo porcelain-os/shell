@@ -853,6 +853,7 @@ dependencies = [
  "log",
  "pango",
  "pangocairo",
+ "porcelain-theme",
  "resvg",
  "rustix",
  "serde",

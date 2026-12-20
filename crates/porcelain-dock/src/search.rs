@@ -15,33 +15,36 @@ use porcelain_ui::theme::*;
 use crate::apps::{self, App, Picture};
 
 /// The panel's width, and its insets.
-pub const PANEL_WIDTH: f64 = 380.;
-const PANEL_PADDING: f64 = 6.;
-const INSET: f64 = 18.;
+pub const PANEL_WIDTH: f64 = token::search::WIDTH;
+const PANEL_PADDING: f64 = token::search::PADDING;
+const INSET: f64 = token::search::INSET;
 /// A section's label ("APPS"): small capitals, with room above and below.
-const LABEL_SIZE: f64 = 11.;
-const LABEL_SPACING: f64 = 0.6;
-const LABEL_TOP: f64 = 10.;
-const LABEL_BOTTOM: f64 = 6.;
-const LABEL_HEIGHT: f64 = 14.;
+const LABEL_SIZE: f64 = token::font::CAPTION;
+const LABEL_SPACING: f64 = token::font::CAPTION_SPACING;
+const LABEL_TOP: f64 = token::search::LABEL_TOP;
+const LABEL_BOTTOM: f64 = token::search::LABEL_BOTTOM;
+const LABEL_HEIGHT: f64 = token::search::LABEL_HEIGHT;
 /// A row: an icon and the app's name.
-const ROW_HEIGHT: f64 = 36.;
-const ROW_ICON: f64 = 16.;
-const ROW_GAP: f64 = 12.;
-const NAME_SIZE: f64 = 14.;
+const ROW_HEIGHT: f64 = token::search::ROW_HEIGHT;
+const ROW_ICON: f64 = token::search::ROW_ICON;
+const ROW_GAP: f64 = token::search::ROW_GAP;
+const NAME_SIZE: f64 = token::font::INTERFACE;
 /// The best match: taller, a bigger icon and name, and "App" under it.
-const BEST_HEIGHT: f64 = 60.;
-const BEST_ICON: f64 = 24.;
-const BEST_NAME_SIZE: f64 = 16.;
-const KIND_SIZE: f64 = 12.;
+const BEST_HEIGHT: f64 = token::search::BEST_HEIGHT;
+const BEST_ICON: f64 = token::search::BEST_ICON;
+const BEST_NAME_SIZE: f64 = token::font::LARGE;
+const KIND_SIZE: f64 = token::font::SMALL;
 /// "No apps match": its padding.
-const EMPTY_PADDING: f64 = 14.;
-/// The panel is at most this tall: a label and eight rows. Longer lists scroll.
-const MAX_HEIGHT: f64 =
-    PANEL_PADDING * 2. + LABEL_TOP + LABEL_HEIGHT + LABEL_BOTTOM + 8. * ROW_HEIGHT;
+const EMPTY_PADDING: f64 = token::search::EMPTY_PADDING;
+/// The panel is at most this tall: a label and `search.max-rows` rows. Longer lists scroll.
+const MAX_HEIGHT: f64 = PANEL_PADDING * 2.
+    + LABEL_TOP
+    + LABEL_HEIGHT
+    + LABEL_BOTTOM
+    + token::search::MAX_ROWS as f64 * ROW_HEIGHT;
 /// New rows fade in; the panel's height eases.
-const ROW_FADE_MS: u64 = 150;
-const HEIGHT_MS: u64 = 200;
+const ROW_FADE_MS: u64 = token::search::ROW_FADE_MS as u64;
+const HEIGHT_MS: u64 = token::search::RESIZE_MS as u64;
 
 /// How well an app matches `query` (lower case); 0 for no match. As in the approved demo:
 /// the name's start, a word's start, anywhere in the name, then a keyword's start.
@@ -431,6 +434,7 @@ impl Search {
         for entry in &listing.entries {
             if !self.listing.entries.iter().any(|e| e.id == entry.id) {
                 let at = if reduce_motion {
+                    // not a design value: "long ago", so the row's fade is already over
                     now - Duration::from_secs(1)
                 } else {
                     now

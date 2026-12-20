@@ -174,6 +174,7 @@ impl Piece {
                 digits: None,
             },
             Piece::Glow { of, color } => {
+                // not a design value: the glow's own color, fully opaque before it's blurred
                 let shape = of.recolored(Color { a: 1., ..*color }).paint(scale)?;
                 Painted {
                     image: paint::glow(&shape.image, color.a, scale)?,

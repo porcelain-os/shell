@@ -8,7 +8,10 @@ use anyhow::ensure;
 use cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
 use pango::FontDescription;
 
-use crate::theme::{Color, FONT_FAMILY, GLOW_RADIUS, ICON_SIZE, ICON_STROKE};
+use crate::theme::{
+    Color, FONT_FAMILY, GLOW_RADIUS, ICON_SIZE, ICON_STROKE, KNOB_EDGE_WIDTH, KNOB_SHADOW_BLUR,
+    KNOB_SHADOW_OFFSET, KNOB_SHADOW_REACH, LIGHT,
+};
 
 /// Converts a logical length to whole physical pixels.
 pub fn px(logical: f64, scale: f64) -> i32 {
@@ -251,7 +254,7 @@ pub fn glow(shape: &ImageSurface, alpha: f32, scale: f64) -> anyhow::Result<Imag
 
 /// How far a shape's shadow reaches past it, in physical pixels.
 pub fn shadow_margin(scale: f64) -> i32 {
-    px(4., scale)
+    px(KNOB_SHADOW_REACH, scale)
 }
 
 /// A rounded rectangle (the menus, switches, the slider, the password field). With a
@@ -278,11 +281,14 @@ pub fn shape(
         // A soft drop shadow, a pixel down, as on Apple's slider knobs.
         {
             let cr = Context::new(&image)?;
-            rounded_rect(&cr, x, y + scale, w, h, r);
-            set_color(&cr, Color::hex(0).fade(0.18));
+            rounded_rect(&cr, x, y + KNOB_SHADOW_OFFSET * scale, w, h, r);
+            set_color(&cr, LIGHT.knob_shadow);
             cr.fill()?;
         }
-        blur(&mut image, (2. * scale).round().max(1.) as usize)?;
+        blur(
+            &mut image,
+            (KNOB_SHADOW_BLUR * scale).round().max(1.) as usize,
+        )?;
     }
     let cr = Context::new(&image)?;
     rounded_rect(&cr, x, y, w, h, r);
@@ -290,8 +296,8 @@ pub fn shape(
     cr.fill_preserve()?;
     if shadow {
         // A hairline edge, so a white knob stays visible on white.
-        set_color(&cr, Color::hex(0).fade(0.08));
-        cr.set_line_width(0.5 * scale);
+        set_color(&cr, LIGHT.knob_edge);
+        cr.set_line_width(KNOB_EDGE_WIDTH * scale);
         cr.stroke()?;
     }
     drop(cr);
@@ -888,7 +894,7 @@ mod tests {
 
     #[test]
     fn glow_is_larger_and_soft() {
-        let shape = dot(8., 8., 1., Color::white(1.)).unwrap();
+        let shape = dot(8., 8., 1., Color::hex(0xFFFFFF)).unwrap();
         let mut glow = glow(&shape, 0.5, 1.).unwrap();
         let margin = glow_margin(1.);
         assert_eq!(glow.width(), 8 + 2 * margin);
@@ -911,9 +917,9 @@ mod tests {
 
     #[test]
     fn shadowed_shapes_have_room_for_the_shadow() {
-        let plain = shape(24., 24., 12., Color::white(1.), false, 1.).unwrap();
+        let plain = shape(24., 24., 12., Color::hex(0xFFFFFF), false, 1.).unwrap();
         assert_eq!(plain.width(), 24);
-        let knob = shape(24., 24., 12., Color::white(1.), true, 2.).unwrap();
+        let knob = shape(24., 24., 12., Color::hex(0xFFFFFF), true, 2.).unwrap();
         assert_eq!(knob.width(), 48 + 2 * shadow_margin(2.));
     }
 }

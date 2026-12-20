@@ -116,7 +116,7 @@ fn run() -> anyhow::Result<()> {
                     |_, listener, app: &mut App| {
                         while let Ok((mut stream, _)) = listener.accept() {
                             let _ = stream.set_nonblocking(false);
-                            let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(100))); // not a design value
                             let mut message = [0u8; 16];
                             let n = stream.read(&mut message).unwrap_or(0);
                             if message[..n].trim_ascii() == b"search" {
