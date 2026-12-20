@@ -84,10 +84,10 @@ ln -s %{_datadir}/fontconfig/conf.avail/62-porcelain-redhat-weights.conf %{build
 
 # The weight rule applies when fonts are scanned, so rebuild the font cache.
 %post
-fc-cache -s >/dev/null 2>&1 || :
+fc-cache -sf >/dev/null 2>&1 || :
 
 %postun
-fc-cache -s >/dev/null 2>&1 || :
+fc-cache -sf >/dev/null 2>&1 || :
 
 %files
 %license LICENSE

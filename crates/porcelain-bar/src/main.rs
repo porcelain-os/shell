@@ -7,6 +7,8 @@
 
 mod app;
 mod bar;
+#[cfg(not(feature = "preview"))]
+mod check;
 mod clock;
 mod dots;
 mod menu;
@@ -47,6 +49,9 @@ fn main() -> anyhow::Result<()> {
         // (`cargo run --features preview -- --preview FILE.png`), not in the RPM.
         #[cfg(feature = "preview")]
         Some("--preview") => preview::main(args),
+        // Package builds: a small check drawing of the bar's pieces instead (see `check`).
+        #[cfg(not(feature = "preview"))]
+        Some("--preview") => check::main(args),
         Some("--version") => {
             println!("porcelain-bar {}", env!("CARGO_PKG_VERSION"));
             Ok(())
