@@ -12,7 +12,6 @@ itself, without written permission from Porcelain OS.
 
 - `data/logo.png`: the logo, on the dock's launcher button
 - `data/porcelain-settings.svg`: the Settings icon
-- `docs/design/*.png`: design renders of the workspace dots
 
 ## Other people's work in this repository
 
