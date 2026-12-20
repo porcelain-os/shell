@@ -42,6 +42,36 @@ impl Default for Options {
 
 const WALLPAPER: &str = "/usr/share/backgrounds/porcelain/porcelain-light.png";
 
+/// `--preview FILE.png [options]`: parses the options and writes the PNG.
+pub fn main(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+
+    let path = args
+        .next()
+        .context("usage: porcelain-bar --preview FILE.png [--dark] [--reduce-transparency] [--scale N] [--width N] [--hover] [--menu network|sound|battery|notifications]")?;
+    let mut options = Options::default();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--dark" => options.dark = true,
+            "--reduce-transparency" => options.reduce_transparency = true,
+            "--scale" => options.scale = args.next().context("--scale needs a number")?.parse()?,
+            "--width" => options.width = args.next().context("--width needs a number")?.parse()?,
+            "--hover" => options.hover = true,
+            "--menu" => {
+                options.menu = Some(match args.next().as_deref() {
+                    Some("network") => menu::MenuKind::Network,
+                    Some("sound") => menu::MenuKind::Sound,
+                    Some("battery") => menu::MenuKind::Battery,
+                    Some("notifications") => menu::MenuKind::Notifications,
+                    _ => anyhow::bail!("--menu needs network, sound, battery or notifications"),
+                })
+            }
+            other => anyhow::bail!("unknown option {other}"),
+        }
+    }
+    write(&path, &options)
+}
+
 pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     let ws = |id, active| Workspace {
         id,

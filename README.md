@@ -104,7 +104,9 @@ spawn-at-startup "porcelain-bar"
 
 `porcelain-bar --preview bar.png [--dark] [--reduce-transparency] [--scale 2] [--hover]
 [--menu network|sound|battery|notifications]` draws the bar, and a menu open under its icon,
-with sample content into a PNG, without a compositor.
+with sample content into a PNG, without a compositor. Previews are a development feature,
+left out of the RPM: run them with
+`cargo run -p porcelain-bar --features preview -- --preview bar.png`.
 
 ## porcelain-dock
 
@@ -132,7 +134,8 @@ It slides away from maximized windows like the bar, coming back at the bottom ed
 magnifies. Its namespace is `porcelain-dock`; niri blurs it with a 16 px corner radius.
 
 `porcelain-dock --preview dock.png [--dark] [--scale 1.5] [--hover] [--grow 0..1]
-[--search QUERY]` draws it with sample apps, and with `--search` the results panel above it.
+[--search QUERY]` draws it with sample apps, and with `--search` the results panel above it
+(also a development feature: `cargo run -p porcelain-dock --features preview -- --preview …`).
 
 ## porcelain-settings
 

@@ -9,6 +9,7 @@
 mod app;
 mod apps;
 mod dock;
+#[cfg(feature = "preview")]
 mod preview;
 mod search;
 
@@ -33,33 +34,10 @@ fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         None => run(),
-        Some("--preview") => {
-            let path = args.next().context(
-                "usage: porcelain-dock --preview FILE.png [--dark] [--scale N] [--hover] [--grow 0..1] [--search QUERY]",
-            )?;
-            let mut options = preview::Options::default();
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "--dark" => options.dark = true,
-                    "--reduce-transparency" => options.reduce_transparency = true,
-                    "--scale" => {
-                        options.scale = args.next().context("--scale needs a number")?.parse()?
-                    }
-                    "--hover" => options.hover = true,
-                    "--search" => {
-                        options.search = Some(
-                            args.next()
-                                .context("--search needs a query (may be empty)")?,
-                        )
-                    }
-                    "--grow" => {
-                        options.grow = args.next().context("--grow needs a number")?.parse()?
-                    }
-                    other => anyhow::bail!("unknown option {other}"),
-                }
-            }
-            preview::write(&path, &options)
-        }
+        // Design reviews: draws the PNG without a compositor. Only in development builds
+        // (`cargo run --features preview -- --preview FILE.png`), not in the RPM.
+        #[cfg(feature = "preview")]
+        Some("--preview") => preview::main(args),
         // Super+D: tells the running dock to open (or close) search.
         Some("--search") => {
             let mut stream = UnixStream::connect(socket_path())

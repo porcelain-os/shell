@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-bar"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -799,27 +799,19 @@ dependencies = [
  "chrono",
  "dbus",
  "env_logger",
- "glow",
- "khronos-egl",
  "libpulse-binding",
  "libpulse-sys",
  "log",
- "pango",
- "pangocairo",
  "porcelain-ui",
  "rustix",
- "serde",
- "serde_json",
  "smithay-client-toolkit",
- "wayland-backend",
  "wayland-client",
- "wayland-egl",
  "wayland-protocols",
 ]
 
 [[package]]
 name = "porcelain-dock"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -828,7 +820,6 @@ dependencies = [
  "env_logger",
  "log",
  "porcelain-ui",
- "rustix",
  "smithay-client-toolkit",
  "wayland-client",
  "wayland-protocols",
@@ -836,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-settings"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -849,7 +840,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-ui"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "cairo-rs",

@@ -7,6 +7,7 @@
 //! in a fragment shader (`render.rs`); [`Liquid::paint`] is the same math on the CPU, for
 //! previews and tests.
 
+#[cfg(any(test, feature = "preview"))]
 use cairo::{Format, ImageSurface};
 
 use crate::render::Rect;
@@ -92,6 +93,7 @@ impl Liquid {
     }
 
     /// Draws the liquid on the CPU, into an image the size of `rect` (for previews).
+    #[cfg(any(test, feature = "preview"))]
     pub fn paint(&self) -> anyhow::Result<ImageSurface> {
         let (w, h) = (self.rect.w.max(1), self.rect.h.max(1));
         let mut image = ImageSurface::create(Format::ARgb32, w, h)?;

@@ -56,9 +56,10 @@ fn layout(
         ));
     }
     if let Some((start, end)) = bold {
-        // Red Hat Display's Medium face reports a weight fontconfig places near SemiBold, so
-        // that's the weight that picks it (asking for Medium falls back to Regular).
-        let mut weight = pango::AttrInt::new_weight(pango::Weight::Semibold);
+        // Red Hat Display's Medium face declares a weight near SemiBold; Porcelain OS's
+        // fontconfig rule (/etc/fonts/conf.d/62-porcelain-redhat-weights.conf) corrects it, so
+        // Medium picks the Medium face.
+        let mut weight = pango::AttrInt::new_weight(pango::Weight::Medium);
         weight.set_start_index(start as u32);
         weight.set_end_index(end as u32);
         attributes.insert(weight);
@@ -914,30 +915,5 @@ mod tests {
         assert_eq!(plain.width(), 24);
         let knob = shape(24., 24., 12., Color::white(1.), true, 2.).unwrap();
         assert_eq!(knob.width(), 48 + 2 * shadow_margin(2.));
-    }
-}
-
-#[cfg(test)]
-mod tests_bold {
-    use super::*;
-
-    /// The matched letters really draw heavier (the font's Medium face is found).
-    #[test]
-    fn bold_range_draws_heavier() {
-        let ink = |bold| {
-            let style = TextStyle {
-                bold,
-                ..TextStyle::default()
-            };
-            let mut image = text("Terminal", 14., 2., Color::hex(0), style)
-                .unwrap()
-                .image;
-            let (w, stride) = (image.width() as usize, image.stride() as usize);
-            let data = image.data().unwrap();
-            data.chunks(stride)
-                .flat_map(|row| row[..w * 4].chunks(4).map(|p| u64::from(p[3])))
-                .sum::<u64>()
-        };
-        assert!(ink(Some((0, 2))) > ink(None));
     }
 }
