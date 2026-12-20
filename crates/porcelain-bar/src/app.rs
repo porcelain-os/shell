@@ -1,6 +1,9 @@
 //! The Wayland side: one layer-shell surface per output, the status menus as its popups,
 //! input, and frame pacing.
 
+use calloop::timer::{TimeoutAction, Timer};
+use calloop::{LoopHandle, RegistrationToken};
+use porcelain_ui::autohide::AutoHide;
 use smithay_client_toolkit::compositor::{
     CompositorHandler, CompositorState, FrameCallbackData, Region,
 };
@@ -40,12 +43,23 @@ use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_wm_base};
 
 use crate::bar::{BarTarget, BarView, Model};
 use crate::menu::{self, Action, MenuKind, MenuView};
-use crate::render::{Gpu, Target};
-use crate::theme::{BAR_HEIGHT, Look, LookMotion, MENU_GAP};
-use crate::{Message, clock, niri, settings, sound, system};
+use crate::{Message, clock, sound, system};
+use porcelain_ui::render::{Gpu, Target};
+use porcelain_ui::theme::{BAR_HEIGHT, Look, LookMotion, MENU_GAP};
+use porcelain_ui::{niri, settings};
 
 /// The layer-shell namespace; niri's layer-rule matches it to blur the bar's background.
 pub const NAMESPACE: &str = "porcelain-bar";
+/// The invisible strip at the top edge that brings a hidden bar back (no blur, no rule).
+pub const EDGE_NAMESPACE: &str = "porcelain-bar-edge";
+
+/// An invisible strip along the screen's top edge, while a maximized window hides the bar:
+/// the mouse reaching it slides the bar back.
+struct Edge {
+    layer: LayerSurface,
+    target: Option<Target>,
+    width: u32,
+}
 
 struct Bar {
     output: wl_output::WlOutput,
@@ -63,6 +77,12 @@ struct Bar {
     dirty: bool,
     /// Whether the opaque region is set (Reduce transparency, once fully faded in).
     opaque: bool,
+    /// Sliding away from maximized windows.
+    autohide: AutoHide,
+    edge: Option<Edge>,
+    /// The exclusive zone and top margin last set on the layer surface.
+    exclusive: bool,
+    margin: i32,
 }
 
 impl Bar {
@@ -129,6 +149,11 @@ pub struct App {
     look: LookMotion,
     sender: calloop::channel::Sender<Message>,
     sound: sound::Control,
+    handle: LoopHandle<'static, App>,
+    /// The auto-hide timer, while one is set.
+    hide_timer: Option<RegistrationToken>,
+    /// niri's workspaces and windows, for auto-hide.
+    niri: niri::State,
     pub model: Model,
     pub exit: bool,
 }
@@ -140,6 +165,7 @@ impl App {
         conn: Connection,
         sender: calloop::channel::Sender<Message>,
         sound: sound::Control,
+        handle: LoopHandle<'static, App>,
     ) -> anyhow::Result<Self> {
         let compositor = CompositorState::bind(globals, qh)?;
         let layer_shell = LayerShell::bind(globals, qh)?;
@@ -171,6 +197,9 @@ impl App {
             menu: None,
             sender,
             sound,
+            handle,
+            hide_timer: None,
+            niri: niri::State::default(),
             model: Model {
                 date,
                 time,
@@ -186,7 +215,10 @@ impl App {
     pub fn handle(&mut self, message: Message) {
         let before = self.model.clone();
         match message {
-            Message::Workspaces(workspaces) => self.model.workspaces = workspaces,
+            Message::Niri(state) => {
+                self.model.workspaces = state.workspaces.clone();
+                self.set_niri(state);
+            }
             Message::Network(network) => self.model.network = network,
             Message::NetworkDetails(details) => self.model.network_details = Some(details),
             Message::JoinFailed(ssid) => {
@@ -229,12 +261,126 @@ impl App {
             self.look.set(appearance, Instant::now());
             for bar in &mut self.bars {
                 bar.view.invalidate();
+                bar.autohide.set_reduce_motion(appearance.reduce_motion);
             }
             self.redraw_all();
             if let Some(menu) = &mut self.menu {
                 menu.view.invalidate();
             }
             self.update_menu();
+        }
+    }
+
+    /// niri's layout changed: bars slide away from maximized windows, or come back.
+    fn set_niri(&mut self, state: niri::State) {
+        self.niri = state;
+        let now = Instant::now();
+        for i in 0..self.bars.len() {
+            let maximized = self.niri.maximized_on(self.bars[i].output_name.as_deref());
+            if self.bars[i].autohide.set_maximized(maximized, now) {
+                self.update_edge(i);
+                self.bars[i].dirty = true;
+                self.draw(i);
+            }
+        }
+        self.schedule_hide();
+    }
+
+    /// Creates or removes a bar's edge strip, as its auto-hide wants.
+    fn update_edge(&mut self, index: usize) {
+        let wants = self.bars[index].autohide.wants_edge();
+        let bar = &mut self.bars[index];
+        match (wants, bar.edge.is_some()) {
+            (true, false) => {
+                let surface = self.compositor.create_surface(&self.qh);
+                let layer = self.layer_shell.create_layer_surface(
+                    &self.qh,
+                    surface,
+                    Layer::Top,
+                    Some(EDGE_NAMESPACE),
+                    Some(&bar.output),
+                );
+                layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
+                layer.set_size(0, 1);
+                // At the very edge, whatever else reserves space there.
+                layer.set_exclusive_zone(-1);
+                layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+                layer.commit();
+                bar.edge = Some(Edge {
+                    layer,
+                    target: None,
+                    width: 0,
+                });
+            }
+            (false, true) => {
+                if let Some(mut edge) = bar.edge.take()
+                    && let Some(target) = edge.target.take()
+                {
+                    self.gpu.destroy_target(target);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Draws an edge strip: one fully transparent row of pixels, there only to catch the mouse.
+    fn draw_edge(&mut self, index: usize) {
+        let Some(edge) = &mut self.bars[index].edge else {
+            return;
+        };
+        if edge.width == 0 {
+            return;
+        }
+        let surface = edge.layer.wl_surface().clone();
+        let width = edge.width as i32;
+        match &mut edge.target {
+            Some(target) => self.gpu.resize(target, width, 1),
+            None => match self.gpu.create_target(&surface, width, 1) {
+                Ok(target) => edge.target = Some(target),
+                Err(err) => {
+                    log::error!("can't draw the bar's edge: {err:#}");
+                    return;
+                }
+            },
+        }
+        let target = edge.target.as_ref().expect("created above");
+        if let Err(err) = self.gpu.present(target, [0.; 4], &[], &[]) {
+            log::error!("can't draw the bar's edge: {err:#}");
+        }
+    }
+
+    /// The mouse entered or left a bar or its edge strip.
+    fn set_inside(&mut self, index: usize, inside: bool) {
+        let now = Instant::now();
+        self.bars[index].autohide.set_inside(inside, now);
+        self.bars[index].dirty = true;
+        self.draw(index);
+        self.schedule_hide();
+    }
+
+    /// Sets a timer for the earliest bar that waits to slide away.
+    fn schedule_hide(&mut self) {
+        if let Some(token) = self.hide_timer.take() {
+            self.handle.remove(token);
+        }
+        let Some(deadline) = self.bars.iter().filter_map(|b| b.autohide.deadline()).min() else {
+            return;
+        };
+        let timer = Timer::from_deadline(deadline);
+        match self.handle.insert_source(timer, |_, _, app: &mut App| {
+            app.hide_timer = None;
+            let now = Instant::now();
+            for i in 0..app.bars.len() {
+                if app.bars[i].autohide.tick(now) {
+                    app.bars[i].dirty = true;
+                    app.draw(i);
+                }
+            }
+            app.schedule_hide();
+            TimeoutAction::Drop
+        }) {
+            Ok(token) => self.hide_timer = Some(token),
+            Err(err) => log::error!("can't set the auto-hide timer: {err}"),
         }
     }
 
@@ -279,6 +425,12 @@ impl App {
         let output_name = info.as_ref().and_then(|i| i.name.clone());
         let scale120 = info.map_or(1, |i| i.scale_factor.max(1)) as u32 * 120;
         log::info!("bar on output {output_name:?}");
+        let mut autohide = AutoHide::default();
+        autohide.set_reduce_motion(self.model.appearance.reduce_motion);
+        autohide.set_maximized(
+            self.niri.maximized_on(output_name.as_deref()),
+            Instant::now(),
+        );
         self.bars.push(Bar {
             output,
             output_name,
@@ -292,7 +444,13 @@ impl App {
             frame_pending: false,
             dirty: true,
             opaque: false,
+            autohide,
+            edge: None,
+            exclusive: true,
+            margin: 0,
         });
+        let index = self.bars.len() - 1;
+        self.update_edge(index);
     }
 
     fn remove_bar(&mut self, index: usize) {
@@ -305,6 +463,11 @@ impl App {
         }
         let mut bar = self.bars.remove(index);
         bar.view.release_textures(&self.gpu);
+        if let Some(mut edge) = bar.edge.take()
+            && let Some(target) = edge.target.take()
+        {
+            self.gpu.destroy_target(target);
+        }
         if let Some(target) = bar.target.take() {
             self.gpu.destroy_target(target);
         }
@@ -352,6 +515,19 @@ impl App {
         let scale = bar.scale();
         let logical = (bar.width as i32, BAR_HEIGHT as i32);
         let viewport = bar.viewport.clone();
+        // Auto-hide: give up the reserved space for a maximized window, and slide off the top.
+        let exclusive = bar.autohide.exclusive();
+        if exclusive != bar.exclusive {
+            bar.exclusive = exclusive;
+            bar.layer
+                .set_exclusive_zone(if exclusive { BAR_HEIGHT as i32 } else { 0 });
+        }
+        let margin = -(bar.autohide.amount(now) * f64::from(BAR_HEIGHT)).round() as i32;
+        if margin != bar.margin {
+            bar.margin = margin;
+            bar.layer.set_margin(margin, 0, 0, 0);
+        }
+        let sliding = bar.autohide.animating(now);
         let qh = self.qh.clone();
         let mut wants_frame = false;
         let target = bar.target.as_ref().expect("created above");
@@ -366,7 +542,7 @@ impl App {
                     Some(viewport) => viewport.set_destination(logical.0, logical.1),
                     None => surface.set_buffer_scale((scale.round() as i32).max(1)),
                 }
-                if animating || look_moving {
+                if animating || look_moving || sliding {
                     surface.frame(&qh, FrameCallbackData(surface.clone()));
                     wants_frame = true;
                 }
@@ -445,6 +621,7 @@ impl App {
 
         bar.view.open = Some(kind);
         bar.dirty = true;
+        bar.autohide.set_held(true, Instant::now());
         self.menu = Some(OpenMenu {
             output: bar.output.clone(),
             popup,
@@ -485,7 +662,9 @@ impl App {
             bar.layer.commit();
             bar.view.open = None;
             bar.dirty = true;
+            bar.autohide.set_held(false, Instant::now());
             self.draw(i);
+            self.schedule_hide();
         }
     }
 
@@ -623,9 +802,31 @@ impl App {
             self.menu_pointer_event(event);
             return;
         }
+        if let Some(index) = self.bars.iter().position(|b| {
+            b.edge
+                .as_ref()
+                .is_some_and(|e| e.layer.wl_surface() == &event.surface)
+        }) {
+            match event.kind {
+                PointerEventKind::Enter { .. } => self.set_inside(index, true),
+                PointerEventKind::Leave { .. } => {
+                    // Onto the bar itself counts as still inside; its Enter follows.
+                    if self.pointer_surface.is_none() {
+                        self.set_inside(index, false);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(index) = self.bar_index(&event.surface) else {
             return;
         };
+        match event.kind {
+            PointerEventKind::Enter { .. } => self.set_inside(index, true),
+            PointerEventKind::Leave { .. } => self.set_inside(index, false),
+            _ => {}
+        }
         let bar = &mut self.bars[index];
         let scale = bar.scale();
         let (x, y) = (event.position.0 * scale, event.position.1 * scale);
@@ -765,7 +966,8 @@ impl CompositorHandler for App {
         if let Some(i) = self.bar_index(surface) {
             let bar = &mut self.bars[i];
             bar.frame_pending = false;
-            if bar.view.animating() || self.look.animating(Instant::now()) {
+            let now = Instant::now();
+            if bar.view.animating() || self.look.animating(now) || bar.autohide.animating(now) {
                 bar.dirty = true;
             }
             self.draw(i);
@@ -832,6 +1034,14 @@ impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         if let Some(i) = self.bars.iter().position(|b| &b.layer == layer) {
             self.remove_bar(i);
+        } else if let Some(bar) = self
+            .bars
+            .iter_mut()
+            .find(|b| b.edge.as_ref().is_some_and(|e| &e.layer == layer))
+            && let Some(mut edge) = bar.edge.take()
+            && let Some(target) = edge.target.take()
+        {
+            self.gpu.destroy_target(target);
         }
     }
 
@@ -843,6 +1053,17 @@ impl LayerShellHandler for App {
         configure: LayerSurfaceConfigure,
         _serial: u32,
     ) {
+        if let Some(i) = self
+            .bars
+            .iter()
+            .position(|b| b.edge.as_ref().is_some_and(|e| &e.layer == layer))
+        {
+            if let Some(edge) = &mut self.bars[i].edge {
+                edge.width = configure.new_size.0;
+            }
+            self.draw_edge(i);
+            return;
+        }
         let Some(i) = self.bars.iter().position(|b| &b.layer == layer) else {
             return;
         };

@@ -1,0 +1,13 @@
+//! What the Porcelain OS shell's clients (the top bar, the dock, the settings helper) share:
+//! the GPU renderer and the pieces drawn with it, the design deck's theme and motion, the
+//! settings, and niri's IPC.
+
+pub mod autohide;
+pub mod canvas;
+pub mod config;
+pub mod motion;
+pub mod niri;
+pub mod paint;
+pub mod render;
+pub mod settings;
+pub mod theme;

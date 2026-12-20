@@ -1,0 +1,17 @@
+[package]
+name = "porcelain-settings"
+description = "Porcelain OS settings: opens the settings file and applies it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+porcelain-ui = { path = "../porcelain-ui" }
+anyhow = "1"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false }
+rustix = { version = "1", features = ["event"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

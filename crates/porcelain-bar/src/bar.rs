@@ -2,14 +2,14 @@
 
 use std::time::Instant;
 
-use crate::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
 use crate::menu::MenuKind;
-use crate::niri::Workspace;
-use crate::paint::{self, Icon, px};
-use crate::render::{Gpu, Rect, Target};
 use crate::sound::{Output, Sound};
 use crate::system::{Battery, Network, NetworkDetails};
-use crate::theme::*;
+use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
+use porcelain_ui::niri::Workspace;
+use porcelain_ui::paint::{self, Icon, px};
+use porcelain_ui::render::{Gpu, Rect, Target};
+use porcelain_ui::theme::*;
 
 /// Everything the bar and its menus show. Shared by the bars of all outputs.
 #[derive(Debug, Clone, Default, PartialEq)]

@@ -36,7 +36,7 @@ pub fn config_path() -> PathBuf {
     PathBuf::from("/etc/niri/config.kdl")
 }
 
-fn user_config_dir() -> PathBuf {
+pub fn user_config_dir() -> PathBuf {
     env::var_os("XDG_CONFIG_HOME")
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)

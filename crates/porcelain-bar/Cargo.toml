@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+porcelain-ui = { path = "../porcelain-ui" }
 anyhow = "1"
 calloop = "0.14"
 calloop-wayland-source = "0.4"

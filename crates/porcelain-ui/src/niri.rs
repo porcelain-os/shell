@@ -1,0 +1,275 @@
+//! niri's IPC: workspaces and windows from its event stream, and requests (switching
+//! workspaces, focusing windows, starting apps, setting up outputs).
+
+use std::env;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::thread;
+
+use anyhow::{Context, bail};
+use serde::Deserialize;
+use serde_json::Value;
+
+/// A workspace as niri reports it (the fields the shell uses).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Workspace {
+    pub id: u64,
+    pub idx: u8,
+    pub output: Option<String>,
+    pub is_active: bool,
+    pub is_focused: bool,
+}
+
+/// A window as niri reports it (the fields the shell uses).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Window {
+    pub id: u64,
+    pub app_id: Option<String>,
+    pub workspace_id: Option<u64>,
+    pub is_focused: bool,
+    /// Porcelain's niri reports maximized windows; others don't, which reads as `false`.
+    #[serde(default)]
+    pub is_maximized: bool,
+}
+
+/// What the shell knows of niri's layout.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct State {
+    /// Sorted by output, then by index.
+    pub workspaces: Vec<Workspace>,
+    /// In the order niri reported them.
+    pub windows: Vec<Window>,
+}
+
+impl State {
+    /// Whether the active workspace on `output` holds a maximized window: then the top bar and
+    /// the dock slide out of the way.
+    pub fn maximized_on(&self, output: Option<&str>) -> bool {
+        self.workspaces
+            .iter()
+            .filter(|ws| ws.is_active && (output.is_none() || ws.output.as_deref() == output))
+            .any(|ws| {
+                self.windows
+                    .iter()
+                    .any(|w| w.is_maximized && w.workspace_id == Some(ws.id))
+            })
+    }
+
+    /// Applies one event line. Returns whether anything the shell uses changed.
+    pub fn apply(&mut self, line: &str) -> bool {
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            log::debug!("can't parse niri event: {line}");
+            return false;
+        };
+        let before = self.clone();
+        if let Some(changed) = event.get("WorkspacesChanged") {
+            match serde_json::from_value::<Vec<Workspace>>(changed["workspaces"].clone()) {
+                Ok(mut new) => {
+                    new.sort_by(|a, b| (&a.output, a.idx).cmp(&(&b.output, b.idx)));
+                    self.workspaces = new;
+                }
+                Err(err) => log::debug!("can't parse niri workspaces: {err}"),
+            }
+        } else if let Some(activated) = event.get("WorkspaceActivated") {
+            let (Some(id), focused) = (activated["id"].as_u64(), activated["focused"].as_bool())
+            else {
+                return false;
+            };
+            let Some(output) = self
+                .workspaces
+                .iter()
+                .find(|w| w.id == id)
+                .map(|w| w.output.clone())
+            else {
+                return false;
+            };
+            for ws in self.workspaces.iter_mut() {
+                if ws.output == output {
+                    ws.is_active = ws.id == id;
+                }
+                if focused == Some(true) {
+                    ws.is_focused = ws.id == id;
+                }
+            }
+        } else if let Some(changed) = event.get("WindowsChanged") {
+            match serde_json::from_value::<Vec<Window>>(changed["windows"].clone()) {
+                Ok(new) => self.windows = new,
+                Err(err) => log::debug!("can't parse niri windows: {err}"),
+            }
+        } else if let Some(changed) = event.get("WindowOpenedOrChanged") {
+            match serde_json::from_value::<Window>(changed["window"].clone()) {
+                Ok(window) => {
+                    if window.is_focused {
+                        for w in &mut self.windows {
+                            w.is_focused = false;
+                        }
+                    }
+                    match self.windows.iter_mut().find(|w| w.id == window.id) {
+                        Some(old) => *old = window,
+                        None => self.windows.push(window),
+                    }
+                }
+                Err(err) => log::debug!("can't parse a niri window: {err}"),
+            }
+        } else if let Some(closed) = event.get("WindowClosed") {
+            if let Some(id) = closed["id"].as_u64() {
+                self.windows.retain(|w| w.id != id);
+            }
+        } else if let Some(focus) = event.get("WindowFocusChanged") {
+            let id = focus["id"].as_u64();
+            for w in &mut self.windows {
+                w.is_focused = Some(w.id) == id;
+            }
+        } else {
+            return false;
+        }
+        *self != before
+    }
+}
+
+/// Follows niri's event stream on a thread. `changed` gets the state after every change that
+/// matters; when it returns `false`, following stops.
+pub fn spawn(changed: impl Fn(&State) -> bool + Send + 'static) {
+    thread::Builder::new()
+        .name("niri".into())
+        .spawn(move || {
+            if let Err(err) = follow(&changed) {
+                log::warn!("niri event stream ended: {err:#}");
+            }
+        })
+        .expect("can't start a thread");
+}
+
+fn connect() -> anyhow::Result<UnixStream> {
+    let path = env::var_os("NIRI_SOCKET").context("NIRI_SOCKET is not set")?;
+    UnixStream::connect(&path).with_context(|| format!("can't connect to {path:?}"))
+}
+
+fn follow(changed: &impl Fn(&State) -> bool) -> anyhow::Result<()> {
+    let mut stream = connect()?;
+    stream.write_all(b"\"EventStream\"\n")?;
+    let mut lines = BufReader::new(stream).lines();
+
+    let reply = lines.next().context("no reply")??;
+    if !reply.contains("\"Ok\"") {
+        bail!("niri refused the event stream: {reply}");
+    }
+
+    let mut state = State::default();
+    for line in lines {
+        let line = line?;
+        if state.apply(&line) && !changed(&state) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Sends one request and returns niri's `Ok` value.
+pub fn request(request: &Value) -> anyhow::Result<Value> {
+    let mut stream = connect()?;
+    writeln!(stream, "{request}")?;
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply)?;
+    let reply: Value = serde_json::from_str(&reply).context("niri's reply isn't JSON")?;
+    match reply.get("Ok") {
+        Some(ok) => Ok(ok.clone()),
+        None => bail!("niri replied {reply}"),
+    }
+}
+
+/// Runs an action on a thread, logging a failure.
+pub fn action(action: Value) {
+    thread::spawn(move || {
+        if let Err(err) = request(&serde_json::json!({ "Action": action })) {
+            log::warn!("niri action failed: {err:#}");
+        }
+    });
+}
+
+/// Asks niri to switch to a workspace.
+pub fn focus_workspace(id: u64) {
+    action(serde_json::json!({ "FocusWorkspace": { "reference": { "Id": id } } }));
+}
+
+/// Asks niri to focus a window (which also restores it if it's minimized).
+pub fn focus_window(id: u64) {
+    action(serde_json::json!({ "FocusWindow": { "id": id } }));
+}
+
+/// Asks niri to start a program, so it doesn't belong to the shell.
+pub fn spawn_command(command: Vec<String>) {
+    action(serde_json::json!({ "Spawn": { "command": command } }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CHANGED: &str = r#"{"WorkspacesChanged":{"workspaces":[
+        {"id":2,"idx":2,"name":null,"output":"Virtual-1","is_urgent":false,"is_active":false,"is_focused":false,"active_window_id":null},
+        {"id":1,"idx":1,"name":null,"output":"Virtual-1","is_urgent":false,"is_active":true,"is_focused":true,"active_window_id":5},
+        {"id":3,"idx":1,"name":null,"output":"HDMI-A-1","is_urgent":false,"is_active":true,"is_focused":false,"active_window_id":null}
+    ]}}"#;
+
+    #[test]
+    fn reads_workspaces_sorted() {
+        let mut state = State::default();
+        assert!(state.apply(&CHANGED.replace('\n', "")));
+        let ids: Vec<u64> = state.workspaces.iter().map(|w| w.id).collect();
+        assert_eq!(ids, [3, 1, 2]);
+    }
+
+    #[test]
+    fn activation_moves_within_the_output() {
+        let mut state = State::default();
+        state.apply(&CHANGED.replace('\n', ""));
+        assert!(state.apply(r#"{"WorkspaceActivated":{"id":2,"focused":true}}"#));
+        let get = |id| {
+            state
+                .workspaces
+                .iter()
+                .find(|w| w.id == id)
+                .unwrap()
+                .clone()
+        };
+        assert!(get(2).is_active && get(2).is_focused);
+        assert!(!get(1).is_active && !get(1).is_focused);
+        // The other output keeps its active workspace.
+        assert!(get(3).is_active);
+    }
+
+    #[test]
+    fn ignores_other_events() {
+        let mut state = State::default();
+        assert!(!state.apply(r#"{"KeyboardLayoutsChanged":{}}"#));
+        assert!(!state.apply("not json"));
+    }
+
+    #[test]
+    fn a_maximized_window_on_the_active_workspace() {
+        let mut state = State::default();
+        state.apply(&CHANGED.replace('\n', ""));
+        assert!(!state.maximized_on(Some("Virtual-1")));
+        assert!(state.apply(
+            r#"{"WindowOpenedOrChanged":{"window":{"id":5,"title":"x","app_id":"foot","pid":1,"workspace_id":1,"is_focused":true,"is_floating":false,"is_urgent":false,"is_maximized":true,"layout":{}}}}"#
+        ));
+        assert!(state.maximized_on(Some("Virtual-1")));
+        assert!(!state.maximized_on(Some("HDMI-A-1")));
+        // Switching away from its workspace brings the bar back.
+        assert!(state.apply(r#"{"WorkspaceActivated":{"id":2,"focused":true}}"#));
+        assert!(!state.maximized_on(Some("Virtual-1")));
+        assert!(state.apply(r#"{"WindowClosed":{"id":5}}"#));
+        assert!(state.windows.is_empty());
+    }
+
+    #[test]
+    fn focus_moves_between_windows() {
+        let mut state = State::default();
+        state.apply(
+            r#"{"WindowsChanged":{"windows":[{"id":1,"app_id":"a","workspace_id":1,"is_focused":true},{"id":2,"app_id":"b","workspace_id":1,"is_focused":false}]}}"#,
+        );
+        assert!(state.apply(r#"{"WindowFocusChanged":{"id":2}}"#));
+        assert!(!state.windows[0].is_focused && state.windows[1].is_focused);
+    }
+}

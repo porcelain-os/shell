@@ -7,18 +7,11 @@
 
 mod app;
 mod bar;
-mod canvas;
 mod clock;
 mod menu;
-mod motion;
-mod niri;
-mod paint;
 mod preview;
-mod render;
-mod settings;
 mod sound;
 mod system;
-mod theme;
 
 use anyhow::Context;
 use calloop::generic::Generic;
@@ -27,11 +20,13 @@ use calloop_wayland_source::WaylandSource;
 use wayland_client::Connection;
 use wayland_client::globals::registry_queue_init;
 
+use porcelain_ui::{niri, settings};
+
 use crate::app::App;
 
 /// Updates from the threads that follow the system, for the main loop.
 pub enum Message {
-    Workspaces(Vec<niri::Workspace>),
+    Niri(niri::State),
     Network(system::Network),
     NetworkDetails(system::NetworkDetails),
     /// Joining this Wi-Fi network failed.
@@ -134,10 +129,11 @@ fn run() -> anyhow::Result<()> {
         Err(err) => log::warn!("can't watch the settings: {err}"),
     }
 
-    niri::spawn(sender.clone());
+    let niri_sender = sender.clone();
+    niri::spawn(move |state| niri_sender.send(Message::Niri(state.clone())).is_ok());
     system::spawn(sender.clone());
     let sound = sound::spawn(sender.clone());
-    let mut app = App::new(&globals, &qh, conn, sender, sound)?;
+    let mut app = App::new(&globals, &qh, conn, sender, sound, handle.clone())?;
 
     while !app.exit {
         event_loop.dispatch(None, &mut app)?;

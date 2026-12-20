@@ -7,13 +7,13 @@ use std::fs::File;
 use cairo::{Context, Format, ImageSurface, LinearGradient};
 
 use crate::bar::{BarTarget, Model, layout};
-use crate::canvas::{Piece, Size};
 use crate::menu::{self, MenuKind};
-use crate::niri::Workspace;
-use crate::paint::px;
 use crate::sound::{Output, Sound};
 use crate::system::{Battery, Network, NetworkDetails, WifiNetwork};
-use crate::theme::{Appearance, BAR_HEIGHT, Look, MENU_GAP};
+use porcelain_ui::canvas::{Piece, Size};
+use porcelain_ui::niri::Workspace;
+use porcelain_ui::paint::px;
+use porcelain_ui::theme::{Appearance, BAR_HEIGHT, Look, MENU_GAP};
 
 pub struct Options {
     pub dark: bool,
@@ -174,7 +174,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             .find(|(k, _)| *k == kind)
             .map(|(_, r)| *r)
             .expect("the icon is on the bar");
-        let x = f64::from(anchor.x + anchor.w - px(crate::theme::MENU_WIDTH, scale));
+        let x = f64::from(anchor.x + anchor.w - px(porcelain_ui::theme::MENU_WIDTH, scale));
         let y = f64::from(bar_height + px(MENU_GAP, scale));
         for p in placed {
             let painted = p.piece.paint(scale)?;

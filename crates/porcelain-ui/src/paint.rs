@@ -119,6 +119,13 @@ pub enum Icon {
     Battery,
     BatteryCharging,
     Bell,
+    /// The Terminal's icon in the dock.
+    Terminal,
+    /// Settings: two horizontal sliders, as in the deck's dock.
+    Sliders,
+    Search,
+    /// An app without an icon.
+    Square,
 }
 
 /// Draws an icon into a square image `ICON_SIZE` logical pixels wide.
@@ -130,7 +137,18 @@ pub fn icon(
     color: Color,
     fill: Option<f64>,
 ) -> anyhow::Result<ImageSurface> {
-    let size = px(ICON_SIZE, scale).max(1);
+    icon_sized(icon, ICON_SIZE, scale, color, fill)
+}
+
+/// Draws an icon into a square image `size` logical pixels wide, with the same 1px stroke.
+pub fn icon_sized(
+    icon: Icon,
+    size: f64,
+    scale: f64,
+    color: Color,
+    fill: Option<f64>,
+) -> anyhow::Result<ImageSurface> {
+    let size = px(size, scale).max(1);
     let image = ImageSurface::create(Format::ARgb32, size, size)?;
     let cr = Context::new(&image)?;
     let pen = Pen::new(&cr, size, scale);
@@ -494,6 +512,30 @@ fn draw_feather(p: &Pen, icon: Icon) {
     let battery_tip = || p.line(23., 13., 23., 11.);
 
     match icon {
+        Icon::Terminal => {
+            p.polyline(&[(4., 17.), (10., 11.), (4., 5.)]);
+            p.line(12., 19., 20., 19.);
+        }
+        Icon::Sliders => {
+            // The top knob on the right, the bottom one on the left.
+            p.line(3., 8., 13., 8.);
+            p.line(19., 8., 21., 8.);
+            p.move_to(19., 8.);
+            p.arc_to(3., false, true, 13., 8.);
+            p.arc_to(3., false, true, 19., 8.);
+            p.line(3., 16., 5., 16.);
+            p.line(11., 16., 21., 16.);
+            p.move_to(11., 16.);
+            p.arc_to(3., false, true, 5., 16.);
+            p.arc_to(3., false, true, 11., 16.);
+        }
+        Icon::Search => {
+            p.move_to(19., 11.);
+            p.arc_to(8., false, true, 3., 11.);
+            p.arc_to(8., false, true, 19., 11.);
+            p.line(21., 21., 16.65, 16.65);
+        }
+        Icon::Square => p.rect(3., 3., 18., 18., 2.),
         Icon::Check => p.polyline(&[(20., 6.), (9., 17.), (4., 12.)]),
         Icon::Lock => {
             p.rect(3., 11., 18., 11., 2.);
@@ -633,6 +675,107 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.arc_to(2., false, true, 10.27, 21.);
         }
     }
+}
+
+/// An app's icon from a file (SVG or PNG), fitted into a square `size` logical pixels wide and
+/// centered. With `tint`, only its shape is kept, in that color (for glows and logos).
+pub fn image(
+    path: &std::path::Path,
+    size: f64,
+    scale: f64,
+    tint: Option<Color>,
+) -> anyhow::Result<ImageSurface> {
+    let side = px(size, scale).max(1);
+    let mut out = ImageSurface::create(Format::ARgb32, side, side)?;
+    let is_svg = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    if is_svg {
+        let data = std::fs::read(path)?;
+        let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default())?;
+        let tree_size = tree.size();
+        let fit = f64::from(side) / f64::from(tree_size.width().max(tree_size.height()));
+        let (w, h) = (
+            f64::from(tree_size.width()) * fit,
+            f64::from(tree_size.height()) * fit,
+        );
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(side as u32, side as u32)
+            .ok_or_else(|| anyhow::anyhow!("empty icon"))?;
+        let transform = resvg::tiny_skia::Transform::from_row(
+            fit as f32,
+            0.,
+            0.,
+            fit as f32,
+            ((f64::from(side) - w) / 2.) as f32,
+            ((f64::from(side) - h) / 2.) as f32,
+        );
+        resvg::render(&tree, transform, &mut pixmap.as_mut());
+        // tiny-skia is premultiplied RGBA; cairo is premultiplied ARGB in native byte order.
+        let stride = out.stride() as usize;
+        let mut data = out.data()?;
+        for (i, px) in pixmap.pixels().iter().enumerate() {
+            let (x, y) = (i % side as usize, i / side as usize);
+            let argb = u32::from(px.alpha()) << 24
+                | u32::from(px.red()) << 16
+                | u32::from(px.green()) << 8
+                | u32::from(px.blue());
+            data[y * stride + x * 4..y * stride + x * 4 + 4].copy_from_slice(&argb.to_ne_bytes());
+        }
+    } else {
+        let mut file = std::fs::File::open(path)?;
+        let png = ImageSurface::create_from_png(&mut file)?;
+        let (w, h) = (f64::from(png.width()), f64::from(png.height()));
+        ensure!(w > 0. && h > 0., "empty icon");
+        let fit = f64::from(side) / w.max(h);
+        let cr = Context::new(&out)?;
+        cr.translate(
+            (f64::from(side) - w * fit) / 2.,
+            (f64::from(side) - h * fit) / 2.,
+        );
+        cr.scale(fit, fit);
+        cr.set_source_surface(&png, 0., 0.)?;
+        cr.source().set_filter(cairo::Filter::Good);
+        cr.paint()?;
+    }
+    out.mark_dirty();
+    match tint {
+        None => Ok(out),
+        Some(color) => {
+            let tinted = ImageSurface::create(Format::ARgb32, side, side)?;
+            let cr = Context::new(&tinted)?;
+            set_color(&cr, color);
+            cr.mask_surface(&out, 0., 0.)?;
+            drop(cr);
+            Ok(tinted)
+        }
+    }
+}
+
+/// A rounded rectangle's hairline edge (the dock's tiles), 1 physical pixel inside its bounds.
+pub fn frame(
+    width: f64,
+    height: f64,
+    radius: f64,
+    color: Color,
+    scale: f64,
+) -> anyhow::Result<ImageSurface> {
+    let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
+    let image = ImageSurface::create(Format::ARgb32, w, h)?;
+    let cr = Context::new(&image)?;
+    let line = scale.round().max(1.);
+    rounded_rect(
+        &cr,
+        line / 2.,
+        line / 2.,
+        f64::from(w) - line,
+        f64::from(h) - line,
+        radius * scale - line / 2.,
+    );
+    set_color(&cr, color);
+    cr.set_line_width(line);
+    cr.stroke()?;
+    drop(cr);
+    Ok(image)
 }
 
 #[cfg(test)]

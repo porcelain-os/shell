@@ -1,7 +1,7 @@
 # Porcelain shell
 
 The desktop shell of [Porcelain OS](https://github.com/porcelain-os/porcelain-os): the top
-bar now; the dock, widget column, launcher and notifications later. Each piece is its own
+bar, the dock and Settings now; the widget column, launcher and notifications later. Each piece is its own
 Wayland layer-shell client written in Rust, so it runs on niri (Porcelain's compositor,
 [porcelain-os/niri](https://github.com/porcelain-os/niri)) and on other wlroots or Smithay
 compositors.
@@ -39,7 +39,15 @@ of each minute, D-Bus signals (NetworkManager, UPower), PipeWire events (through
 PulseAudio interface), niri's IPC event stream, and inotify on the settings. Frames are drawn
 with OpenGL ES through EGL, and only the parts that changed are sent to the compositor.
 
-### Settings
+### Maximized windows
+
+When a window on its output is maximized, the bar gives up its space and slides off the top
+(220 ms, the calm glide) so the window takes the whole screen. Moving the mouse to the top edge
+brings it back over the window; it slides away again 0.5 s after the mouse leaves it (not while
+one of its menus is open). With Reduce motion it appears and goes at once. niri reports
+whether a window is maximized in its IPC (`is_maximized`, a Porcelain addition).
+
+### Appearance
 
 Until Porcelain has a settings app, dark mode, Reduce transparency and Reduce motion come from
 the `porcelain {}` section of niri's config, the same settings niri's own title bars use. The
@@ -87,11 +95,55 @@ layer-rule {
 spawn-at-startup "porcelain-bar"
 ```
 
-### Preview
+### Preview (bar)
 
 `porcelain-bar --preview bar.png [--dark] [--reduce-transparency] [--scale 2] [--hover]
 [--menu network|sound|battery|notifications]` draws the bar, and a menu open under its icon,
 with sample content into a PNG, without a compositor.
+
+## porcelain-dock
+
+The dock along the bottom of every output, as in the design deck's Prototype Desktop: a glass
+bar 18 px above the bottom edge, 186 px in from the sides, 78 px tall.
+
+- Left: the launcher button (the Porcelain logo) and the search field. Both open app search
+  (fuzzel, for now).
+- Middle: the pinned apps (Terminal and Settings by default; see Settings below), then every
+  other open app, each with its own icon and a dot under it while it has a window. Clicking an
+  app focuses its window (cycling through its windows, and restoring a minimized one), or
+  starts it; starting pulses its glow. Apps come from their `.desktop` files; icons from the
+  hicolor theme (SVG or PNG), and Porcelain's own apps are drawn as 1 px Feather glyphs.
+- No trash until there is a file manager.
+
+It slides away from maximized windows like the bar, coming back at the bottom edge. It never
+magnifies. Its namespace is `porcelain-dock`; niri blurs it with a 16 px corner radius.
+
+`porcelain-dock --preview dock.png [--dark] [--scale 1.5] [--hover]` draws it with sample apps.
+
+## porcelain-settings
+
+Settings, as a file until there is a settings app: `~/.config/porcelain/settings.json`.
+"Settings" in app search (and the dock) runs `porcelain-settings`, which fills in the connected
+displays with their current resolution and scale and the resolutions they offer, then opens
+the file in Text Editor.
+
+```json
+{
+  "displays": {
+    "Virtual-1": {
+      "resolution": "1920x1080",
+      "scale": 1.25,
+      "available": ["1920x1080@60", "1280x800@59.81"]
+    }
+  },
+  "dock": { "pinned": ["foot", "porcelain-settings"] }
+}
+```
+
+`porcelain-settings --daemon` runs with the session and applies the displays through niri's
+IPC at login and each time the file is saved (`scale` makes everything bigger: 1.25 is 125%).
+A resolution the display doesn't offer, or a scale outside 0.5 to 4, is skipped, so a typo
+never leaves the screen black. The dock follows `pinned` as soon as the file is saved.
 
 ## Building
 

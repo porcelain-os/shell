@@ -38,6 +38,22 @@ pub enum Piece {
     },
     /// A soft glow around another piece; its image is larger by `paint::glow_margin`.
     Glow { of: Box<Piece>, color: Color },
+    /// A rounded rectangle's hairline edge.
+    Frame {
+        width: f64,
+        height: f64,
+        radius: f64,
+        color: Color,
+    },
+    /// An icon at another size than the bar's (the dock's tiles).
+    Glyph { icon: Icon, size: f64, color: Color },
+    /// An image from a file (an app's icon, the logo), `size` wide; with `tint`, only its
+    /// shape, in that color.
+    Image {
+        path: std::path::PathBuf,
+        size: f64,
+        tint: Option<Color>,
+    },
 }
 
 impl Piece {
@@ -91,6 +107,18 @@ impl Piece {
                 color.key()
             ),
             Piece::Glow { of, color } => format!("glow|{:08x}|{}", color.key(), of.key()),
+            Piece::Glyph { icon, size, color } => {
+                format!("glyph|{icon:?}|{size}|{:08x}", color.key())
+            }
+            Piece::Frame {
+                width,
+                height,
+                radius,
+                color,
+            } => format!("frame|{width}|{height}|{radius}|{:08x}", color.key()),
+            Piece::Image { path, size, tint } => {
+                format!("image|{size}|{:?}|{}", tint.map(Color::key), path.display())
+            }
         }
     }
 
@@ -102,7 +130,10 @@ impl Piece {
             | Piece::Icon { color, .. }
             | Piece::Dot { color, .. }
             | Piece::Shape { color, .. }
-            | Piece::Glow { color, .. } => *color = new,
+            | Piece::Glow { color, .. }
+            | Piece::Glyph { color, .. }
+            | Piece::Frame { color, .. } => *color = new,
+            Piece::Image { tint, .. } => *tint = Some(new),
         }
         piece
     }
@@ -146,6 +177,23 @@ impl Piece {
                     digits: None,
                 }
             }
+            Piece::Frame {
+                width,
+                height,
+                radius,
+                color,
+            } => Painted {
+                image: paint::frame(*width, *height, *radius, *color, scale)?,
+                digits: None,
+            },
+            Piece::Glyph { icon, size, color } => Painted {
+                image: paint::icon_sized(*icon, *size, scale, *color, None)?,
+                digits: None,
+            },
+            Piece::Image { path, size, tint } => Painted {
+                image: paint::image(path, *size, scale, *tint)?,
+                digits: None,
+            },
         })
     }
 }

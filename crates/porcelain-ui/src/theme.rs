@@ -100,6 +100,36 @@ pub const FIELD_ROW_HEIGHT: f64 = 42.;
 /// At most this many Wi-Fi networks are listed.
 pub const MAX_NETWORKS: usize = 8;
 
+// The dock, measured from the deck's Prototype Desktop 1.0 at 1920 x 1080 and put on the 6px
+// grid: a glass bar along the bottom with the launcher button and search field on the left
+// and the app tiles in the middle.
+
+/// The dock's height.
+pub const DOCK_HEIGHT: u32 = 78;
+/// From the screen's bottom edge.
+pub const DOCK_MARGIN: u32 = 18;
+/// From the screen's left and right edges.
+pub const DOCK_SIDE_MARGIN: u32 = 186;
+/// The deck: windows, dock and widget panel.
+pub const DOCK_RADIUS: f64 = 16.;
+/// Around the tiles.
+pub const DOCK_PADDING: f64 = 12.;
+pub const TILE_SIZE: f64 = 54.;
+pub const TILE_GAP: f64 = 12.;
+/// The tiles and search field, as drawn in the deck's prototype.
+pub const TILE_RADIUS: f64 = 12.;
+/// The search field's placeholder, from the left.
+pub const SEARCH_INSET: f64 = 36.;
+pub const SEARCH_WIDTH: f64 = 300.;
+/// Feather icons in the tiles.
+pub const TILE_ICON_SIZE: f64 = 24.;
+/// Apps' own (colored) icons.
+pub const APP_ICON_SIZE: f64 = 36.;
+pub const LOGO_SIZE: f64 = 36.;
+/// The running dot under a tile, centered in the padding below it.
+pub const RUNNING_DOT: f64 = 4.;
+pub const SEARCH_FONT_SIZE: f64 = 14.;
+
 use std::time::Instant;
 
 use crate::motion::{GLIDE, Tween};

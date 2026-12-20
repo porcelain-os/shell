@@ -9,13 +9,13 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::bar::{Model, sound_icon};
-use crate::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
-use crate::motion::{GLIDE, LINEAR, REDUCED_MS, SETTLE, Tween};
-use crate::paint::{self, Icon, TextStyle, px};
-use crate::render::{Gpu, Rect, Target};
 use crate::sound::Sound;
 use crate::system::{Battery, NetworkDetails};
-use crate::theme::*;
+use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
+use porcelain_ui::motion::{GLIDE, LINEAR, REDUCED_MS, SETTLE, Tween};
+use porcelain_ui::paint::{self, Icon, TextStyle, px};
+use porcelain_ui::render::{Gpu, Rect, Target};
+use porcelain_ui::theme::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MenuKind {

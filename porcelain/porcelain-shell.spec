@@ -10,11 +10,11 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.3.1
+Version:        0.4.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
-License:        GPL-3.0-or-later AND Apache-2.0 AND ISC AND MIT AND Unicode-3.0 AND Unlicense AND Zlib
+License:        GPL-3.0-or-later AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT AND Unicode-3.0 AND Unlicense AND Zlib
 URL:            https://github.com/porcelain-os/shell
 # git archive of the source, and its crates from `cargo vendor`.
 Source0:        porcelain-shell-%{version}.tar.gz
@@ -43,14 +43,17 @@ BuildRequires:  redhat-display-fonts
 Requires:       redhat-display-fonts
 # Battery status (started on demand through D-Bus).
 Requires:       upower
+# Opens the settings file.
+Requires:       gnome-text-editor
 # GPU drivers, loaded at run time.
 Requires:       mesa-dri-drivers
 Requires:       mesa-libEGL
 
 %description
-The Porcelain OS desktop shell. This release has the top bar: workspaces,
-the date and time, Wi-Fi, sound, battery and notifications, drawn on the GPU
-as a layer-shell client.
+The Porcelain OS desktop shell, drawn on the GPU as layer-shell clients: the
+top bar (workspaces, the date and time, Wi-Fi, sound, battery and
+notifications), the dock (app search, pinned and open apps), and Settings (a
+settings file for the displays and the dock, applied as it is saved).
 
 %prep
 %autosetup -n porcelain-shell-%{version} -a1
@@ -66,13 +69,32 @@ cargo build --release --frozen --offline
 
 %install
 install -Dpm0755 target/release/porcelain-bar -t %{buildroot}%{_bindir}
+install -Dpm0755 target/release/porcelain-dock -t %{buildroot}%{_bindir}
+install -Dpm0755 target/release/porcelain-settings -t %{buildroot}%{_bindir}
+install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
+install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
+install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 
 %files
 %license LICENSE
 %doc README.md
 %{_bindir}/porcelain-bar
+%{_bindir}/porcelain-dock
+%{_bindir}/porcelain-settings
+%{_datadir}/porcelain-shell/
+%{_datadir}/applications/porcelain-settings.desktop
+%{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
 
 %changelog
+* Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.4.0-1
+- The dock: launcher button and search field (app search), pinned and open
+  apps with running dots, hover glow, a glow pulse on launch
+- Settings: a JSON file for the displays (resolution, refresh rate, scale)
+  and the dock's pinned apps, opened from app search, applied when saved
+- The top bar and the dock slide away from maximized windows and come back
+  at the screen's edge
+- Shared code moved to a porcelain-ui library crate
+
 * Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.3.1-1
 - The switch knob settles 2% past its end, as in the approved demo
 
