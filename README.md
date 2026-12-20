@@ -181,5 +181,12 @@ Release with a `SHA256SUMS` file; porcelain-os pins the release in its `build_fi
 
 ## License
 
-GPL-3.0-or-later. Feather icons (feathericons.com) are MIT licensed; the Ethernet icon is
-Lucide's "ethernet-port" (lucide.dev, ISC licensed).
+The code is GPL-3.0-or-later ([LICENSE](LICENSE)).
+
+The Porcelain OS name, logo, icons and other artwork (here, the logo and the Settings icon) are
+© 2026 Porcelain OS, all rights reserved, and are not covered by the GPL: see
+[ASSETS-LICENSE.md](ASSETS-LICENSE.md).
+
+The status, menu and dock icons are Feather's (feathericons.com, MIT:
+[LICENSES/feather.txt](LICENSES/feather.txt)); the wired network icon is Lucide's
+"ethernet-port" (lucide.dev, ISC: [LICENSES/lucide.txt](LICENSES/lucide.txt)).

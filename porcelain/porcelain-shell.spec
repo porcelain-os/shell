@@ -14,7 +14,10 @@ Version:        0.5.2
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
-License:        GPL-3.0-or-later AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT AND Unicode-3.0 AND Unlicense AND Zlib
+# The code is GPL-3.0-or-later; the vendored crates and the Feather (MIT) and Lucide (ISC) icon
+# paths bring the others. The logo and the Settings icon are Porcelain OS artwork, all rights
+# reserved (ASSETS-LICENSE.md).
+License:        GPL-3.0-or-later AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT AND Unicode-3.0 AND Unlicense AND Zlib AND LicenseRef-Porcelain-All-Rights-Reserved
 URL:            https://github.com/porcelain-os/shell
 # git archive of the source, and its crates from `cargo vendor`.
 Source0:        porcelain-shell-%{version}.tar.gz
@@ -90,7 +93,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 fc-cache -sf >/dev/null 2>&1 || :
 
 %files
-%license LICENSE
+%license LICENSE ASSETS-LICENSE.md LICENSES/feather.txt LICENSES/lucide.txt
 %doc README.md
 %{_bindir}/porcelain-bar
 %{_bindir}/porcelain-dock
