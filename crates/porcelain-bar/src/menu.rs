@@ -779,6 +779,7 @@ pub fn time_left(battery: Battery) -> String {
 }
 
 /// A menu's pieces for `--preview`, laid out at `scale`, and its height in physical pixels.
+#[cfg(feature = "preview")]
 pub fn preview(
     kind: MenuKind,
     model: &Model,

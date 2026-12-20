@@ -10,6 +10,7 @@ mod bar;
 mod clock;
 mod dots;
 mod menu;
+#[cfg(feature = "preview")]
 mod preview;
 mod sound;
 mod system;
@@ -42,38 +43,10 @@ fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         None => run(),
-        Some("--preview") => {
-            let path = args
-                .next()
-                .context("usage: porcelain-bar --preview FILE.png [--dark] [--reduce-transparency] [--scale N] [--width N] [--hover] [--menu network|sound|battery|notifications]")?;
-            let mut options = preview::Options::default();
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "--dark" => options.dark = true,
-                    "--reduce-transparency" => options.reduce_transparency = true,
-                    "--scale" => {
-                        options.scale = args.next().context("--scale needs a number")?.parse()?
-                    }
-                    "--width" => {
-                        options.width = args.next().context("--width needs a number")?.parse()?
-                    }
-                    "--hover" => options.hover = true,
-                    "--menu" => {
-                        options.menu = Some(match args.next().as_deref() {
-                            Some("network") => menu::MenuKind::Network,
-                            Some("sound") => menu::MenuKind::Sound,
-                            Some("battery") => menu::MenuKind::Battery,
-                            Some("notifications") => menu::MenuKind::Notifications,
-                            _ => anyhow::bail!(
-                                "--menu needs network, sound, battery or notifications"
-                            ),
-                        })
-                    }
-                    other => anyhow::bail!("unknown option {other}"),
-                }
-            }
-            preview::write(&path, &options)
-        }
+        // Design reviews: draws the PNG without a compositor. Only in development builds
+        // (`cargo run --features preview -- --preview FILE.png`), not in the RPM.
+        #[cfg(feature = "preview")]
+        Some("--preview") => preview::main(args),
         Some("--version") => {
             println!("porcelain-bar {}", env!("CARGO_PKG_VERSION"));
             Ok(())

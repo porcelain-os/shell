@@ -40,6 +40,33 @@ impl Default for Options {
 const WALLPAPER: &str = "/usr/share/backgrounds/porcelain/porcelain-light.png";
 const SCREEN_WIDTH: u32 = 1920;
 
+/// `--preview FILE.png [options]`: parses the options and writes the PNG.
+pub fn main(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+
+    let path = args.next().context(
+        "usage: porcelain-dock --preview FILE.png [--dark] [--scale N] [--hover] [--grow 0..1] [--search QUERY]",
+    )?;
+    let mut options = Options::default();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--dark" => options.dark = true,
+            "--reduce-transparency" => options.reduce_transparency = true,
+            "--scale" => options.scale = args.next().context("--scale needs a number")?.parse()?,
+            "--hover" => options.hover = true,
+            "--search" => {
+                options.search = Some(
+                    args.next()
+                        .context("--search needs a query (may be empty)")?,
+                )
+            }
+            "--grow" => options.grow = args.next().context("--grow needs a number")?.parse()?,
+            other => anyhow::bail!("unknown option {other}"),
+        }
+    }
+    write(&path, &options)
+}
+
 pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     let appearance = Appearance {
         dark_mode: options.dark,

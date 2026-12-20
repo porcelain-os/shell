@@ -8,14 +8,18 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-porcelain-ui = { path = "../porcelain-ui" }
-anyhow = "1"
-calloop = "0.14"
-calloop-wayland-source = "0.4"
-cairo-rs = { version = "0.22", default-features = false, features = ["png"] }
-log = "0.4"
-env_logger = { version = "0.11", default-features = false }
-rustix = { version = "1", features = ["fs", "event"] }
-smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
-wayland-client = { version = "0.31", features = ["system"] }
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+porcelain-ui.workspace = true
+anyhow.workspace = true
+calloop.workspace = true
+calloop-wayland-source.workspace = true
+cairo-rs.workspace = true
+env_logger.workspace = true
+log.workspace = true
+smithay-client-toolkit.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+
+[features]
+# `--preview FILE.png`: draws the dock into a PNG without a compositor, for design reviews
+# and the deck. Development builds only; the RPM is built without it.
+preview = ["porcelain-ui/preview"]

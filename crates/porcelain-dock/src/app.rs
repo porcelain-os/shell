@@ -57,10 +57,10 @@ use crate::search::{self, PANEL_WIDTH, Search};
 
 /// The layer-shell namespace; niri's layer-rule matches it to blur behind the dock.
 pub const NAMESPACE: &str = "porcelain-dock";
-/// The invisible strip at the bottom edge that brings a hidden dock back.
 /// How often a slide is drawn: about once a frame at 60 Hz.
 const SLIDE_FRAME: Duration = Duration::from_millis(16);
 
+/// The invisible strip at the bottom edge that brings a hidden dock back.
 pub const EDGE_NAMESPACE: &str = "porcelain-dock-edge";
 
 /// Open search: the results panel, an xdg_popup of one dock's layer surface, above its field.

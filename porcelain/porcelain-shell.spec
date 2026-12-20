@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.5.1
+Version:        0.5.2
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -41,6 +41,9 @@ BuildRequires:  redhat-display-fonts
 
 # The interface font from the design deck.
 Requires:       redhat-display-fonts
+# fc-cache, for the font weight rule.
+Requires(post): fontconfig
+Requires(postun): fontconfig
 # Battery status (started on demand through D-Bus).
 Requires:       upower
 # Opens the settings file.
@@ -74,6 +77,17 @@ install -Dpm0755 target/release/porcelain-settings -t %{buildroot}%{_bindir}
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
+# Red Hat Display's weights, corrected so Medium text gets the Medium face.
+install -Dpm0644 data/fontconfig/62-porcelain-redhat-weights.conf -t %{buildroot}%{_datadir}/fontconfig/conf.avail
+install -dm0755 %{buildroot}%{_sysconfdir}/fonts/conf.d
+ln -s %{_datadir}/fontconfig/conf.avail/62-porcelain-redhat-weights.conf %{buildroot}%{_sysconfdir}/fonts/conf.d/
+
+# The weight rule applies when fonts are scanned, so rebuild the font cache.
+%post
+fc-cache -s >/dev/null 2>&1 || :
+
+%postun
+fc-cache -s >/dev/null 2>&1 || :
 
 %files
 %license LICENSE
@@ -84,8 +98,16 @@ install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hi
 %{_datadir}/porcelain-shell/
 %{_datadir}/applications/porcelain-settings.desktop
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
+%{_datadir}/fontconfig/conf.avail/62-porcelain-redhat-weights.conf
+%config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.5.2-1
+- Red Hat Display's weights are corrected in fontconfig, so Medium text gets
+  the Medium face (it used to fall back to Regular, and Bold to SemiBold)
+- The --preview renderers are left out of the package (a development feature)
+- Dependencies come from one workspace table; unused ones are gone
+
 * Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.5.1-1
 - Search: the caret blinks while the field has the keyboard, matched letters
   are drawn in the Medium face, and long lists scroll (wheel, touchpad, and

@@ -8,26 +8,23 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-porcelain-ui = { path = "../porcelain-ui" }
-anyhow = "1"
-calloop = "0.14"
-calloop-wayland-source = "0.4"
-cairo-rs = { version = "0.22", default-features = false, features = ["png"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-khronos-egl = { version = "6", features = ["static"] }
-glow = "0.18"
-libpulse-binding = { version = "2.30", default-features = false }
-libpulse-sys = { version = "1.23", default-features = false }
-log = "0.4"
-env_logger = { version = "0.11", default-features = false }
-pango = { version = "0.22", features = ["v1_44"] }
-pangocairo = "0.22"
-rustix = { version = "1", features = ["time", "fs", "event"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
-wayland-client = { version = "0.31", features = ["system"] }
-wayland-backend = { version = "0.3", features = ["client_system"] }
-wayland-egl = "0.32"
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
-dbus = "0.9"
+porcelain-ui.workspace = true
+anyhow.workspace = true
+calloop.workspace = true
+calloop-wayland-source.workspace = true
+cairo-rs.workspace = true
+chrono.workspace = true
+dbus.workspace = true
+env_logger.workspace = true
+libpulse-binding.workspace = true
+libpulse-sys.workspace = true
+log.workspace = true
+rustix.workspace = true
+smithay-client-toolkit.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+
+[features]
+# `--preview FILE.png`: draws the bar into a PNG without a compositor, for design reviews
+# and the deck. Development builds only; the RPM is built without it.
+preview = ["porcelain-ui/preview"]
