@@ -41,16 +41,28 @@ with OpenGL ES through EGL, and only the parts that changed are sent to the comp
 
 ### Settings
 
-Until Porcelain has a settings app, dark mode and Reduce transparency come from the
-`porcelain {}` section of niri's config, the same settings niri's own title bars use. The bar
-applies a change as soon as the file is saved.
+Until Porcelain has a settings app, dark mode, Reduce transparency and Reduce motion come from
+the `porcelain {}` section of niri's config, the same settings niri's own title bars use. The
+bar applies a change as soon as the file is saved.
 
 ```kdl
 porcelain {
     dark-mode
     reduce-transparency
+    reduce-motion
 }
 ```
+
+### Motion
+
+Timings follow the design deck's Motion slides, on one curve (the "calm glide",
+cubic-bezier(0.22, 1, 0.36, 1)), and every animation picks up from where it is when it is
+interrupted. Switches slide in 220 ms, their knob stretching while pressed and settling a little;
+a click or scroll on a slider eases in 120 ms while dragging follows the pointer; rows that
+appear or go fade in 150 ms while the menu's height eases in 200 ms; dark mode crossfades in
+250 ms and Reduce transparency in 150 ms. With Reduce motion, anything that slides, stretches or
+settles becomes a plain 120 ms fade; hover glows and slider feedback stay. Menus fading and
+growing in, and fading out, is drawn by the compositor.
 
 ### niri
 
