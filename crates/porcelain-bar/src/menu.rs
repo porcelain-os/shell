@@ -269,7 +269,7 @@ impl MenuView {
                 } else {
                     switch.position.set(v, SWITCH_MS, SETTLE, now);
                     switch.color.set(v, SWITCH_MS, GLIDE, now);
-                    switch.stretch.set(0., SWITCH_MS, GLIDE, now);
+                    switch.stretch.set(0., SWITCH_MS, SETTLE, now);
                 }
             }
             motion.switch_position = switch.position.value(now);

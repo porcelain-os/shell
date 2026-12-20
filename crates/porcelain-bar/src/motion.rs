@@ -18,8 +18,9 @@ pub struct Curve {
 
 /// "Calm glide": the curve for everything.
 pub const GLIDE: Curve = Curve::new(0.22, 1., 0.36, 1.);
-/// The switch knob's settle: a small overshoot past the end, then back.
-pub const SETTLE: Curve = Curve::new(0.3, 1.2, 0.6, 1.);
+/// The switch knob's settle: it passes its end by 2% of its travel, then comes back (the deck's
+/// "2% settle", as in the approved demo).
+pub const SETTLE: Curve = Curve::new(0.3, 1.25, 0.6, 1.);
 /// Linear, for Reduce motion's fades.
 pub const LINEAR: Curve = Curve::new(0., 0., 1., 1.);
 
@@ -166,7 +167,7 @@ mod tests {
         let peak = (1..100)
             .map(|i| SETTLE.y(f64::from(i) / 100.))
             .fold(0., f64::max);
-        assert!(peak > 1. && peak < 1.1, "{peak}");
+        assert!(peak > 1.015 && peak < 1.025, "{peak}");
     }
 
     #[test]
