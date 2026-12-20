@@ -3,8 +3,8 @@
 //! - `porcelain-settings` (the "Settings" app): fills in the displays niri knows about, with
 //!   their current resolution and scale and the resolutions they offer, then opens the file in
 //!   Text Editor.
-//! - `porcelain-settings --daemon` (started with the session): applies the displays' settings
-//!   through niri's IPC at login and whenever the file is saved. It sleeps on inotify between
+//! - `porcelain-settings --daemon` (started with the session): applies the appearance and the
+//!   displays' settings through niri's IPC at login and whenever the file is saved. It sleeps on inotify between
 //!   saves; nothing polls.
 
 mod displays;
@@ -70,7 +70,8 @@ fn daemon() -> anyhow::Result<()> {
     }
 }
 
-/// Applies the file's display settings, where they differ from what niri shows now.
+/// Applies the file's appearance, and its display settings where they differ from what niri
+/// shows now.
 fn apply() {
     let settings = match config::load() {
         Ok(settings) => settings,
@@ -80,6 +81,11 @@ fn apply() {
             return;
         }
     };
+    // niri's title bars follow the appearance; it skips a change that changes nothing.
+    let request = serde_json::json!({ "SetPorcelain": settings.appearance });
+    if let Err(err) = porcelain_ui::niri::request(&request) {
+        log::warn!("can't set the appearance: {err:#}");
+    }
     let outputs = match displays::outputs() {
         Ok(outputs) => outputs,
         Err(err) => {

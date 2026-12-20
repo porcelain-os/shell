@@ -54,17 +54,9 @@ whether a window is maximized in its IPC (`is_maximized`, a Porcelain addition).
 
 ### Appearance
 
-Until Porcelain has a settings app, dark mode, Reduce transparency and Reduce motion come from
-the `porcelain {}` section of niri's config, the same settings niri's own title bars use. The
-bar applies a change as soon as the file is saved.
-
-```kdl
-porcelain {
-    dark-mode
-    reduce-transparency
-    reduce-motion
-}
-```
+Dark mode, Reduce transparency and Reduce motion are in the settings file (see
+porcelain-settings below), under `appearance`. The bar and the dock apply a change as soon as
+the file is saved, and the settings daemon passes it to niri for its title bars.
 
 ### Design tokens
 
@@ -155,6 +147,7 @@ the file in Text Editor.
 
 ```json
 {
+  "appearance": { "dark_mode": false, "reduce_transparency": false, "reduce_motion": false },
   "displays": {
     "Virtual-1": {
       "resolution": "1920x1080",
@@ -166,8 +159,8 @@ the file in Text Editor.
 }
 ```
 
-`porcelain-settings --daemon` runs with the session and applies the displays through niri's
-IPC at login and each time the file is saved (`scale` makes everything bigger: 1.25 is 125%).
+`porcelain-settings --daemon` runs with the session and applies the appearance and the
+displays through niri's IPC at login and each time the file is saved (`scale` makes everything bigger: 1.25 is 125%).
 A resolution the display doesn't offer, or a scale outside 0.5 to 4, is skipped, so a typo
 never leaves the screen black. The dock follows `pinned` as soon as the file is saved.
 

@@ -13,7 +13,7 @@ use porcelain_ui::render::{Gpu, Target};
 use porcelain_ui::theme::{
     Appearance, DOCK_HEIGHT, DOCK_MARGIN, Look, LookMotion, MENU_GAP, token,
 };
-use porcelain_ui::{config, niri, settings};
+use porcelain_ui::{config, niri};
 use smithay_client_toolkit::compositor::{
     CompositorHandler, CompositorState, FrameCallbackData, Region,
 };
@@ -215,7 +215,7 @@ impl App {
         let viewporter = globals.bind(qh, 1..=1, Ignore).ok();
         let xdg_shell = WmBase(globals.bind(qh, 1..=6, Ignore)?);
         let gpu = Gpu::new(&conn)?;
-        let appearance = settings::load();
+        let appearance = config::appearance().unwrap_or_default();
         let pinned = load_pinned();
         let apps = apps::load_all();
         let mut app = Self {
@@ -315,9 +315,11 @@ impl App {
         }
     }
 
-    /// niri's config may have changed: dark mode, Reduce transparency, Reduce motion.
+    /// The settings file may have changed: dark mode, Reduce transparency, Reduce motion.
     pub fn reload_appearance(&mut self) {
-        let appearance = settings::load();
+        let Some(appearance) = config::appearance() else {
+            return;
+        };
         if appearance != self.appearance {
             self.appearance = appearance;
             self.look.set(appearance, Instant::now());

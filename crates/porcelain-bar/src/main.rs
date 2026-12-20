@@ -24,7 +24,7 @@ use calloop_wayland_source::WaylandSource;
 use wayland_client::Connection;
 use wayland_client::globals::registry_queue_init;
 
-use porcelain_ui::{niri, settings};
+use porcelain_ui::{config, niri};
 
 use crate::app::App;
 
@@ -92,7 +92,7 @@ fn run() -> anyhow::Result<()> {
         )
         .map_err(|err| anyhow::anyhow!("{}", err.error))?;
 
-    match settings::Watcher::new() {
+    match config::Watcher::new() {
         Ok(watcher) => {
             handle
                 .insert_source(
