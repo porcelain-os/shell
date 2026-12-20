@@ -66,6 +66,15 @@ porcelain {
 }
 ```
 
+### Design tokens
+
+Every color, size, font size and timing comes from Porcelain's design tokens:
+`crates/porcelain-theme` is generated from them and copied in, and `porcelain_ui::theme` gives
+the values the shell's names. Don't edit `crates/porcelain-theme` (a test checks it against its
+`MANIFEST`), and don't write a design value into the shell's code (`tests/design_values.rs`
+fails on hex colors, literal durations and size or time constants set to numbers). A number
+that isn't design, such as a D-Bus timeout, says so with `// not a design value`.
+
 ### Motion
 
 Timings follow the design deck's Motion slides, on one curve (the "calm glide",

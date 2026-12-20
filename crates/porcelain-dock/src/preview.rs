@@ -137,23 +137,16 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             cr.restore()?;
         }
         _ => {
-            let (top, bottom) = if options.dark {
-                (0x1C1D22, 0x08080A)
+            let palette = if options.dark {
+                &porcelain_ui::theme::token::DARK
             } else {
-                (0xFBFCFD, 0xEEF2F8)
+                &porcelain_ui::theme::token::LIGHT
             };
+            let (top, bottom) = (palette.desktop_top, palette.desktop_bottom);
             let gradient = LinearGradient::new(0., 0., 0., f64::from(height));
-            let rgb = |c: u32| {
-                (
-                    f64::from((c >> 16) & 255) / 255.,
-                    f64::from((c >> 8) & 255) / 255.,
-                    f64::from(c & 255) / 255.,
-                )
-            };
-            let (r, g, b) = rgb(top);
-            gradient.add_color_stop_rgb(0., r, g, b);
-            let (r, g, b) = rgb(bottom);
-            gradient.add_color_stop_rgb(1., r, g, b);
+            for (offset, c) in [(0., top), (1., bottom)] {
+                gradient.add_color_stop_rgb(offset, c.r.into(), c.g.into(), c.b.into());
+            }
             cr.set_source(&gradient)?;
             cr.paint()?;
         }

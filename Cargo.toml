@@ -12,6 +12,7 @@ rust-version = "1.88"
 # Every crate takes its dependencies from here (`foo.workspace = true`), so a
 # version is bumped in one place.
 [workspace.dependencies]
+porcelain-theme = { path = "crates/porcelain-theme" }
 porcelain-ui = { path = "crates/porcelain-ui" }
 anyhow = "1"
 calloop = "0.14"

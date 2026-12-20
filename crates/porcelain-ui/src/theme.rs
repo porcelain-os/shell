@@ -1,255 +1,165 @@
-//! Colors and sizes from the Porcelain design deck.
+//! The shell's names for Porcelain's design tokens.
 //!
-//! Colors come from the deck's Color Palette and Glass Material slides. Sizes the deck doesn't
-//! give were measured from its Prototype Desktop slide, scaled so the bar is [`BAR_HEIGHT`] tall,
-//! and put on the 6 px spacing grid.
-
-/// Height of the top bar in logical pixels (the user's choice; the prototype's is about 33).
-pub const BAR_HEIGHT: u32 = 30;
-
-/// Space between the screen edges and the outermost items.
-pub const EDGE_PADDING: f64 = 18.;
-
-/// The interface font from the deck.
-pub const FONT_FAMILY: &str = "Red Hat Display";
-
-/// Date and time.
-pub const CLOCK_FONT_SIZE: f64 = 14.;
-
-/// Space between the date and the time ("Tue 9 Dec   13:41").
-pub const CLOCK_GAP: f64 = 12.;
-
-/// The battery percentage, a little smaller than the clock as in the prototype.
-pub const PERCENT_FONT_SIZE: f64 = 12.;
-
-/// Space between the battery icon and its percentage.
-pub const PERCENT_GAP: f64 = 6.;
-
-/// Size of the box each Feather icon (24-unit grid) is drawn into.
-pub const ICON_SIZE: f64 = 16.;
-
-/// Stroke width of Feather icons: thin, 1 px ("Decisions from testing").
-pub const ICON_STROKE: f64 = 1.;
-
-/// Space between status icons on the right.
-pub const ICON_GAP: f64 = 12.;
-
-/// The active workspace's pill and the other workspaces' dots.
-pub const PILL_WIDTH: f64 = 24.;
-pub const DOT_SIZE: f64 = 8.;
-pub const DOT_GAP: f64 = 6.;
-
-/// Inactive workspace dots: the text color at 40%, as measured on the prototype.
-pub const INACTIVE_DOT_ALPHA: f32 = 0.4;
-
-/// How far the hover glow spreads around a shape (its blur radius), as on the title bars.
-pub const GLOW_RADIUS: f64 = 6.;
-
-/// Hover glow fade times ("Decisions from testing").
-pub const HOVER_FADE_IN_MS: u64 = 150;
-pub const HOVER_FADE_OUT_MS: u64 = 220;
-
-/// How strong the hover glow is (the user's choice: 35% of the first version), as on the
-/// title bars.
-pub const GLOW_STRENGTH: f32 = 0.35;
-
-/// A pressed control's glow dims to this fraction.
-pub const PRESSED_GLOW: f32 = 0.5;
-
-/// An sRGB color with straight (not premultiplied) alpha.
-/// The status menus (glass, 12 px corners per the deck's "Widget cards, menus"). Their inner
-/// layout isn't in the deck; it follows the mockup the user approved, on the 6 px grid.
-pub const MENU_WIDTH: f64 = 288.;
-pub const MENU_RADIUS: f64 = 12.;
-/// Space between the bar and a menu.
-pub const MENU_GAP: f64 = 6.;
-/// Space above the first row and below the last.
-pub const MENU_PADDING: f64 = 6.;
-/// Where row contents start and end, from the menu's sides.
-pub const MENU_INSET: f64 = 18.;
-pub const ROW_HEIGHT: f64 = 36.;
-/// A section label ("Output") row.
-pub const LABEL_ROW_HEIGHT: f64 = 24.;
-/// A separator row; its line is inset this much less than the rows.
-pub const SEPARATOR_HEIGHT: f64 = 13.;
-pub const SEPARATOR_INSET: f64 = 12.;
-/// An empty menu's message ("No notifications").
-pub const EMPTY_ROW_HEIGHT: f64 = 66.;
-pub const MENU_FONT_SIZE: f64 = 14.;
-pub const LABEL_FONT_SIZE: f64 = 12.;
-/// Space between a row's icon and its text.
-pub const ROW_ICON_GAP: f64 = 12.;
-/// The Wi-Fi switch.
-pub const SWITCH_WIDTH: f64 = 30.;
-pub const SWITCH_HEIGHT: f64 = 18.;
-pub const SWITCH_KNOB_INSET: f64 = 2.;
-/// The Wi-Fi switch slides both ways in 220 ms; its knob stretches 14 to 18 px while pressed.
-pub const SWITCH_MS: u64 = 220;
-pub const SWITCH_STRETCH: f64 = 4.;
-/// A click or scroll on the volume eases the knob and fill.
-pub const SLIDER_EASE_MS: u64 = 120;
-/// New rows (Wi-Fi networks appearing) fade in; the menu's height eases.
-pub const ROW_FADE_MS: u64 = 150;
-pub const MENU_RESIZE_MS: u64 = 200;
-/// The volume slider, Apple-style: a capsule that fills, its knob as tall as the capsule.
-pub const SLIDER_HEIGHT: f64 = 24.;
-/// The password field (8 px corners: the deck's "Buttons, search field").
-pub const FIELD_HEIGHT: f64 = 30.;
-pub const FIELD_RADIUS: f64 = 8.;
-pub const FIELD_ROW_HEIGHT: f64 = 42.;
-/// At most this many Wi-Fi networks are listed.
-pub const MAX_NETWORKS: usize = 8;
-
-// The dock, measured from the deck's Prototype Desktop 1.0 at 1920 x 1080 and put on the 6px
-// grid: a compact glass bar centered at the bottom, as wide as what it holds: the launcher
-// button, the search field, a thin line, then the apps' icons.
-
-/// The dock's height.
-pub const DOCK_HEIGHT: u32 = 60;
-/// From the screen's bottom edge.
-pub const DOCK_MARGIN: u32 = 12;
-/// The deck: windows, dock and widget panel.
-pub const DOCK_RADIUS: f64 = 16.;
-/// Left and right of the launcher and the last icon.
-pub const DOCK_PADDING: f64 = 6.;
-/// Each icon's square (its click area); icons float in it, with no box behind.
-pub const TILE_SIZE: f64 = 48.;
-/// Tiles grow in and narrow away as apps open and close.
-pub const TILE_GROW_MS: u64 = 220;
-/// The search field.
-pub const SEARCH_WIDTH: f64 = 216.;
-/// Wider while you type in it, easing over 200 ms.
-pub const SEARCH_WIDTH_FOCUSED: f64 = 264.;
-pub const SEARCH_RESIZE_MS: u64 = 200;
-/// The text caret: its height (it's 1px wide, in the accent color).
-pub const CARET_HEIGHT: f64 = 16.;
-pub const SEARCH_HEIGHT: f64 = 36.;
-/// Its magnifier and text, from the left; the magnifier's size and the gap after it.
-pub const SEARCH_INSET: f64 = 12.;
-pub const SEARCH_ICON_SIZE: f64 = 14.;
-pub const SEARCH_ICON_GAP: f64 = 8.;
-/// Space on each side of the search field and the separator.
-pub const DOCK_GAP: f64 = 6.;
-/// The thin line between the search field and the apps.
-pub const DOCK_SEPARATOR_HEIGHT: f64 = 28.;
-/// Feather icons in the tiles.
-pub const TILE_ICON_SIZE: f64 = 24.;
-/// Apps' own (colored) icons.
-pub const APP_ICON_SIZE: f64 = 32.;
-pub const LOGO_SIZE: f64 = 28.;
-/// The running dot under an icon: its size, and its bottom edge from the dock's.
-pub const RUNNING_DOT: f64 = 4.;
-pub const RUNNING_DOT_BOTTOM: f64 = 3.;
-pub const SEARCH_FONT_SIZE: f64 = 14.;
+//! Every value comes from `porcelain-theme`, generated from the design tokens: nothing here is
+//! a number of its own (`tests/design_values.rs` checks the whole shell for that). To change
+//! how something looks, change the token, not this file.
 
 use std::time::Instant;
 
+/// The tokens themselves, for values that have no shell name here.
+pub use porcelain_theme as token;
+use porcelain_theme::{bar, dock, font, icon, menu, motion, workspaces};
+
+pub use porcelain_theme::{Color, Palette};
+
 use crate::motion::{GLIDE, Tween};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Color {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-    pub a: f32,
+/// Height of the top bar in logical pixels.
+pub const BAR_HEIGHT: u32 = bar::HEIGHT as u32;
+/// Space between the screen edges and the outermost items.
+pub const EDGE_PADDING: f64 = bar::EDGE_PADDING;
+/// The interface font.
+pub const FONT_FAMILY: &str = font::FAMILY;
+/// Date and time.
+pub const CLOCK_FONT_SIZE: f64 = font::INTERFACE;
+/// Space between the date and the time.
+pub const CLOCK_GAP: f64 = bar::CLOCK_GAP;
+/// The battery percentage.
+pub const PERCENT_FONT_SIZE: f64 = font::SMALL;
+/// Space between the battery icon and its percentage.
+pub const PERCENT_GAP: f64 = bar::PERCENT_GAP;
+/// Size of the box each Feather icon (24-unit grid) is drawn into.
+pub const ICON_SIZE: f64 = bar::ICON_SIZE;
+/// Stroke width of Feather icons.
+pub const ICON_STROKE: f64 = icon::STROKE;
+/// Space between status icons on the right.
+pub const ICON_GAP: f64 = bar::ICON_GAP;
+
+/// The active workspace's pill and the other workspaces' dots.
+pub const PILL_WIDTH: f64 = workspaces::PILL_WIDTH;
+pub const DOT_SIZE: f64 = workspaces::DOT_SIZE;
+pub const DOT_GAP: f64 = workspaces::DOT_GAP;
+/// Inactive workspace dots: the text color at this opacity.
+pub const INACTIVE_DOT_ALPHA: f32 = workspaces::INACTIVE_DOT as f32;
+
+/// How far the hover glow spreads around a shape (its blur radius).
+pub const GLOW_RADIUS: f64 = icon::GLOW_RADIUS;
+/// Hover glow fade times.
+pub const HOVER_FADE_IN_MS: u64 = motion::HOVER_IN_MS as u64;
+pub const HOVER_FADE_OUT_MS: u64 = motion::HOVER_OUT_MS as u64;
+/// How strong the hover glow is.
+pub const GLOW_STRENGTH: f32 = icon::GLOW_STRENGTH as f32;
+/// A pressed control's glow dims to this fraction.
+pub const PRESSED_GLOW: f32 = icon::PRESSED_GLOW as f32;
+
+/// The status menus.
+pub const MENU_WIDTH: f64 = menu::WIDTH;
+pub const MENU_RADIUS: f64 = token::radius::MENU;
+/// Space between the bar and a menu.
+pub const MENU_GAP: f64 = menu::GAP;
+/// Space above the first row and below the last.
+pub const MENU_PADDING: f64 = menu::PADDING;
+/// Where row contents start and end, from the menu's sides.
+pub const MENU_INSET: f64 = menu::INSET;
+pub const ROW_HEIGHT: f64 = menu::ROW_HEIGHT;
+/// A section label ("Output") row.
+pub const LABEL_ROW_HEIGHT: f64 = menu::LABEL_ROW_HEIGHT;
+/// A separator row; its line is inset this much less than the rows.
+pub const SEPARATOR_HEIGHT: f64 = menu::SEPARATOR_HEIGHT;
+pub const SEPARATOR_INSET: f64 = menu::SEPARATOR_INSET;
+/// An empty menu's message ("No notifications").
+pub const EMPTY_ROW_HEIGHT: f64 = menu::EMPTY_ROW_HEIGHT;
+pub const MENU_FONT_SIZE: f64 = font::INTERFACE;
+pub const LABEL_FONT_SIZE: f64 = font::SMALL;
+/// Space between a row's icon and its text.
+pub const ROW_ICON_GAP: f64 = menu::ROW_ICON_GAP;
+/// The Wi-Fi switch.
+pub const SWITCH_WIDTH: f64 = menu::SWITCH_WIDTH;
+pub const SWITCH_HEIGHT: f64 = menu::SWITCH_HEIGHT;
+pub const SWITCH_KNOB_INSET: f64 = menu::SWITCH_KNOB_INSET;
+/// The switch's slide, and how far its knob stretches while pressed.
+pub const SWITCH_MS: u64 = menu::SWITCH_TIME_MS as u64;
+pub const SWITCH_STRETCH: f64 = menu::SWITCH_STRETCH;
+/// A click or scroll on the volume eases the knob and fill.
+pub const SLIDER_EASE_MS: u64 = menu::SLIDER_EASE_MS as u64;
+/// New rows fade in; the menu's height eases.
+pub const ROW_FADE_MS: u64 = menu::ROW_FADE_MS as u64;
+pub const MENU_RESIZE_MS: u64 = menu::RESIZE_MS as u64;
+/// The volume slider.
+pub const SLIDER_HEIGHT: f64 = menu::SLIDER_HEIGHT;
+/// The slider knob's shadow (blur, drop, reach) and its hairline edge.
+pub const KNOB_SHADOW_BLUR: f64 = menu::KNOB_SHADOW_BLUR;
+pub const KNOB_SHADOW_OFFSET: f64 = menu::KNOB_SHADOW_OFFSET;
+pub const KNOB_SHADOW_REACH: f64 = menu::KNOB_SHADOW_REACH;
+pub const KNOB_EDGE_WIDTH: f64 = menu::KNOB_EDGE_WIDTH;
+/// The password field.
+pub const FIELD_HEIGHT: f64 = menu::FIELD_HEIGHT;
+pub const FIELD_RADIUS: f64 = token::radius::BUTTON;
+pub const FIELD_ROW_HEIGHT: f64 = menu::FIELD_ROW_HEIGHT;
+/// At most this many Wi-Fi networks are listed.
+pub const MAX_NETWORKS: usize = menu::MAX_NETWORKS;
+
+/// The dock's height.
+pub const DOCK_HEIGHT: u32 = dock::HEIGHT as u32;
+/// From the screen's bottom edge.
+pub const DOCK_MARGIN: u32 = dock::MARGIN as u32;
+pub const DOCK_RADIUS: f64 = token::radius::WINDOW;
+/// Left and right of the launcher and the last icon.
+pub const DOCK_PADDING: f64 = dock::PADDING;
+/// Each icon's square (its click area).
+pub const TILE_SIZE: f64 = dock::TILE;
+/// Tiles grow in and narrow away as apps open and close.
+pub const TILE_GROW_MS: u64 = dock::TILE_GROW_MS as u64;
+/// The search field, and its width while you type in it.
+pub const SEARCH_WIDTH: f64 = dock::SEARCH_WIDTH;
+pub const SEARCH_WIDTH_FOCUSED: f64 = dock::SEARCH_WIDTH_FOCUSED;
+pub const SEARCH_RESIZE_MS: u64 = dock::SEARCH_RESIZE_MS as u64;
+/// The text caret's height.
+pub const CARET_HEIGHT: f64 = dock::CARET_HEIGHT;
+pub const SEARCH_HEIGHT: f64 = dock::SEARCH_HEIGHT;
+/// The magnifier: from the field's left, its size and the gap after it.
+pub const SEARCH_INSET: f64 = dock::SEARCH_INSET;
+pub const SEARCH_ICON_SIZE: f64 = dock::SEARCH_ICON;
+pub const SEARCH_ICON_GAP: f64 = dock::SEARCH_ICON_GAP;
+/// Space on each side of the search field and the separator.
+pub const DOCK_GAP: f64 = dock::GAP;
+/// The thin line between the search field and the apps.
+pub const DOCK_SEPARATOR_HEIGHT: f64 = dock::SEPARATOR_HEIGHT;
+/// Feather icons in the tiles, apps' own icons, the logo.
+pub const TILE_ICON_SIZE: f64 = dock::TILE_ICON;
+pub const APP_ICON_SIZE: f64 = dock::APP_ICON;
+pub const LOGO_SIZE: f64 = dock::LOGO;
+/// The running dot under an icon, and its bottom edge from the dock's.
+pub const RUNNING_DOT: f64 = dock::RUNNING_DOT;
+pub const RUNNING_DOT_BOTTOM: f64 = dock::RUNNING_DOT_BOTTOM;
+pub const SEARCH_FONT_SIZE: f64 = font::INTERFACE;
+
+/// Light and dark crossfade; Reduce transparency's solid fades in or out.
+pub const DARK_MODE_FADE_MS: u64 = motion::DARK_MODE_FADE_MS as u64;
+pub const SOLID_FADE_MS: u64 = motion::SOLID_FADE_MS as u64;
+
+/// The light and dark palettes, with the hover glow at its strength.
+pub const LIGHT: Palette = with_glow_strength(token::LIGHT);
+pub const DARK: Palette = with_glow_strength(token::DARK);
+
+const fn with_glow_strength(palette: Palette) -> Palette {
+    Palette {
+        glow: palette.glow.fade(GLOW_STRENGTH),
+        ..palette
+    }
 }
 
-impl Color {
-    pub const fn hex(rgb: u32) -> Self {
-        Self {
-            r: ((rgb >> 16) & 0xff) as f32 / 255.,
-            g: ((rgb >> 8) & 0xff) as f32 / 255.,
-            b: (rgb & 0xff) as f32 / 255.,
-            a: 1.,
-        }
-    }
+/// A stable key for caches.
+pub trait ColorKey {
+    fn key(self) -> u32;
+}
 
-    pub const fn white(a: f32) -> Self {
-        Self {
-            r: 1.,
-            g: 1.,
-            b: 1.,
-            a,
-        }
-    }
-
-    /// This color with its alpha multiplied by `factor`.
-    pub fn fade(self, factor: f32) -> Self {
-        Self {
-            a: self.a * factor,
-            ..self
-        }
-    }
-
-    pub fn premultiplied(self) -> [f32; 4] {
-        [self.r * self.a, self.g * self.a, self.b * self.a, self.a]
-    }
-
-    /// A stable key for caches.
-    pub fn key(self) -> u32 {
+impl ColorKey for Color {
+    fn key(self) -> u32 {
         let c = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
         (c(self.r) << 24) | (c(self.g) << 16) | (c(self.b) << 8) | c(self.a)
     }
 }
-
-/// The deck's colors for one mode.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Palette {
-    pub text: Color,
-    pub secondary_text: Color,
-    /// White tint over the blur.
-    pub glass_tint: Color,
-    /// Glass with Reduce transparency.
-    pub solid: Color,
-    /// Hover glow: the accent.
-    pub glow: Color,
-    pub accent: Color,
-    /// Separators.
-    pub line: Color,
-    /// The empty part of the slider, the off switch and the password field.
-    pub track: Color,
-    /// The slider's filled part and knob, and the switch's knob.
-    pub fill: Color,
-    /// The speaker icon on the slider's fill.
-    pub on_fill: Color,
-}
-
-pub const LIGHT: Palette = Palette {
-    text: Color::hex(0x223149),
-    secondary_text: Color::hex(0x516078),
-    glass_tint: Color::white(0.55),
-    solid: Color::hex(0xF7F9FC),
-    // The accent #35577F, as on the title bars.
-    glow: Color {
-        a: 0.6 * GLOW_STRENGTH,
-        ..Color::hex(0x35577F)
-    },
-    accent: Color::hex(0x35577F),
-    line: Color {
-        a: 0.10,
-        ..Color::hex(0x223149)
-    },
-    track: Color {
-        a: 0.16,
-        ..Color::hex(0x223149)
-    },
-    fill: Color::white(1.),
-    on_fill: Color::hex(0x516078),
-};
-
-pub const DARK: Palette = Palette {
-    text: Color::white(1.),
-    secondary_text: Color::white(0.85),
-    glass_tint: Color::white(0.08),
-    solid: Color::hex(0x2E2F34),
-    // The dark accent is white 90%.
-    glow: Color::white(0.9 * GLOW_STRENGTH),
-    accent: Color::white(0.9),
-    line: Color::white(0.10),
-    track: Color::white(0.18),
-    fill: Color::white(0.9),
-    on_fill: Color::hex(0x2E2F34),
-};
 
 /// The appearance settings, from the `porcelain {}` section of niri's config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -295,39 +205,6 @@ impl Look {
         Self {
             palette: *appearance.palette(),
             background: appearance.background(),
-        }
-    }
-}
-
-/// Light and dark crossfade in 250 ms; Reduce transparency's solid fades in or out in 150 ms.
-pub const DARK_MODE_FADE_MS: u64 = 250;
-pub const SOLID_FADE_MS: u64 = 150;
-
-impl Color {
-    fn mix(self, other: Self, t: f32) -> Self {
-        let m = |a: f32, b: f32| a + (b - a) * t;
-        Self {
-            r: m(self.r, other.r),
-            g: m(self.g, other.g),
-            b: m(self.b, other.b),
-            a: m(self.a, other.a),
-        }
-    }
-}
-
-impl Palette {
-    fn mix(&self, other: &Self, t: f32) -> Self {
-        Self {
-            text: self.text.mix(other.text, t),
-            secondary_text: self.secondary_text.mix(other.secondary_text, t),
-            glass_tint: self.glass_tint.mix(other.glass_tint, t),
-            solid: self.solid.mix(other.solid, t),
-            glow: self.glow.mix(other.glow, t),
-            accent: self.accent.mix(other.accent, t),
-            line: self.line.mix(other.line, t),
-            track: self.track.mix(other.track, t),
-            fill: self.fill.mix(other.fill, t),
-            on_fill: self.on_fill.mix(other.on_fill, t),
         }
     }
 }

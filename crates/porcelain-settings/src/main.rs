@@ -64,7 +64,7 @@ fn daemon() -> anyhow::Result<()> {
             Err(err) => return Err(err).context("can't wait for the settings file"),
         }
         // Editors save in a few steps (write a copy, rename it): let them finish.
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(100)); // not a design value
         watcher.drain();
         apply();
     }

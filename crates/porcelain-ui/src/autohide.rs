@@ -1,7 +1,7 @@
 //! The top bar and the dock get out of the way of maximized windows (the user's call after
-//! testing): they slide off their edge in 220 ms on the calm-glide curve, and the window takes
+//! testing): they slide off their edge on the calm-glide curve, and the window takes
 //! the whole screen. The mouse at that edge slides them back over the window; they leave again
-//! half a second after the mouse does. With Reduce motion they appear and go at once (the
+//! a moment after the mouse does. With Reduce motion they appear and go at once (the
 //! compositor's blur behind them can't fade, so a fade would leave a ghost).
 
 use std::time::{Duration, Instant};
@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use crate::motion::{GLIDE, Tween};
 
 /// How long a slide takes.
-pub const SLIDE_MS: u64 = 220;
+pub const SLIDE_MS: u64 = porcelain_theme::motion::SLIDE_AWAY_MS as u64;
 /// How long after the mouse leaves before sliding away.
-pub const LEAVE_DELAY: Duration = Duration::from_millis(500);
+pub const LEAVE_DELAY: Duration =
+    Duration::from_millis(porcelain_theme::motion::LEAVE_DELAY_MS as u64);
 
 #[derive(Debug, Clone, Copy)]
 pub struct AutoHide {

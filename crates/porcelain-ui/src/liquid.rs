@@ -14,11 +14,11 @@ use crate::render::Rect;
 use crate::theme::Color;
 
 /// How far pills reach for each other, in logical pixels (the smooth minimum's width): they
-/// bridge when closer than half of it, so dots at rest (6 px apart) stay apart.
-pub const REACH: f64 = 5.;
+/// bridge when closer than half of it, so dots at rest stay apart.
+pub const REACH: f64 = porcelain_theme::workspaces::REACH;
 
 /// The most pills drawn at once (the shader's array size).
-pub const MAX_PILLS: usize = 16;
+pub const MAX_PILLS: usize = 16; // not a design value: the shader's array size
 
 /// One horizontal pill, in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]

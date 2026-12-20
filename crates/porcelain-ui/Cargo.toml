@@ -15,6 +15,7 @@ khronos-egl.workspace = true
 log.workspace = true
 pango.workspace = true
 pangocairo.workspace = true
+porcelain-theme.workspace = true
 resvg.workspace = true
 rustix.workspace = true
 serde.workspace = true

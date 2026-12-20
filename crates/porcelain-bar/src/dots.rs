@@ -13,28 +13,29 @@
 use std::time::{Duration, Instant};
 
 use porcelain_ui::motion::{GLIDE, REDUCED_MS, Tween};
+use porcelain_ui::theme::token::workspaces;
 use porcelain_ui::theme::{DOT_GAP, DOT_SIZE, INACTIVE_DOT_ALPHA, PILL_WIDTH};
 
 /// The new-desktop pill's width: between a dot and the active pill.
-pub const BUD_WIDTH: f64 = 16.;
+pub const BUD_WIDTH: f64 = workspaces::BUD_WIDTH;
 /// Its opacity: fainter than a dot.
-pub const BUD_ALPHA: f32 = 0.28;
+pub const BUD_ALPHA: f32 = workspaces::BUD_OPACITY as f32;
 /// Dots gliding to new places, and the active pill's front end.
-const MOVE_MS: u64 = 240;
+const MOVE_MS: u64 = workspaces::MOVE_MS as u64;
 /// The active pill's back end, which follows a moment later.
-const TRAIL_MS: u64 = 320;
-const TRAIL_DELAY: Duration = Duration::from_millis(70);
+const TRAIL_MS: u64 = workspaces::TRAIL_MS as u64;
+const TRAIL_DELAY: Duration = Duration::from_millis(workspaces::TRAIL_DELAY_MS as u64);
 /// A new dot growing in, an old one melting away.
-const GROW_MS: u64 = 240;
-const MELT_MS: u64 = 220;
+const GROW_MS: u64 = workspaces::GROW_MS as u64;
+const MELT_MS: u64 = workspaces::MELT_MS as u64;
 /// The new-desktop pill: out after a short rest (so passing over doesn't start it), back a
 /// little after the pointer leaves.
-const BUD_IN_MS: u64 = 260;
-const BUD_OUT_MS: u64 = 220;
-const BUD_INTENT: Duration = Duration::from_millis(120);
-const BUD_GRACE: Duration = Duration::from_millis(300);
+const BUD_IN_MS: u64 = workspaces::BUD_IN_MS as u64;
+const BUD_OUT_MS: u64 = workspaces::BUD_OUT_MS as u64;
+const BUD_INTENT: Duration = Duration::from_millis(workspaces::BUD_INTENT_MS as u64);
+const BUD_GRACE: Duration = Duration::from_millis(workspaces::BUD_GRACE_MS as u64);
 /// How much more the active pill's color counts where it joins a dot.
-const ACTIVE_WEIGHT: f32 = 60.;
+const ACTIVE_WEIGHT: f32 = workspaces::ACTIVE_WEIGHT as f32;
 
 /// One pill to draw, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]

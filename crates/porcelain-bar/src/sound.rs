@@ -99,7 +99,7 @@ pub fn spawn(sender: calloop::channel::Sender<Message>) -> Control {
         .spawn(move || {
             // If PipeWire isn't up yet, or restarts, connect again (backing off), so the icon
             // comes back. This is not polling: it only runs after a failure.
-            let mut delay = Duration::from_secs(1);
+            let mut delay = Duration::from_secs(1); // not a design value: reconnect backoff
             loop {
                 match follow(&sender, &receiver, &waker) {
                     Ok(()) => return,
@@ -111,7 +111,7 @@ pub fn spawn(sender: calloop::channel::Sender<Message>) -> Control {
                 // Commands sent while disconnected are stale.
                 while receiver.try_recv().is_ok() {}
                 thread::sleep(delay);
-                delay = (delay * 2).min(Duration::from_secs(60));
+                delay = (delay * 2).min(Duration::from_secs(60)); // not a design value
             }
         })
         .expect("can't start a thread");

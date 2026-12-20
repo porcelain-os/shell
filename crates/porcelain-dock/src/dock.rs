@@ -403,13 +403,13 @@ pub fn layout(
 }
 
 /// The name label over an icon the pointer rests on: a small glass pill above the dock.
-pub const LABEL_HEIGHT: f64 = 24.;
-pub const LABEL_PADDING: f64 = 12.;
-pub const LABEL_FONT_SIZE: f64 = 12.;
+pub const LABEL_HEIGHT: f64 = token::dock::LABEL_HEIGHT;
+pub const LABEL_PADDING: f64 = token::dock::LABEL_PADDING;
+pub const LABEL_FONT_SIZE: f64 = token::font::SMALL;
 /// Above the dock's top edge.
-pub const LABEL_GAP: f64 = 12.;
+pub const LABEL_GAP: f64 = token::dock::LABEL_GAP;
 /// How long the pointer rests on an icon before its name shows.
-pub const LABEL_DELAY_MS: u64 = 400;
+pub const LABEL_DELAY_MS: u64 = token::dock::LABEL_DELAY_MS as u64;
 
 /// The label's text piece.
 pub fn label_text(name: &str, look: &Look) -> Piece {

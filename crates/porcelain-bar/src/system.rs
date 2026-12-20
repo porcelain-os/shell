@@ -106,13 +106,13 @@ const UPOWER_STATE_CHARGING: u32 = 1;
 const UPOWER_STATE_FULL: u32 = 4;
 
 /// How long a D-Bus call may take.
-const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+const CALL_TIMEOUT: Duration = Duration::from_secs(5); // not a design value
 
 /// How long to sleep waiting for signals; a signal wakes the thread at once.
-const WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+const WAIT: Duration = Duration::from_secs(24 * 60 * 60); // not a design value
 
 /// How long joining a network may take before it counts as failed.
-const JOIN_TIMEOUT: Duration = Duration::from_secs(60);
+const JOIN_TIMEOUT: Duration = Duration::from_secs(60); // not a design value
 
 /// Whether the network menu is open (then the network thread reads the Wi-Fi list too).
 static DETAILS_WANTED: AtomicBool = AtomicBool::new(false);

@@ -151,7 +151,7 @@ struct SwitchMotion {
 }
 
 /// How long a clicked switch waits for NetworkManager before showing its real state.
-const SWITCH_PENDING: Duration = Duration::from_secs(5);
+const SWITCH_PENDING: Duration = Duration::from_secs(5); // not a design value: a timeout
 
 /// One frame's animated values, for the layout.
 #[derive(Debug, Clone, Default)]
@@ -164,7 +164,6 @@ struct Motion {
     /// Each row's opacity, by index.
     row_alpha: Vec<f32>,
     reduce: bool,
-    dark_mode: bool,
 }
 
 /// One open menu: its rows, hover state, slider drag and password field.
@@ -233,7 +232,6 @@ impl MenuView {
         self.reduce_motion = reduce;
         let mut motion = Motion {
             reduce,
-            dark_mode: model.appearance.dark_mode,
             ..Motion::default()
         };
 
@@ -940,16 +938,16 @@ fn layout(
                         let mut knob = |x: i32, alpha: f32| {
                             put(
                                 &mut placed,
-                                shape(knob_w, base, Color::white(1.)),
+                                shape(knob_w, base, palette.knob),
                                 x,
                                 ky,
                                 0.,
                                 alpha,
                             );
-                            // Dark mode's on knob is dark.
-                            if motion.dark_mode && on > 0. {
-                                let dark = shape(knob_w, base, Color::hex(0x1C1D22));
-                                put(&mut placed, dark, x, ky, 0., alpha * on);
+                            // The on knob has its own color (dark in dark mode).
+                            if on > 0. && palette.knob_on != palette.knob {
+                                let lit = shape(knob_w, base, palette.knob_on);
+                                put(&mut placed, lit, x, ky, 0., alpha * on);
                             }
                         };
                         if motion.reduce {
