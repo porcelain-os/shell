@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use cairo::ImageSurface;
 
+use crate::liquid::Liquid;
 use crate::motion::{GLIDE, Tween};
 use crate::paint::{self, Icon, TextStyle};
 use crate::render::{Draw, Gpu, Rect, Target, Texture};
@@ -264,6 +265,7 @@ pub struct Canvas {
     cache: HashMap<String, Cached>,
     last: Vec<Drawn>,
     last_frame: Option<([f32; 4], i32, i32)>,
+    last_liquid: Option<Liquid>,
 }
 
 impl Canvas {
@@ -285,13 +287,16 @@ impl Canvas {
     }
 
     /// Draws `placed` over `background` and presents it, sending only what changed since the
-    /// last frame. `before_present` runs right before the commit, with `animating`.
+    /// last frame, with `liquid` drawn over it. `before_present` runs right before the commit,
+    /// with `animating`.
+    #[allow(clippy::too_many_arguments)]
     pub fn present(
         &mut self,
         gpu: &Gpu,
         target: &Target,
         background: [f32; 4],
         placed: &[Placed],
+        liquid: Option<&Liquid>,
         animating: bool,
         before_present: impl FnOnce(bool),
     ) -> anyhow::Result<()> {
@@ -313,11 +318,16 @@ impl Canvas {
         }
 
         let frame = (background, target.width, target.height);
-        let damage = if self.last_frame == Some(frame) {
+        let mut damage = if self.last_frame == Some(frame) {
             diff(&self.last, &drawn)
         } else {
             Vec::new()
         };
+        let liquid_changed = self.last_liquid.as_ref() != liquid;
+        if self.last_frame == Some(frame) && liquid_changed {
+            damage.extend(self.last_liquid.as_ref().map(|l| l.rect));
+            damage.extend(liquid.map(|l| l.rect));
+        }
         if self.last_frame == Some(frame) && damage.is_empty() && !animating {
             self.prune(gpu);
             return Ok(());
@@ -335,10 +345,11 @@ impl Canvas {
             })
             .collect();
         before_present(animating);
-        gpu.present(target, background, &draws, &damage)?;
+        gpu.present(target, background, &draws, liquid, &damage)?;
         self.prune(gpu);
 
         self.last = drawn;
+        self.last_liquid = liquid.cloned();
         self.last_frame = Some(frame);
         Ok(())
     }

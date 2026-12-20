@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.4.1
+Version:        0.5.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -86,6 +86,15 @@ install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hi
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
 
 %changelog
+* Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.5.0-1
+- Liquid workspace dots: only desktops in use get a dot; the active pill moves
+  as one drop; resting on the dots grows a pill that pinches off and makes a
+  new desktop; an empty desktop you leave melts away
+- A compact dock: centered, as wide as what it holds, floating icons that grow
+  in and narrow away
+- App search in the dock: type in the field, a results panel above it, arrows
+  and Enter; porcelain-dock --search for Super+D
+
 * Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.4.1-1
 - The top bar and the dock really slide away for a maximized window, and come
   back when it's unmaximized or the mouse reaches the edge

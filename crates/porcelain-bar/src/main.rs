@@ -8,6 +8,7 @@
 mod app;
 mod bar;
 mod clock;
+mod dots;
 mod menu;
 mod preview;
 mod sound;

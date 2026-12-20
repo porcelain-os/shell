@@ -10,7 +10,12 @@ compositors.
 
 The top bar, 30 px tall, on every output:
 
-- Left: one dot per workspace on that output; the active one is a pill. Click a dot to switch.
+- Left: one dot per desktop in use on that output (one with windows, or the one you're on);
+  the active one is a pill. Click a dot to switch. The dots are liquid (the deck's
+  "Motion · Gooey" slide, drawn by a small GLES shader): switching desktops moves the pill as
+  one drop that stretches and gathers again, and a desktop you leave empty melts away. Resting
+  on the dots grows a faint pill out of the last one that pinches off like a drop; clicking it
+  goes to a new desktop. Reduce motion turns all of this into short fades.
 - Center: the date and time ("Tue 8 Dec  13:41").
 - Right: the network (Wi-Fi, Ethernet, or Wi-Fi off when not connected), sound (muted when
   there is no output), the battery with its percentage, and notifications. Only the battery
@@ -103,13 +108,21 @@ with sample content into a PNG, without a compositor.
 
 ## porcelain-dock
 
-The dock along the bottom of every output, as in the design deck's Prototype Desktop: a glass
-bar 18 px above the bottom edge, 186 px in from the sides, 78 px tall.
+The dock at the bottom of every output: a compact glass bar 12 px above the bottom edge,
+60 px tall, centered and as wide as what it holds. Icons float with no box behind them; new
+ones grow in and closed ones narrow away (220 ms), and the dock widens and narrows with them.
 
-- Left: the launcher button (the Porcelain logo) and the search field. Both open app search
-  (fuzzel, for now).
-- Middle: the pinned apps (Terminal and Settings by default; see Settings below), then every
-  other open app, each with its own icon and a dot under it while it has a window. Clicking an
+- Left: the launcher button (the Porcelain logo, no box) and the search field.
+- Search: Windows 10's behavior with Porcelain's look. Clicking the field or the logo, or
+  Super+D (`porcelain-dock --search`, which tells the running dock over
+  `$XDG_RUNTIME_DIR/porcelain-dock.sock`), puts the caret in the field and opens a glass panel
+  above it listing the apps. Typing shows the best match and the other apps that match (by
+  name, then the desktop entry's Keywords and GenericName). Up and Down move the glowing
+  selection, Enter opens it (or focuses it, if it's open), Esc or a click elsewhere closes
+  search.
+- Then a thin line and the pinned apps (Terminal and Settings by default; see Settings below),
+  then every other open app, each with its own icon and a dot under it while it has a window.
+  Clicking an
   app focuses its window (cycling through its windows, and restoring a minimized one), or
   starts it; starting pulses its glow. Apps come from their `.desktop` files; icons from the
   hicolor theme (SVG or PNG), and Porcelain's own apps are drawn as 1 px Feather glyphs.
@@ -118,7 +131,8 @@ bar 18 px above the bottom edge, 186 px in from the sides, 78 px tall.
 It slides away from maximized windows like the bar, coming back at the bottom edge. It never
 magnifies. Its namespace is `porcelain-dock`; niri blurs it with a 16 px corner radius.
 
-`porcelain-dock --preview dock.png [--dark] [--scale 1.5] [--hover]` draws it with sample apps.
+`porcelain-dock --preview dock.png [--dark] [--scale 1.5] [--hover] [--grow 0..1]
+[--search QUERY]` draws it with sample apps, and with `--search` the results panel above it.
 
 ## porcelain-settings
 

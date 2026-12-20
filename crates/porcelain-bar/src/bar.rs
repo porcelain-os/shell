@@ -2,10 +2,12 @@
 
 use std::time::Instant;
 
+use crate::dots::{self, Dots};
 use crate::menu::MenuKind;
 use crate::sound::{Output, Sound};
 use crate::system::{Battery, Network, NetworkDetails};
 use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
+use porcelain_ui::liquid::{self, Liquid};
 use porcelain_ui::niri::Workspace;
 use porcelain_ui::paint::{self, Icon, px};
 use porcelain_ui::render::{Gpu, Rect, Target};
@@ -17,6 +19,8 @@ pub struct Model {
     pub date: String,
     pub time: String,
     pub workspaces: Vec<Workspace>,
+    /// Workspaces with windows.
+    pub occupied: Vec<u64>,
     pub network: Network,
     /// The Wi-Fi list and such; read while the network menu is open (and kept after).
     pub network_details: Option<NetworkDetails>,
@@ -32,6 +36,8 @@ pub struct Model {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BarTarget {
     Workspace(u64),
+    /// The faint pill that grows out of the last dot: a new desktop.
+    NewDesktop,
     Menu(MenuKind),
 }
 
@@ -41,6 +47,29 @@ pub struct BarLayout {
     pub hits: Vec<Hit<BarTarget>>,
     /// Each status icon's box, where its menu hangs from.
     pub anchors: Vec<(MenuKind, Rect)>,
+    /// The workspace dots, drawn as one liquid shape.
+    pub liquid: Option<Liquid>,
+    /// Where the pointer rests on the dots (x from, x to).
+    pub dots_region: (i32, i32),
+}
+
+/// The workspaces that get a dot on `output`, in order, with whether each is active: those with
+/// windows and the one you're on. Also the empty workspace niri keeps for a new desktop.
+pub fn shown(model: &Model, output: Option<&str>) -> (Vec<(u64, bool)>, Option<u64>) {
+    let here = model
+        .workspaces
+        .iter()
+        .filter(|w| output.is_none() || w.output.as_deref() == output);
+    let mut shown = Vec::new();
+    let mut spare = None;
+    for ws in here {
+        if ws.is_active || model.occupied.contains(&ws.id) {
+            shown.push((ws.id, ws.is_active));
+        } else if spare.is_none() {
+            spare = Some(ws.id);
+        }
+    }
+    (shown, spare)
 }
 
 /// Lays out the bar.
@@ -48,9 +77,9 @@ pub struct BarLayout {
 /// `size_of` measures a piece at `scale`. `glow` gives a target's hover glow strength.
 pub fn layout(
     model: &Model,
-    output: Option<&str>,
     scale: f64,
     width: i32,
+    dots: &dots::Frame,
     mut size_of: impl FnMut(&Piece) -> Size,
     glow: impl Fn(BarTarget) -> f32,
 ) -> BarLayout {
@@ -79,37 +108,83 @@ pub fn layout(
         });
     };
 
-    // Left: one dot per workspace on this output; the active one is a pill.
-    let mut x = pad;
-    let dot_h = px(DOT_SIZE, scale);
+    // Left: one dot per workspace in use; the active one is a pill. They're drawn as one
+    // liquid shape; hover glows sit under them.
     let gap = px(DOT_GAP, scale);
-    for ws in model
-        .workspaces
-        .iter()
-        .filter(|w| output.is_none() || w.output.as_deref() == output)
-    {
-        let (dot_width, color) = if ws.is_active {
-            (PILL_WIDTH, palette.text)
-        } else {
-            (DOT_SIZE, palette.text.fade(INACTIVE_DOT_ALPHA))
-        };
-        let w = px(dot_width, scale);
-        let target = BarTarget::Workspace(ws.id);
-        let piece = Piece::Dot {
-            width: dot_width,
-            color,
-        };
-        with_glow(&mut placed, piece, x, middle(dot_h), glow(target));
+    let at = |x: f64| pad + (x * scale).round() as i32;
+    let dot_h = px(DOT_SIZE, scale);
+    for &(id, x, rest) in &dots.dots {
+        let target = BarTarget::Workspace(id);
+        let strength = glow(target);
+        if strength > 0. {
+            let piece = Piece::Dot {
+                width: rest,
+                color: palette.text,
+            };
+            placed.push(Placed {
+                piece: piece.glow(palette.glow),
+                x: at(x) - margin,
+                y: middle(dot_h) - margin,
+                alpha: strength,
+            });
+        }
         // The click area spans the bar's height and half the gaps on each side.
-        let rect = Rect {
-            x: x - gap / 2,
-            y: 0,
-            w: w + gap,
-            h: height,
-        };
-        hits.push(Hit { target, rect });
-        x += w + gap;
+        hits.push(Hit {
+            target,
+            rect: Rect {
+                x: at(x) - gap / 2,
+                y: 0,
+                w: px(rest, scale) + gap,
+                h: height,
+            },
+        });
     }
+    if let Some((x, w)) = dots.bud {
+        hits.push(Hit {
+            target: BarTarget::NewDesktop,
+            rect: Rect {
+                x: at(x),
+                y: 0,
+                w: px(w, scale),
+                h: height,
+            },
+        });
+    }
+    let reach = liquid::REACH * scale;
+    let liquid = (!dots.pills.is_empty()).then(|| {
+        let from = (pad as f64 - reach - 2. * scale).floor().max(0.) as i32;
+        let to = dots
+            .pills
+            .iter()
+            .map(|p| f64::from(pad) + (p.x + p.width) * scale)
+            .fold(0., f64::max)
+            + reach
+            + 2. * scale;
+        Liquid {
+            rect: Rect {
+                x: from,
+                y: 0,
+                w: (to.ceil() as i32 - from).max(1),
+                h: height,
+            },
+            center_y: height as f32 / 2.,
+            pills: dots
+                .pills
+                .iter()
+                .map(|p| liquid::Pill {
+                    x: (f64::from(pad) + p.x * scale) as f32,
+                    width: (p.width * scale) as f32,
+                    radius: (p.radius * scale) as f32,
+                    alpha: p.alpha,
+                    weight: p.weight,
+                })
+                .collect(),
+            color: palette.text,
+            reach: reach as f32,
+            scale: scale as f32,
+        }
+    });
+    let dots_region = (at(dots.region.0), at(dots.region.1));
 
     // Center: date and time.
     let date = Piece::text(&model.date, CLOCK_FONT_SIZE, palette.text);
@@ -241,6 +316,8 @@ pub fn layout(
         placed,
         hits,
         anchors,
+        liquid,
+        dots_region,
     }
 }
 
@@ -264,6 +341,8 @@ pub struct BarView {
     hover: Hover<BarTarget>,
     /// The menu open from this bar; its icon keeps glowing.
     pub open: Option<MenuKind>,
+    dots: Dots,
+    dots_region: (i32, i32),
 }
 
 impl BarView {
@@ -281,7 +360,11 @@ impl BarView {
         self.canvas.begin(gpu, target, scale)?;
         let now = Instant::now();
         self.hover.prune(now);
-        let animating = self.hover.animating(now);
+        let (visible, spare) = shown(model, output);
+        self.dots
+            .sync(&visible, spare, model.appearance.reduce_motion, now);
+        let dots = self.dots.frame(now);
+        let animating = self.hover.animating(now) || self.dots.animating(now);
         let (hover, open) = (&self.hover, self.open);
         let glow = |t: BarTarget| {
             let strength = hover.strength(t, now);
@@ -294,20 +377,22 @@ impl BarView {
         let canvas = &mut self.canvas;
         let laid = layout(
             model,
-            output,
             scale,
             target.width,
+            &dots,
             |piece| canvas.size_of(gpu, piece),
             glow,
         );
         self.hits = laid.hits;
         self.anchors = laid.anchors;
+        self.dots_region = laid.dots_region;
         let background = model.look.background.premultiplied();
         self.canvas.present(
             gpu,
             target,
             background,
             &laid.placed,
+            laid.liquid.as_ref(),
             animating,
             before_present,
         )
@@ -315,7 +400,8 @@ impl BarView {
 
     /// Whether the bar must be drawn again for an animation.
     pub fn animating(&self) -> bool {
-        self.hover.animating(Instant::now())
+        let now = Instant::now();
+        self.hover.animating(now) || self.dots.animating(now)
     }
 
     /// Forgets the last frame, so the next one is drawn in full.
@@ -343,11 +429,15 @@ impl BarView {
     /// The pointer moved to `(x, y)`, in physical pixels. Returns whether to redraw.
     pub fn pointer_at(&mut self, x: f64, y: f64) -> bool {
         let target = self.target_at(x, y);
-        self.hover.set(target)
+        let (from, to) = self.dots_region;
+        let on_dots = x >= f64::from(from) && x < f64::from(to);
+        let dots = self.dots.set_hovered(on_dots, Instant::now());
+        self.hover.set(target) | dots
     }
 
     pub fn pointer_left(&mut self) -> bool {
-        self.hover.left()
+        let dots = self.dots.set_hovered(false, Instant::now());
+        self.hover.left() | dots
     }
 
     /// The primary button went down. Returns the target under it. Menus open right away (on
@@ -366,6 +456,7 @@ impl BarView {
         let (redraw, clicked) = self.hover.release();
         let workspace = match clicked {
             Some(BarTarget::Workspace(id)) => Some(id),
+            Some(BarTarget::NewDesktop) => self.dots.open_bud(Instant::now()),
             _ => None,
         };
         (redraw, workspace)
@@ -388,6 +479,8 @@ mod tests {
             date: "Tue 8 Dec".into(),
             time: "13:41".into(),
             workspaces: vec![ws(1, 1, true), ws(2, 2, false), ws(3, 3, false)],
+            // 3 is the empty workspace niri keeps: it has no dot.
+            occupied: vec![1, 2],
             network: Network::Wifi,
             sound: Some(Sound {
                 volume: 0.6,
@@ -403,6 +496,14 @@ mod tests {
         }
     }
 
+    fn frame(m: &Model, output: Option<&str>) -> dots::Frame {
+        let now = Instant::now();
+        let mut d = Dots::default();
+        let (visible, spare) = shown(m, output);
+        d.sync(&visible, spare, false, now);
+        d.frame(now)
+    }
+
     fn measure(scale: f64) -> impl FnMut(&Piece) -> Size {
         move |piece| {
             let painted = piece.paint(scale).unwrap();
@@ -416,8 +517,14 @@ mod tests {
 
     #[test]
     fn layout_matches_the_prototype_order() {
-        let BarLayout { placed, hits, .. } =
-            layout(&model(), Some("Virtual-1"), 1., 1920, measure(1.), |_| 0.);
+        let BarLayout { placed, hits, .. } = layout(
+            &model(),
+            1.,
+            1920,
+            &frame(&model(), Some("Virtual-1")),
+            measure(1.),
+            |_| 0.,
+        );
         let icons: Vec<Icon> = placed
             .iter()
             .filter_map(|p| match p.piece {
@@ -430,16 +537,8 @@ mod tests {
             icons,
             [Icon::Bell, Icon::Battery, Icon::Volume2, Icon::Wifi]
         );
-        // Three dots and four status icons.
-        assert_eq!(hits.len(), 7);
-
-        // The first dot is the pill, 18 px from the left edge.
-        let first = placed
-            .iter()
-            .find(|p| matches!(p.piece, Piece::Dot { .. }))
-            .unwrap();
-        assert_eq!((first.x, first.y), (18, 11));
-        assert!(matches!(first.piece, Piece::Dot { width, .. } if width == PILL_WIDTH));
+        // Two dots (the empty workspace has none) and four status icons.
+        assert_eq!(hits.len(), 6);
 
         // The bell's box is 18 px from the right edge.
         let bell = placed
@@ -459,9 +558,44 @@ mod tests {
     }
 
     #[test]
+    fn the_dots_are_liquid_and_start_at_the_edge_padding() {
+        let laid = layout(
+            &model(),
+            1.,
+            1920,
+            &frame(&model(), None),
+            measure(1.),
+            |_| 0.,
+        );
+        let liquid = laid.liquid.unwrap();
+        let pill = liquid.pills.iter().find(|p| p.alpha == 1.).unwrap();
+        assert_eq!((pill.x, pill.width), (18., PILL_WIDTH as f32));
+        assert_eq!(liquid.center_y, 15.);
+        // The active pill and the other dot, each a faint dot under it.
+        assert_eq!(liquid.pills.len(), 3);
+    }
+
+    #[test]
+    fn empty_workspaces_have_no_dot() {
+        let mut m = model();
+        m.occupied = vec![];
+        let (visible, spare) = shown(&m, None);
+        assert_eq!(visible, [(1, true)]);
+        assert_eq!(spare, Some(2));
+    }
+
+    #[test]
     fn clock_is_centered() {
         let mut size_of = measure(1.);
-        let placed = layout(&model(), None, 1., 1920, &mut size_of, |_| 0.).placed;
+        let placed = layout(
+            &model(),
+            1.,
+            1920,
+            &frame(&model(), None),
+            &mut size_of,
+            |_| 0.,
+        )
+        .placed;
         let texts: Vec<&Placed> = placed
             .iter()
             .filter(|p| matches!(p.piece, Piece::Text { size, .. } if size == CLOCK_FONT_SIZE))
@@ -478,7 +612,7 @@ mod tests {
         m.network = Network::Disconnected;
         m.battery = None;
         m.sound = None;
-        let placed = layout(&m, None, 1., 1920, measure(1.), |_| 0.).placed;
+        let placed = layout(&m, 1., 1920, &frame(&m, None), measure(1.), |_| 0.).placed;
         let icons = placed
             .iter()
             .filter(|p| matches!(p.piece, Piece::Icon { .. }))
@@ -494,33 +628,56 @@ mod tests {
     #[test]
     fn only_this_outputs_workspaces() {
         let mut m = model();
-        m.workspaces[2].output = Some("HDMI-A-1".into());
-        let hits = layout(&m, Some("Virtual-1"), 1., 1920, measure(1.), |_| 0.).hits;
+        m.workspaces[1].output = Some("HDMI-A-1".into());
+        let hits = layout(
+            &m,
+            1.,
+            1920,
+            &frame(&m, Some("Virtual-1")),
+            measure(1.),
+            |_| 0.,
+        )
+        .hits;
         let dots = hits
             .iter()
             .filter(|h| matches!(h.target, BarTarget::Workspace(_)))
             .count();
-        assert_eq!(dots, 2);
+        assert_eq!(dots, 1);
     }
 
     #[test]
     fn hover_glow_sits_under_the_dot() {
-        let placed = layout(&model(), None, 1., 1920, measure(1.), |t| {
-            if t == BarTarget::Workspace(2) { 1. } else { 0. }
-        })
+        let placed = layout(
+            &model(),
+            1.,
+            1920,
+            &frame(&model(), None),
+            measure(1.),
+            |t| {
+                if t == BarTarget::Workspace(2) { 1. } else { 0. }
+            },
+        )
         .placed;
         let glow = placed
             .iter()
-            .position(|p| matches!(p.piece, Piece::Glow { .. }))
+            .find(|p| matches!(p.piece, Piece::Glow { .. }))
             .unwrap();
-        assert!(matches!(placed[glow + 1].piece, Piece::Dot { .. }));
-        assert_eq!(placed[glow].x + paint::glow_margin(1.), placed[glow + 1].x);
+        // Under the second dot: after the pill and a gap.
+        assert_eq!(glow.x + paint::glow_margin(1.), 18 + 24 + 6);
     }
 
     #[test]
     fn click_needs_press_and_release_on_the_same_dot() {
         let mut view = BarView::default();
-        let hits = layout(&model(), None, 1., 1920, measure(1.), |_| 0.).hits;
+        let hits = layout(
+            &model(),
+            1.,
+            1920,
+            &frame(&model(), None),
+            measure(1.),
+            |_| 0.,
+        )
+        .hits;
         view.hits = hits.clone();
         let center = |h: &Hit<BarTarget>| (f64::from(h.rect.x + h.rect.w / 2), 15.);
 
@@ -537,7 +694,14 @@ mod tests {
 
     #[test]
     fn status_icons_open_their_menus() {
-        let laid = layout(&model(), None, 1., 1920, measure(1.), |_| 0.);
+        let laid = layout(
+            &model(),
+            1.,
+            1920,
+            &frame(&model(), None),
+            measure(1.),
+            |_| 0.,
+        );
         let menus: Vec<MenuKind> = laid
             .hits
             .iter()

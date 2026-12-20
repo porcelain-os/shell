@@ -14,6 +14,8 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy};
 use wayland_egl::WlEglSurface;
 
+use crate::liquid::{Liquid, MAX_PILLS};
+
 const EGL_PLATFORM_WAYLAND_KHR: egl::Enum = 0x31D8;
 
 type SwapWithDamage = unsafe extern "system" fn(
@@ -43,6 +45,48 @@ uniform sampler2D u_tex;
 uniform float u_alpha;
 void main() {
     gl_FragColor = texture2D(u_tex, v_uv).bgra * u_alpha;
+}
+"#;
+
+// Liquid dots (see `liquid.rs`, which does the same on the CPU): capsules joined with a smooth
+// minimum; each pixel's opacity comes from the capsules nearest to it. Premultiplied output.
+const LIQUID_FRAGMENT: &str = r#"
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec4 u_pills[16];
+uniform vec2 u_style[16];
+uniform int u_count;
+uniform float u_center_y;
+uniform float u_reach;
+uniform float u_scale;
+uniform float u_height;
+uniform vec4 u_color;
+void main() {
+    vec2 p = vec2(gl_FragCoord.x, u_height - gl_FragCoord.y);
+    float field = 1e6;
+    float weights = 0.0;
+    float weighted = 0.0;
+    for (int i = 0; i < 16; i++) {
+        if (i >= u_count) break;
+        vec4 c = u_pills[i];
+        float cx = clamp(p.x, c.x, c.y);
+        float d = length(vec2(p.x - cx, p.y - u_center_y)) - c.z;
+        if (i == 0) {
+            field = d;
+        } else {
+            float h = clamp(0.5 + 0.5 * (d - field) / u_reach, 0.0, 1.0);
+            field = d + (field - d) * h - u_reach * h * (1.0 - h);
+        }
+        float w = u_style[i].y * exp(-1.6 * max(d / u_scale, -3.0));
+        weights += w;
+        weighted += w * u_style[i].x;
+    }
+    float coverage = clamp(0.5 - field, 0.0, 1.0);
+    float a = weights > 0.0 ? coverage * weighted / weights * u_color.a : 0.0;
+    gl_FragColor = vec4(u_color.rgb * a, a);
 }
 "#;
 
@@ -80,7 +124,22 @@ pub struct Gpu {
     u_rect: glow::UniformLocation,
     u_viewport: glow::UniformLocation,
     u_alpha: glow::UniformLocation,
+    liquid: LiquidProgram,
     swap_with_damage: Option<SwapWithDamage>,
+}
+
+struct LiquidProgram {
+    program: glow::Program,
+    u_rect: glow::UniformLocation,
+    u_viewport: glow::UniformLocation,
+    u_pills: glow::UniformLocation,
+    u_style: glow::UniformLocation,
+    u_count: glow::UniformLocation,
+    u_center_y: glow::UniformLocation,
+    u_reach: glow::UniformLocation,
+    u_scale: glow::UniformLocation,
+    u_height: glow::UniformLocation,
+    u_color: glow::UniformLocation,
 }
 
 /// An EGL window surface for one wl_surface.
@@ -154,7 +213,8 @@ impl Gpu {
             .map(|f| unsafe { std::mem::transmute::<extern "system" fn(), SwapWithDamage>(f) });
 
         unsafe {
-            let program = link_program(&gl)?;
+            let program = link_program(&gl, FRAGMENT)?;
+            let liquid_program = link_program(&gl, LIQUID_FRAGMENT)?;
             let quad = gl.create_buffer().map_err(|e| anyhow!(e))?;
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(quad));
             let vertices: [f32; 8] = [0., 0., 1., 0., 0., 1., 1., 1.];
@@ -163,7 +223,25 @@ impl Gpu {
                 gl.get_uniform_location(program, name)
                     .with_context(|| format!("no {name}"))
             };
+            let lu = |name| {
+                gl.get_uniform_location(liquid_program, name)
+                    .with_context(|| format!("no {name}"))
+            };
+            let liquid = LiquidProgram {
+                program: liquid_program,
+                u_rect: lu("u_rect")?,
+                u_viewport: lu("u_viewport")?,
+                u_pills: lu("u_pills")?,
+                u_style: lu("u_style")?,
+                u_count: lu("u_count")?,
+                u_center_y: lu("u_center_y")?,
+                u_reach: lu("u_reach")?,
+                u_scale: lu("u_scale")?,
+                u_height: lu("u_height")?,
+                u_color: lu("u_color")?,
+            };
             Ok(Self {
+                liquid,
                 u_rect: uniform("u_rect")?,
                 u_viewport: uniform("u_viewport")?,
                 u_alpha: uniform("u_alpha")?,
@@ -288,6 +366,7 @@ impl Gpu {
         target: &Target,
         background: [f32; 4],
         draws: &[Draw],
+        liquid: Option<&Liquid>,
         damage: &[Rect],
     ) -> anyhow::Result<()> {
         self.bind(target)?;
@@ -322,6 +401,44 @@ impl Gpu {
                 gl.uniform_1_f32(Some(&self.u_alpha), draw.alpha);
                 gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             }
+
+            // Liquid dots go over their hover glows.
+            if let Some(liquid) = liquid.filter(|l| !l.pills.is_empty()) {
+                let p = &self.liquid;
+                gl.use_program(Some(p.program));
+                let r = liquid.rect;
+                gl.uniform_4_f32(
+                    Some(&p.u_rect),
+                    r.x as f32,
+                    r.y as f32,
+                    r.w as f32,
+                    r.h as f32,
+                );
+                gl.uniform_2_f32(
+                    Some(&p.u_viewport),
+                    target.width as f32,
+                    target.height as f32,
+                );
+                let pills = &liquid.pills[..liquid.pills.len().min(MAX_PILLS)];
+                let mut ends = Vec::with_capacity(pills.len() * 4);
+                let mut style = Vec::with_capacity(pills.len() * 2);
+                for pill in pills {
+                    let left = pill.x + pill.radius;
+                    let right = (pill.x + pill.width - pill.radius).max(left);
+                    ends.extend([left, right, pill.radius, 0.]);
+                    style.extend([pill.alpha, pill.weight]);
+                }
+                gl.uniform_4_f32_slice(Some(&p.u_pills), &ends);
+                gl.uniform_2_f32_slice(Some(&p.u_style), &style);
+                gl.uniform_1_i32(Some(&p.u_count), pills.len() as i32);
+                gl.uniform_1_f32(Some(&p.u_center_y), liquid.center_y);
+                gl.uniform_1_f32(Some(&p.u_reach), liquid.reach);
+                gl.uniform_1_f32(Some(&p.u_scale), liquid.scale);
+                gl.uniform_1_f32(Some(&p.u_height), target.height as f32);
+                let c = liquid.color;
+                gl.uniform_4_f32(Some(&p.u_color), c.r, c.g, c.b, c.a);
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
         }
 
         match (self.swap_with_damage, damage.is_empty()) {
@@ -349,13 +466,13 @@ impl Gpu {
     }
 }
 
-unsafe fn link_program(gl: &glow::Context) -> anyhow::Result<glow::Program> {
+unsafe fn link_program(gl: &glow::Context, fragment: &str) -> anyhow::Result<glow::Program> {
     unsafe {
         let program = gl.create_program().map_err(|e| anyhow!(e))?;
         let mut shaders = Vec::new();
         for (kind, source) in [
             (glow::VERTEX_SHADER, VERTEX),
-            (glow::FRAGMENT_SHADER, FRAGMENT),
+            (glow::FRAGMENT_SHADER, fragment),
         ] {
             let shader = gl.create_shader(kind).map_err(|e| anyhow!(e))?;
             gl.shader_source(shader, source);

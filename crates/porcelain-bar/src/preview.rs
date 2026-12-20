@@ -6,7 +6,8 @@ use std::fs::File;
 
 use cairo::{Context, Format, ImageSurface, LinearGradient};
 
-use crate::bar::{BarTarget, Model, layout};
+use crate::bar::{BarTarget, Model, layout, shown};
+use crate::dots::Dots;
 use crate::menu::{self, MenuKind};
 use crate::sound::{Output, Sound};
 use crate::system::{Battery, Network, NetworkDetails, WifiNetwork};
@@ -57,7 +58,8 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     let model = Model {
         date: "Tue 8 Dec".into(),
         time: "13:41".into(),
-        workspaces: vec![ws(1, true), ws(2, false), ws(3, false)],
+        workspaces: vec![ws(1, true), ws(2, false), ws(3, false), ws(4, false)],
+        occupied: vec![1, 2, 3],
         network: Network::Wifi,
         network_details: Some(sample_networks()),
         sound: Some(Sound {
@@ -156,15 +158,32 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     cr.fill()?;
 
     let open = options.menu;
-    let laid = layout(&model, None, scale, width, size_of, |target| match target {
-        BarTarget::Workspace(2) if hover => 1.,
-        BarTarget::Menu(kind) if Some(kind) == open => 1.,
-        _ => 0.,
-    });
+    let now = std::time::Instant::now();
+    let mut dots = Dots::default();
+    let (visible, spare) = shown(&model, None);
+    dots.sync(&visible, spare, false, now);
+    let frame = dots.frame(now);
+    let laid = layout(
+        &model,
+        scale,
+        width,
+        &frame,
+        size_of,
+        |target| match target {
+            BarTarget::Workspace(2) if hover => 1.,
+            BarTarget::Menu(kind) if Some(kind) == open => 1.,
+            _ => 0.,
+        },
+    );
     for p in &laid.placed {
         let painted = p.piece.paint(scale)?;
         cr.set_source_surface(&painted.image, f64::from(p.x), f64::from(p.y))?;
         cr.paint_with_alpha(p.alpha.into())?;
+    }
+    if let Some(liquid) = &laid.liquid {
+        let image = liquid.paint()?;
+        cr.set_source_surface(&image, liquid.rect.x.into(), liquid.rect.y.into())?;
+        cr.paint()?;
     }
     if let (Some((placed, _)), Some(kind)) = (menu, open) {
         // Hung under its icon, its right edge at the icon's, as the compositor places it.

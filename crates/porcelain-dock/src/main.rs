@@ -1,15 +1,21 @@
 //! porcelain-dock: the Porcelain OS dock.
 //!
-//! A layer-shell client along the bottom of every output: the launcher button and search field
-//! (both open app search), the pinned apps and then other open apps, each with a running dot.
-//! Clicking an app focuses its window, or starts it. It slides away from maximized windows,
-//! like the top bar. Event-driven: it wakes for Wayland input, niri events and a change to the
-//! settings file. Nothing polls.
+//! A compact layer-shell client centered at the bottom of every output: the launcher button and
+//! the search field (both open app search), the pinned apps and then other open apps, each with
+//! a running dot. Clicking an app focuses its window, or starts it. It slides away from
+//! maximized windows, like the top bar. Event-driven: it wakes for Wayland input, niri events,
+//! a change to the settings file and `porcelain-dock --search` (Super+D). Nothing polls.
 
 mod app;
 mod apps;
 mod dock;
 mod preview;
+mod search;
+
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::Context;
 use calloop::generic::Generic;
@@ -29,7 +35,7 @@ fn main() -> anyhow::Result<()> {
         None => run(),
         Some("--preview") => {
             let path = args.next().context(
-                "usage: porcelain-dock --preview FILE.png [--dark] [--scale N] [--hover]",
+                "usage: porcelain-dock --preview FILE.png [--dark] [--scale N] [--hover] [--grow 0..1] [--search QUERY]",
             )?;
             let mut options = preview::Options::default();
             while let Some(arg) = args.next() {
@@ -40,10 +46,26 @@ fn main() -> anyhow::Result<()> {
                         options.scale = args.next().context("--scale needs a number")?.parse()?
                     }
                     "--hover" => options.hover = true,
+                    "--search" => {
+                        options.search = Some(
+                            args.next()
+                                .context("--search needs a query (may be empty)")?,
+                        )
+                    }
+                    "--grow" => {
+                        options.grow = args.next().context("--grow needs a number")?.parse()?
+                    }
                     other => anyhow::bail!("unknown option {other}"),
                 }
             }
             preview::write(&path, &options)
+        }
+        // Super+D: tells the running dock to open (or close) search.
+        Some("--search") => {
+            let mut stream = UnixStream::connect(socket_path())
+                .context("can't reach the dock (is porcelain-dock running?)")?;
+            stream.write_all(b"search\n")?;
+            Ok(())
         }
         Some("--version") => {
             println!("porcelain-dock {}", env!("CARGO_PKG_VERSION"));
@@ -104,6 +126,33 @@ fn run() -> anyhow::Result<()> {
         Err(err) => log::warn!("can't watch the settings file: {err}"),
     }
 
+    // `porcelain-dock --search` (Super+D) knocks here.
+    let path = socket_path();
+    let _ = std::fs::remove_file(&path);
+    match UnixListener::bind(&path) {
+        Ok(listener) => {
+            listener.set_nonblocking(true)?;
+            handle
+                .insert_source(
+                    Generic::new(listener, Interest::READ, Mode::Level),
+                    |_, listener, app: &mut App| {
+                        while let Ok((mut stream, _)) = listener.accept() {
+                            let _ = stream.set_nonblocking(false);
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+                            let mut message = [0u8; 16];
+                            let n = stream.read(&mut message).unwrap_or(0);
+                            if message[..n].trim_ascii() == b"search" {
+                                app.toggle_search();
+                            }
+                        }
+                        Ok(PostAction::Continue)
+                    },
+                )
+                .map_err(|err| anyhow::anyhow!("{}", err.error))?;
+        }
+        Err(err) => log::warn!("can't listen at {}: {err}", path.display()),
+    }
+
     niri::spawn(move |state| sender.send(state.clone()).is_ok());
     let mut app = App::new(&globals, &qh, conn, handle.clone())?;
 
@@ -111,4 +160,12 @@ fn run() -> anyhow::Result<()> {
         event_loop.dispatch(None, &mut app)?;
     }
     Ok(())
+}
+
+/// Where the running dock listens for `--search`.
+fn socket_path() -> PathBuf {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    dir.join("porcelain-dock.sock")
 }

@@ -7,10 +7,10 @@ use std::fs::File;
 use cairo::{Context, Format, ImageSurface, LinearGradient};
 use porcelain_ui::canvas::Size;
 use porcelain_ui::paint::{Icon, px};
-use porcelain_ui::theme::{Appearance, DOCK_HEIGHT, DOCK_MARGIN, DOCK_SIDE_MARGIN, Look};
+use porcelain_ui::theme::{Appearance, DOCK_HEIGHT, DOCK_MARGIN, Look};
 
 use crate::apps::Picture;
-use crate::dock::{Model, Target, Tile, layout, tile_id};
+use crate::dock::{Model, Shown, Target, Tile, layout, tile_id, width as dock_width_for};
 
 pub struct Options {
     pub dark: bool,
@@ -18,6 +18,10 @@ pub struct Options {
     pub scale: f64,
     /// Show the hover glow on the Terminal tile.
     pub hover: bool,
+    /// How far the last icon has grown in (0 to 1), to see the dock widen.
+    pub grow: f64,
+    /// Search open with this typed, with its results panel.
+    pub search: Option<String>,
 }
 
 impl Default for Options {
@@ -27,6 +31,8 @@ impl Default for Options {
             reduce_transparency: false,
             scale: 1.,
             hover: false,
+            grow: 1.,
+            search: None,
         }
     }
 }
@@ -53,14 +59,33 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             tile("window:unknown", Icon::Square, true),
         ],
         look: Look::of(appearance),
+        reduce_motion: false,
+        query: options.search.clone(),
         logo: concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/logo.png").into(),
     };
     let scale = options.scale;
-    let dock_width = px(f64::from(SCREEN_WIDTH - 2 * DOCK_SIDE_MARGIN), scale);
+    let count = model.tiles.len();
+    let shown: Vec<Shown> = model
+        .tiles
+        .iter()
+        .enumerate()
+        .map(|(i, t)| Shown {
+            tile: t.clone(),
+            grow: if i + 1 == count { options.grow } else { 1. },
+        })
+        .collect();
+    let search_width = if options.search.is_some() {
+        porcelain_ui::theme::SEARCH_WIDTH_FOCUSED
+    } else {
+        porcelain_ui::theme::SEARCH_WIDTH
+    };
+    let logical_width = dock_width_for(&shown, search_width).ceil();
+    let dock_width = px(logical_width, scale);
     let dock_height = px(f64::from(DOCK_HEIGHT), scale);
     let width = px(f64::from(SCREEN_WIDTH), scale);
     let margin = px(f64::from(DOCK_MARGIN), scale);
-    let height = dock_height + 2 * margin + px(60., scale);
+    // Room for the search panel above the dock.
+    let height = dock_height + 2 * margin + px(300., scale);
 
     let image = ImageSurface::create(Format::ARgb32, width, height)?;
     let cr = Context::new(&image)?;
@@ -110,18 +135,83 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     };
     let hover = options.hover;
     let terminal = tile_id("foot");
-    let laid = layout(&model, scale, dock_width, size_of, |t| match t {
-        Target::Tile(id) if hover && id == terminal => 1.,
-        _ => 0.,
-    });
-    let (x0, y0) = (
-        px(f64::from(DOCK_SIDE_MARGIN), scale),
-        height - margin - dock_height,
+    let laid = layout(
+        &model,
+        &shown,
+        search_width,
+        scale,
+        dock_width,
+        size_of,
+        |t| match t {
+            Target::Tile(id) if hover && id == terminal => 1.,
+            _ => 0.,
+        },
     );
+    // Centered, as niri places it.
+    let (x0, y0) = ((width - dock_width) / 2, height - margin - dock_height);
+    // The dock's surface, then onto the screen (as niri composites it).
+    let surface = ImageSurface::create(Format::ARgb32, dock_width, dock_height)?;
+    let dc = Context::new(&surface)?;
     for p in &laid.placed {
         let painted = p.piece.paint(scale)?;
-        cr.set_source_surface(&painted.image, f64::from(x0 + p.x), f64::from(y0 + p.y))?;
-        cr.paint_with_alpha(p.alpha.into())?;
+        dc.set_source_surface(&painted.image, f64::from(p.x), f64::from(p.y))?;
+        dc.paint_with_alpha(p.alpha.into())?;
+    }
+    drop(dc);
+    cr.set_source_surface(&surface, f64::from(x0), f64::from(y0))?;
+    cr.paint()?;
+
+    if let Some(query) = &options.search {
+        let sample = |id: &str, name: &str, icon: &str, words: &[&str]| crate::apps::App {
+            id: id.into(),
+            name: name.into(),
+            exec: vec![id.into()],
+            icon: Some(icon.into()),
+            wm_class: None,
+            keywords: words.iter().map(|w| (*w).to_owned()).collect(),
+        };
+        let apps: std::collections::HashMap<String, crate::apps::App> = [
+            sample(
+                "foot",
+                "Terminal",
+                "porcelain-terminal",
+                &["shell", "prompt"],
+            ),
+            sample(
+                "porcelain-settings",
+                "Settings",
+                "porcelain-settings",
+                &["display"],
+            ),
+            sample(
+                "org.gnome.TextEditor",
+                "Text Editor",
+                "none",
+                &["notes", "txt"],
+            ),
+        ]
+        .into_iter()
+        .map(|a| (a.id.clone(), a))
+        .collect();
+        let listing = crate::search::Listing::new(&apps, query);
+        let panel_h = px(listing.height(), scale);
+        let laid = crate::search::layout(
+            &listing,
+            &model.look,
+            scale,
+            panel_h,
+            size_of,
+            |i| if i == 0 { 1. } else { 0. },
+            |_| 1.,
+        );
+        // 6 px above the dock, its left edge 6 px left of the search field's.
+        let px0 = x0 + px(crate::dock::SEARCH_X - 6., scale);
+        let py0 = y0 - px(porcelain_ui::theme::MENU_GAP, scale) - panel_h;
+        for p in &laid.placed {
+            let painted = p.piece.paint(scale)?;
+            cr.set_source_surface(&painted.image, f64::from(px0 + p.x), f64::from(py0 + p.y))?;
+            cr.paint_with_alpha(p.alpha.into())?;
+        }
     }
     drop(cr);
     image.write_to_png(&mut File::create(path)?)?;

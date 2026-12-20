@@ -1,15 +1,17 @@
-//! What the dock shows and where: the launcher button and search field on the left, the
-//! pinned apps and then other open apps in the middle, each with a running dot when it has a
-//! window. Hover glows around the icon, as everywhere; launching pulses the glow.
+//! What the dock shows and where: a compact glass bar centered at the bottom, as wide as what it
+//! holds. The launcher button and the search field, a thin line, then the pinned apps and other
+//! open apps, each icon floating with no box and a running dot under it when it has a window.
+//! Icons grow in and narrow away as apps open and close, and the dock widens and narrows with
+//! them. Hover glows around the icon, as everywhere; launching pulses the glow.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
-use porcelain_ui::motion::GLIDE;
+use porcelain_ui::motion::{GLIDE, Tween};
 use porcelain_ui::niri;
-use porcelain_ui::paint::{self, px};
+use porcelain_ui::paint::{self, Icon, TextStyle, px};
 use porcelain_ui::render::{Gpu, Rect, Target as RenderTarget};
 use porcelain_ui::theme::*;
 
@@ -33,6 +35,9 @@ pub struct Model {
     pub tiles: Vec<Tile>,
     pub look: Look,
     pub logo: PathBuf,
+    pub reduce_motion: bool,
+    /// What's typed in the search field while search is open.
+    pub query: Option<String>,
 }
 
 /// Builds the tiles: the pinned apps in order, then open apps that aren't pinned, in the
@@ -107,9 +112,32 @@ pub struct DockLayout {
     pub hits: Vec<Hit<Target>>,
 }
 
+/// A tile as drawn: how far it has grown in (0 to 1; it narrows away to 0 when its app goes).
+#[derive(Debug, Clone)]
+pub struct Shown {
+    pub tile: Tile,
+    pub grow: f64,
+}
+
+/// Where the search field starts, from the dock's left edge (logical pixels).
+pub const SEARCH_X: f64 = DOCK_PADDING + TILE_SIZE + DOCK_GAP;
+
+/// The dock's width in logical pixels, for what it shows: it hugs its contents.
+pub fn width(tiles: &[Shown], search_width: f64) -> f64 {
+    let apps: f64 = tiles.iter().map(|t| TILE_SIZE * t.grow).sum();
+    let separator = if tiles.is_empty() {
+        0.
+    } else {
+        DOCK_GAP + 1. + DOCK_GAP
+    };
+    SEARCH_X + search_width + DOCK_GAP + separator + apps + DOCK_PADDING
+}
+
 /// Lays out the dock in a `width` x `DOCK_HEIGHT` surface (physical pixels).
 pub fn layout(
     model: &Model,
+    tiles: &[Shown],
+    search_width: f64,
     scale: f64,
     width: i32,
     mut size_of: impl FnMut(&Piece) -> Size,
@@ -117,172 +145,197 @@ pub fn layout(
 ) -> DockLayout {
     let palette = &model.look.palette;
     let height = px(f64::from(DOCK_HEIGHT), scale);
-    let pad = px(DOCK_PADDING, scale);
     let tile = px(TILE_SIZE, scale);
-    let gap = px(TILE_GAP, scale);
     let margin = paint::glow_margin(scale);
-    // The tiles: the glass again over the dock's glass, a shade lighter.
-    let tile_color = model.look.background;
+    let at = |x: f64| (x * scale).round() as i32;
     let mut placed = Vec::new();
     let mut hits = Vec::new();
 
     // The dock itself: a rounded glass bar (niri blurs behind it with the same radius), with
-    // the faint edge the deck draws around it and its tiles.
+    // the faint edge the deck draws around it.
     let dock_w = f64::from(width) / scale;
-    placed.push(Placed {
-        piece: Piece::Shape {
+    for piece in [
+        Piece::Shape {
             width: dock_w,
             height: f64::from(DOCK_HEIGHT),
             radius: DOCK_RADIUS,
             color: model.look.background,
             shadow: false,
         },
-        x: 0,
-        y: 0,
-        alpha: 1.,
-    });
-    placed.push(Placed {
-        piece: Piece::Frame {
+        Piece::Frame {
             width: dock_w,
             height: f64::from(DOCK_HEIGHT),
             radius: DOCK_RADIUS,
             color: palette.line,
         },
-        x: 0,
-        y: 0,
-        alpha: 1.,
-    });
-    let edge = |w: f64| Piece::Frame {
-        width: w,
-        height: TILE_SIZE,
-        radius: TILE_RADIUS,
-        color: palette.line,
-    };
-
-    let add_hit = |hits: &mut Vec<Hit<Target>>, target: Target, rect: Rect| {
-        hits.push(Hit { target, rect });
-    };
-    let square = Piece::Shape {
-        width: TILE_SIZE,
-        height: TILE_SIZE,
-        radius: TILE_RADIUS,
-        color: tile_color,
-        shadow: false,
-    };
-    let with_glow = |placed: &mut Vec<Placed>, piece: Piece, x: i32, y: i32, strength: f32| {
-        if strength > 0. {
-            placed.push(Placed {
-                piece: piece.glow(palette.glow),
-                x: x - margin,
-                y: y - margin,
-                alpha: strength,
-            });
-        }
+    ] {
         placed.push(Placed {
             piece,
-            x,
-            y,
-            alpha: 1.,
-        });
-    };
-    let centered = |outer: i32, inner: i32| (outer - inner) / 2;
-
-    // Left: the launcher button with the logo, then the search field. Both open app search.
-    let mut x = pad;
-    for piece in [square.clone(), edge(TILE_SIZE)] {
-        placed.push(Placed {
-            piece,
-            x,
-            y: pad,
+            x: 0,
+            y: 0,
             alpha: 1.,
         });
     }
+
+    let with_glow =
+        |placed: &mut Vec<Placed>, piece: Piece, x: i32, y: i32, strength: f32, alpha: f32| {
+            if strength > 0. {
+                placed.push(Placed {
+                    piece: piece.glow(palette.glow),
+                    x: x - margin,
+                    y: y - margin,
+                    alpha: strength * alpha,
+                });
+            }
+            placed.push(Placed { piece, x, y, alpha });
+        };
+    let centered = |outer: i32, inner: i32| (outer - inner) / 2;
+    let tile_y = centered(height, tile);
+
+    // The launcher button: the logo, faint, with no box. It opens app search.
+    let mut x = DOCK_PADDING;
     let logo = Piece::Image {
         path: model.logo.clone(),
         size: LOGO_SIZE,
-        // Faint, as in the deck.
         tint: Some(palette.secondary_text.fade(0.6)),
     };
     let logo_px = px(LOGO_SIZE, scale);
     with_glow(
         &mut placed,
         logo,
-        x + centered(tile, logo_px),
-        pad + centered(tile, logo_px),
+        at(x) + centered(tile, logo_px),
+        tile_y + centered(tile, logo_px),
         glow(Target::Launcher),
+        1.,
     );
-    add_hit(
-        &mut hits,
-        Target::Launcher,
-        Rect {
-            x,
-            y: pad,
+    hits.push(Hit {
+        target: Target::Launcher,
+        rect: Rect {
+            x: at(x),
+            y: tile_y,
             w: tile,
             h: tile,
         },
-    );
-    x += tile + gap;
+    });
+    x += TILE_SIZE + DOCK_GAP;
 
-    let search_w = px(SEARCH_WIDTH, scale);
-    let field = Piece::Shape {
-        width: SEARCH_WIDTH,
-        height: TILE_SIZE,
-        radius: TILE_RADIUS,
-        color: tile_color,
-        shadow: false,
-    };
-    for piece in [field, edge(SEARCH_WIDTH)] {
-        placed.push(Placed {
-            piece,
-            x,
-            y: pad,
-            alpha: 1.,
-        });
-    }
+    // The search field: a magnifier and "Search", or what's typed and the caret.
+    let field_h = px(SEARCH_HEIGHT, scale);
+    let field_y = centered(height, field_h);
+    placed.push(Placed {
+        piece: Piece::Shape {
+            width: search_width,
+            height: SEARCH_HEIGHT,
+            radius: FIELD_RADIUS,
+            color: model.look.background,
+            shadow: false,
+        },
+        x: at(x),
+        y: field_y,
+        alpha: 1.,
+    });
     let search_glow = glow(Target::Search);
-    // The deck's placeholder: a slash, as in a command line.
-    let label = Piece::text("/\u{2026}", SEARCH_FONT_SIZE, palette.secondary_text);
+    let icon_px = px(SEARCH_ICON_SIZE, scale);
+    with_glow(
+        &mut placed,
+        Piece::Glyph {
+            icon: Icon::Search,
+            size: SEARCH_ICON_SIZE,
+            color: palette.secondary_text,
+        },
+        at(x + SEARCH_INSET),
+        field_y + centered(field_h, icon_px),
+        search_glow,
+        1.,
+    );
+    let text_x = at(x + SEARCH_INSET + SEARCH_ICON_SIZE + SEARCH_ICON_GAP);
+    let typed = model.query.as_deref().filter(|q| !q.is_empty());
+    let room = search_width - SEARCH_INSET * 2. - SEARCH_ICON_SIZE - SEARCH_ICON_GAP;
+    let label = match typed {
+        Some(query) => Piece::Text {
+            text: query.into(),
+            size: SEARCH_FONT_SIZE,
+            color: palette.text,
+            style: TextStyle {
+                max_width: Some(room),
+                ..TextStyle::default()
+            },
+        },
+        None => Piece::text("Search", SEARCH_FONT_SIZE, palette.secondary_text.fade(0.8)),
+    };
     let s = size_of(&label);
-    let text_y = pad
-        + match s.digits {
-            Some((top, h)) => centered(tile, h) - top,
-            None => centered(tile, s.height),
-        };
+    let text_y = field_y + centered(field_h, s.height);
     with_glow(
         &mut placed,
         label,
-        x + px(SEARCH_INSET, scale),
+        text_x,
         text_y,
-        search_glow,
-    );
-    add_hit(
-        &mut hits,
-        Target::Search,
-        Rect {
-            x,
-            y: pad,
-            w: search_w,
-            h: tile,
+        if model.query.is_some() {
+            0.
+        } else {
+            search_glow
         },
+        1.,
     );
-    let left_end = x + search_w + gap;
+    if model.query.is_some() {
+        // The caret: after what's typed, or before the placeholder.
+        let caret_x = if typed.is_some() {
+            text_x + s.width
+        } else {
+            text_x
+        };
+        let caret_h = px(CARET_HEIGHT, scale);
+        placed.push(Placed {
+            piece: Piece::Shape {
+                width: 1. / scale.max(1.),
+                height: CARET_HEIGHT,
+                radius: 0.,
+                color: palette.accent,
+                shadow: false,
+            },
+            x: caret_x,
+            y: field_y + centered(field_h, caret_h),
+            alpha: 1.,
+        });
+    }
+    hits.push(Hit {
+        target: Target::Search,
+        rect: Rect {
+            x: at(x),
+            y: field_y,
+            w: px(search_width, scale),
+            h: field_h,
+        },
+    });
+    x += search_width + DOCK_GAP;
 
-    // Middle: the app tiles, centered on the dock (never over the search field).
-    let count = model.tiles.len() as i32;
-    let row = count * tile + (count - 1).max(0) * gap;
-    let mut x = centered(width, row).max(left_end);
+    if tiles.is_empty() {
+        return DockLayout { placed, hits };
+    }
+
+    // A thin line, then the apps.
+    x += DOCK_GAP;
+    let line_h = px(DOCK_SEPARATOR_HEIGHT, scale);
+    placed.push(Placed {
+        piece: Piece::Shape {
+            width: 1. / scale.max(1.),
+            height: DOCK_SEPARATOR_HEIGHT,
+            radius: 0.,
+            color: palette.line,
+            shadow: false,
+        },
+        x: at(x),
+        y: centered(height, line_h),
+        alpha: 1.,
+    });
+    x += 1. + DOCK_GAP;
+
     let dot = px(RUNNING_DOT, scale).max(2);
-    for t in &model.tiles {
-        for piece in [square.clone(), edge(TILE_SIZE)] {
-            placed.push(Placed {
-                piece,
-                x,
-                y: pad,
-                alpha: 1.,
-            });
-        }
+    for shown in tiles {
+        let t = &shown.tile;
+        let w = TILE_SIZE * shown.grow;
+        let alpha = shown.grow as f32;
         let target = Target::Tile(tile_id(&t.key));
-        let strength = glow(target);
         let (piece, size) = match &t.picture {
             Picture::Glyph(icon) => (
                 Piece::Glyph {
@@ -301,16 +354,18 @@ pub fn layout(
                 APP_ICON_SIZE,
             ),
         };
-        let size = px(size, scale);
+        // Centered in its (growing) slot.
+        let center = x + w / 2.;
+        let size_px = px(size, scale);
         with_glow(
             &mut placed,
             piece,
-            x + centered(tile, size),
-            pad + centered(tile, size),
-            strength,
+            at(center) - size_px / 2,
+            tile_y + centered(tile, size_px),
+            glow(target),
+            alpha,
         );
         if !t.windows.is_empty() {
-            // Centered in the padding under the tile.
             placed.push(Placed {
                 piece: Piece::Shape {
                     width: f64::from(dot) / scale,
@@ -319,22 +374,23 @@ pub fn layout(
                     color: palette.text,
                     shadow: false,
                 },
-                x: x + centered(tile, dot),
-                y: pad + tile + centered(height - pad - tile, dot),
-                alpha: 1.,
+                x: at(center) - dot / 2,
+                y: height - px(RUNNING_DOT_BOTTOM, scale) - dot,
+                alpha,
             });
         }
-        add_hit(
-            &mut hits,
-            target,
-            Rect {
-                x,
-                y: pad,
-                w: tile,
-                h: tile,
-            },
-        );
-        x += tile + gap;
+        if shown.grow > 0.5 {
+            hits.push(Hit {
+                target,
+                rect: Rect {
+                    x: at(x),
+                    y: tile_y,
+                    w: at(x + w) - at(x),
+                    h: tile,
+                },
+            });
+        }
+        x += w;
     }
 
     DockLayout { placed, hits }
@@ -356,25 +412,115 @@ fn pulse_strength(start: Instant, now: Instant) -> f32 {
 }
 
 /// One output's dock: its textures, hover state and last frame.
-#[derive(Default)]
 pub struct DockView {
     canvas: Canvas,
     hits: Vec<Hit<Target>>,
     hover: Hover<Target>,
     pulses: HashMap<Target, Instant>,
+    /// The tiles on show, with how far each has grown in; ones whose app went narrow away.
+    tiles: Vec<(Tile, Tween)>,
+    started: bool,
+    /// The search field's width: wider while search is open.
+    search_width: Tween,
+}
+
+impl Default for DockView {
+    fn default() -> Self {
+        Self {
+            canvas: Canvas::default(),
+            hits: Vec::new(),
+            hover: Hover::default(),
+            pulses: HashMap::new(),
+            tiles: Vec::new(),
+            started: false,
+            search_width: Tween::at(SEARCH_WIDTH),
+        }
+    }
 }
 
 impl DockView {
+    /// Follows the model's tiles: new ones grow in, gone ones narrow away, in place.
+    fn sync(&mut self, tiles: &[Tile], reduce_motion: bool, now: Instant) {
+        let ms = if reduce_motion { 0 } else { TILE_GROW_MS };
+        let mut next: Vec<(Tile, Tween)> = Vec::with_capacity(tiles.len());
+        for t in tiles {
+            let grow = match self.tiles.iter().find(|(old, _)| old.key == t.key) {
+                Some((_, grow)) => {
+                    let mut grow = *grow;
+                    if grow.target() != 1. {
+                        grow.set(1., ms, GLIDE, now);
+                    }
+                    grow
+                }
+                None if self.started => {
+                    let mut grow = Tween::at(0.);
+                    grow.set(1., ms, GLIDE, now);
+                    grow
+                }
+                None => Tween::at(1.),
+            };
+            next.push((t.clone(), grow));
+        }
+        // Gone apps keep their place while they narrow away.
+        for (i, (old, grow)) in self.tiles.iter().enumerate() {
+            if tiles.iter().any(|t| t.key == old.key) {
+                continue;
+            }
+            let mut grow = *grow;
+            if grow.target() != 0. {
+                grow.set(0., ms, GLIDE, now);
+            }
+            if !grow.done(now) {
+                next.insert(i.min(next.len()), (old.clone(), grow));
+            }
+        }
+        self.tiles = next;
+        self.started = true;
+    }
+
+    /// The tiles as they are at `now`.
+    fn shown(&self, now: Instant) -> Vec<Shown> {
+        self.tiles
+            .iter()
+            .map(|(tile, grow)| Shown {
+                tile: tile.clone(),
+                grow: grow.value(now).clamp(0., 1.),
+            })
+            .collect()
+    }
+
+    /// The width (logical pixels) the dock needs now, following the model first.
+    pub fn width(&mut self, model: &Model, now: Instant) -> f64 {
+        self.sync(&model.tiles, model.reduce_motion, now);
+        let field = if model.query.is_some() {
+            SEARCH_WIDTH_FOCUSED
+        } else {
+            SEARCH_WIDTH
+        };
+        if self.search_width.target() != field {
+            let ms = if model.reduce_motion {
+                0
+            } else {
+                SEARCH_RESIZE_MS
+            };
+            self.search_width.set(field, ms, GLIDE, now);
+        }
+        width(&self.shown(now), self.search_width.value(now))
+    }
+}
+
+impl DockView {
+    /// Draws and presents a frame. Call [`DockView::width`] first, with the same `now`.
     pub fn render(
         &mut self,
         gpu: &Gpu,
         target: &RenderTarget,
         model: &Model,
         scale: f64,
+        now: Instant,
         before_present: impl FnOnce(bool),
     ) -> anyhow::Result<()> {
         self.canvas.begin(gpu, target, scale)?;
-        let now = Instant::now();
         self.hover.prune(now);
         self.pulses
             .retain(|_, start| now.saturating_duration_since(*start) < PULSE_IN + PULSE_OUT);
@@ -386,9 +532,13 @@ impl DockView {
                 .map_or(0., |start| pulse_strength(*start, now));
             hover.strength(t, now).max(pulse)
         };
+        let shown = self.shown(now);
+        let search_width = self.search_width.value(now);
         let canvas = &mut self.canvas;
         let laid = layout(
             model,
+            &shown,
+            search_width,
             scale,
             target.width,
             |piece| canvas.size_of(gpu, piece),
@@ -401,6 +551,7 @@ impl DockView {
             target,
             [0.; 4],
             &laid.placed,
+            None,
             animating,
             before_present,
         )
@@ -408,7 +559,10 @@ impl DockView {
 
     pub fn animating(&self) -> bool {
         let now = Instant::now();
-        self.hover.animating(now) || !self.pulses.is_empty()
+        self.hover.animating(now)
+            || !self.pulses.is_empty()
+            || self.tiles.iter().any(|(_, grow)| !grow.done(now))
+            || !self.search_width.done(now)
     }
 
     pub fn invalidate(&mut self) {
@@ -451,7 +605,6 @@ impl DockView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use porcelain_ui::paint::Icon;
 
     fn app(id: &str, exec: &str) -> App {
         App {
@@ -460,6 +613,7 @@ mod tests {
             exec: vec![exec.into()],
             icon: None,
             wm_class: None,
+            keywords: Vec::new(),
         }
     }
 

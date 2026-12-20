@@ -101,33 +101,45 @@ pub const FIELD_ROW_HEIGHT: f64 = 42.;
 pub const MAX_NETWORKS: usize = 8;
 
 // The dock, measured from the deck's Prototype Desktop 1.0 at 1920 x 1080 and put on the 6px
-// grid: a glass bar along the bottom with the launcher button and search field on the left
-// and the app tiles in the middle.
+// grid: a compact glass bar centered at the bottom, as wide as what it holds: the launcher
+// button, the search field, a thin line, then the apps' icons.
 
 /// The dock's height.
-pub const DOCK_HEIGHT: u32 = 78;
+pub const DOCK_HEIGHT: u32 = 60;
 /// From the screen's bottom edge.
-pub const DOCK_MARGIN: u32 = 18;
-/// From the screen's left and right edges.
-pub const DOCK_SIDE_MARGIN: u32 = 186;
+pub const DOCK_MARGIN: u32 = 12;
 /// The deck: windows, dock and widget panel.
 pub const DOCK_RADIUS: f64 = 16.;
-/// Around the tiles.
-pub const DOCK_PADDING: f64 = 12.;
-pub const TILE_SIZE: f64 = 54.;
-pub const TILE_GAP: f64 = 12.;
-/// The tiles and search field, as drawn in the deck's prototype.
-pub const TILE_RADIUS: f64 = 12.;
-/// The search field's placeholder, from the left.
-pub const SEARCH_INSET: f64 = 36.;
-pub const SEARCH_WIDTH: f64 = 300.;
+/// Left and right of the launcher and the last icon.
+pub const DOCK_PADDING: f64 = 6.;
+/// Each icon's square (its click area); icons float in it, with no box behind.
+pub const TILE_SIZE: f64 = 48.;
+/// Tiles grow in and narrow away as apps open and close.
+pub const TILE_GROW_MS: u64 = 220;
+/// The search field.
+pub const SEARCH_WIDTH: f64 = 216.;
+/// Wider while you type in it, easing over 200 ms.
+pub const SEARCH_WIDTH_FOCUSED: f64 = 264.;
+pub const SEARCH_RESIZE_MS: u64 = 200;
+/// The text caret: its height (it's 1px wide, in the accent color).
+pub const CARET_HEIGHT: f64 = 16.;
+pub const SEARCH_HEIGHT: f64 = 36.;
+/// Its magnifier and text, from the left; the magnifier's size and the gap after it.
+pub const SEARCH_INSET: f64 = 12.;
+pub const SEARCH_ICON_SIZE: f64 = 14.;
+pub const SEARCH_ICON_GAP: f64 = 8.;
+/// Space on each side of the search field and the separator.
+pub const DOCK_GAP: f64 = 6.;
+/// The thin line between the search field and the apps.
+pub const DOCK_SEPARATOR_HEIGHT: f64 = 28.;
 /// Feather icons in the tiles.
 pub const TILE_ICON_SIZE: f64 = 24.;
 /// Apps' own (colored) icons.
-pub const APP_ICON_SIZE: f64 = 36.;
-pub const LOGO_SIZE: f64 = 36.;
-/// The running dot under a tile, centered in the padding below it.
+pub const APP_ICON_SIZE: f64 = 32.;
+pub const LOGO_SIZE: f64 = 28.;
+/// The running dot under an icon: its size, and its bottom edge from the dock's.
 pub const RUNNING_DOT: f64 = 4.;
+pub const RUNNING_DOT_BOTTOM: f64 = 3.;
 pub const SEARCH_FONT_SIZE: f64 = 14.;
 
 use std::time::Instant;

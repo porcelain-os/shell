@@ -9,14 +9,17 @@ use calloop::timer::{TimeoutAction, Timer};
 use calloop::{LoopHandle, RegistrationToken};
 use porcelain_ui::autohide::AutoHide;
 use porcelain_ui::render::{Gpu, Target};
-use porcelain_ui::theme::{
-    Appearance, DOCK_HEIGHT, DOCK_MARGIN, DOCK_SIDE_MARGIN, Look, LookMotion,
-};
+use porcelain_ui::theme::{Appearance, DOCK_HEIGHT, DOCK_MARGIN, Look, LookMotion, MENU_GAP};
 use porcelain_ui::{config, niri, settings};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, FrameCallbackData};
 use smithay_client_toolkit::dispatch2::Dispatch2;
+use smithay_client_toolkit::error::GlobalError;
+use smithay_client_toolkit::globals::ProvidesBoundGlobal;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::keyboard::{
+    KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers,
+};
 use smithay_client_toolkit::seat::pointer::{
     BTN_LEFT, CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
 };
@@ -26,11 +29,13 @@ use smithay_client_toolkit::shell::wlr_layer::{
     Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
     LayerSurfaceConfigure,
 };
+use smithay_client_toolkit::shell::xdg::XdgPositioner;
+use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
-use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_surface};
+use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
 use wayland_client::{Connection, Proxy, QueueHandle};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
@@ -38,9 +43,11 @@ use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1:
 };
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
+use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_wm_base};
 
 use crate::apps::{self, App as DesktopApp};
-use crate::dock::{self, DockView, Model, Target as DockTarget, tile_id};
+use crate::dock::{self, DockView, Model, SEARCH_X, Target as DockTarget, tile_id};
+use crate::search::{self, PANEL_WIDTH, Search};
 
 /// The layer-shell namespace; niri's layer-rule matches it to blur behind the dock.
 pub const NAMESPACE: &str = "porcelain-dock";
@@ -50,8 +57,33 @@ const SLIDE_FRAME: Duration = Duration::from_millis(16);
 
 pub const EDGE_NAMESPACE: &str = "porcelain-dock-edge";
 
-/// The app search the launcher button and the search field open.
-const APP_SEARCH: &str = "fuzzel";
+/// Open search: the results panel, an xdg_popup of one dock's layer surface, above its field.
+struct OpenSearch {
+    /// The dock it belongs to, by output.
+    output: wl_output::WlOutput,
+    /// Created once the dock has the keyboard (with that serial, for the grab).
+    popup: Option<Popup>,
+    viewport: Option<WpViewport>,
+    target: Option<Target>,
+    view: Search,
+    /// Logical size, as last requested.
+    size: (u32, u32),
+    scale120: u32,
+    configured: bool,
+    frame_pending: bool,
+    dirty: bool,
+    reposition_token: u32,
+}
+
+impl OpenSearch {
+    fn scale(&self) -> f64 {
+        f64::from(self.scale120) / 120.
+    }
+
+    fn physical(&self, logical: u32) -> i32 {
+        ((u64::from(logical) * u64::from(self.scale120) + 60) / 120) as i32
+    }
+}
 
 struct Edge {
     layer: LayerSurface,
@@ -65,8 +97,10 @@ struct Dock {
     layer: LayerSurface,
     viewport: Option<WpViewport>,
     fractional: Option<WpFractionalScaleV1>,
-    /// Logical width from the compositor; 0 until the first configure.
+    /// Logical width, as last asked of the compositor.
     width: u32,
+    /// The compositor has configured it (it may be drawn).
+    configured: bool,
     scale120: u32,
     target: Option<Target>,
     view: DockView,
@@ -104,6 +138,10 @@ pub struct App {
     gpu: Gpu,
     docks: Vec<Dock>,
     pointer: Option<ThemedPointer>,
+    seat: Option<wl_seat::WlSeat>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    xdg_shell: WmBase,
+    search: Option<OpenSearch>,
     handle: LoopHandle<'static, App>,
     hide_timer: Option<RegistrationToken>,
     /// Drives auto-hide slides; frame callbacks stop once a surface is off screen.
@@ -141,6 +179,7 @@ impl App {
         let shm = Shm::bind(globals, qh)?;
         let fractional_manager = globals.bind(qh, 1..=1, Ignore).ok();
         let viewporter = globals.bind(qh, 1..=1, Ignore).ok();
+        let xdg_shell = WmBase(globals.bind(qh, 1..=6, Ignore)?);
         let gpu = Gpu::new(&conn)?;
         let appearance = settings::load();
         let pinned = load_pinned();
@@ -159,6 +198,10 @@ impl App {
             gpu,
             docks: Vec::new(),
             pointer: None,
+            seat: None,
+            keyboard: None,
+            xdg_shell,
+            search: None,
             handle,
             hide_timer: None,
             slide_timer: None,
@@ -170,6 +213,7 @@ impl App {
             unknown: HashSet::new(),
             model: Model {
                 look: Look::of(appearance),
+                reduce_motion: appearance.reduce_motion,
                 logo: logo_path(),
                 ..Model::default()
             },
@@ -237,6 +281,7 @@ impl App {
         if appearance != self.appearance {
             self.appearance = appearance;
             self.look.set(appearance, Instant::now());
+            self.model.reduce_motion = appearance.reduce_motion;
             for dock in &mut self.docks {
                 dock.view.invalidate();
                 dock.autohide.set_reduce_motion(appearance.reduce_motion);
@@ -274,14 +319,13 @@ impl App {
             Some(NAMESPACE),
             Some(&output),
         );
-        layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-        layer.set_size(0, DOCK_HEIGHT);
-        layer.set_margin(
-            0,
-            DOCK_SIDE_MARGIN as i32,
-            DOCK_MARGIN as i32,
-            DOCK_SIDE_MARGIN as i32,
-        );
+        // Centered at the bottom, as wide as what it holds (niri blurs the whole surface, so
+        // the surface is the dock's own shape). `draw` keeps the width up to date.
+        let mut view = DockView::default();
+        let width = view.width(&self.model, Instant::now()).ceil() as u32;
+        layer.set_anchor(Anchor::BOTTOM);
+        layer.set_size(width, DOCK_HEIGHT);
+        layer.set_margin(0, 0, DOCK_MARGIN as i32, 0);
         layer.set_exclusive_zone(DOCK_HEIGHT as i32);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.commit();
@@ -302,10 +346,11 @@ impl App {
             layer,
             viewport,
             fractional,
-            width: 0,
+            width,
+            configured: false,
             scale120,
             target: None,
-            view: DockView::default(),
+            view,
             frame_pending: false,
             dirty: true,
             autohide,
@@ -393,7 +438,7 @@ impl App {
             },
         }
         let target = edge.target.as_ref().expect("created above");
-        if let Err(err) = self.gpu.present(target, [0.; 4], &[], &[]) {
+        if let Err(err) = self.gpu.present(target, [0.; 4], &[], None, &[]) {
             log::error!("can't draw the dock's edge: {err:#}");
         }
     }
@@ -443,8 +488,18 @@ impl App {
     /// Draws a dock now, unless a frame is pending (then its frame callback draws it).
     fn draw(&mut self, index: usize) {
         let dock = &mut self.docks[index];
-        if dock.width == 0 || dock.frame_pending || !dock.dirty {
+        if !dock.configured || dock.frame_pending || !dock.dirty {
             return;
+        }
+        let now = Instant::now();
+        self.model.look = self.look.look(now);
+        // The dock hugs its contents: as icons grow in or narrow away, so does the surface.
+        let mut moved = false;
+        let want = dock.view.width(&self.model, now).ceil() as u32;
+        if want != dock.width {
+            moved = true;
+            dock.width = want;
+            dock.layer.set_size(want, DOCK_HEIGHT);
         }
         let (width, height) = (dock.physical(dock.width), dock.physical(DOCK_HEIGHT));
         if width <= 0 || height <= 0 {
@@ -462,14 +517,11 @@ impl App {
             },
         }
         dock.dirty = false;
-        let now = Instant::now();
-        self.model.look = self.look.look(now);
         let look_moving = self.look.animating(now);
 
         // Auto-hide: give up the reserved space for a maximized window, and slide off the
         // bottom edge.
         let exclusive = dock.autohide.exclusive();
-        let mut moved = false;
         if exclusive != dock.exclusive {
             moved = true;
             dock.exclusive = exclusive;
@@ -481,8 +533,7 @@ impl App {
         if margin != dock.margin {
             moved = true;
             dock.margin = margin;
-            dock.layer
-                .set_margin(0, DOCK_SIDE_MARGIN as i32, margin, DOCK_SIDE_MARGIN as i32);
+            dock.layer.set_margin(0, 0, margin, 0);
         }
         let sliding = dock.autohide.animating(now);
         dock.slide_settled = !sliding;
@@ -500,7 +551,7 @@ impl App {
         let target = dock.target.as_ref().expect("created above");
         let result = dock
             .view
-            .render(&self.gpu, target, &self.model, scale, |animating| {
+            .render(&self.gpu, target, &self.model, scale, now, |animating| {
                 match &viewport {
                     Some(viewport) => viewport.set_destination(logical.0, logical.1),
                     None => surface.set_buffer_scale((scale.round() as i32).max(1)),
@@ -562,9 +613,8 @@ impl App {
     /// A click on the launcher, the search field or a tile.
     fn clicked(&mut self, index: usize, target: DockTarget) {
         match target {
-            DockTarget::Launcher | DockTarget::Search => {
-                niri::spawn_command(vec![APP_SEARCH.to_owned()]);
-            }
+            // Opened on the press (see `pointer_event`).
+            DockTarget::Launcher | DockTarget::Search => {}
             DockTarget::Tile(id) => {
                 let Some(tile) = self.model.tiles.iter().find(|t| tile_id(&t.key) == id) else {
                     return;
@@ -595,6 +645,284 @@ impl App {
         }
     }
 
+    /// Super+D (`porcelain-dock --search`): opens search on the focused output's dock, or
+    /// closes it.
+    pub fn toggle_search(&mut self) {
+        if self.search.is_some() {
+            self.close_search();
+            return;
+        }
+        let focused = self
+            .niri
+            .workspaces
+            .iter()
+            .find(|w| w.is_focused)
+            .and_then(|w| w.output.clone());
+        let index = self
+            .docks
+            .iter()
+            .position(|d| d.output_name.is_some() && d.output_name == focused)
+            .unwrap_or(0);
+        if index < self.docks.len() {
+            self.open_search(index, None);
+        }
+    }
+
+    /// Opens search on a dock: the field takes the keyboard and the panel opens above it.
+    /// `serial` is the click's, for the popup's grab (a click elsewhere then closes search);
+    /// without one (the shortcut), the panel opens when the keyboard arrives, with its serial.
+    fn open_search(&mut self, index: usize, serial: Option<u32>) {
+        self.close_search();
+        let dock = &mut self.docks[index];
+        dock.layer
+            .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        dock.layer.commit();
+        dock.autohide.set_held(true, Instant::now());
+        let view = Search::new(&self.apps);
+        let height = view.target_height() as u32;
+        self.search = Some(OpenSearch {
+            output: dock.output.clone(),
+            popup: None,
+            viewport: None,
+            target: None,
+            view,
+            size: (PANEL_WIDTH as u32, height),
+            scale120: dock.scale120,
+            configured: false,
+            frame_pending: false,
+            dirty: true,
+            reposition_token: 0,
+        });
+        self.model.query = Some(String::new());
+        if let Some(serial) = serial {
+            self.show_panel(index, serial);
+        }
+        self.docks[index].dirty = true;
+        self.draw(index);
+        self.slide_soon();
+    }
+
+    /// Creates the results panel's popup, grabbing with `serial`.
+    fn show_panel(&mut self, index: usize, serial: u32) {
+        let Some(seat) = self.seat.clone() else {
+            return;
+        };
+        let Some(open) = &mut self.search else {
+            return;
+        };
+        if open.popup.is_some() {
+            return;
+        }
+        let positioner = match panel_positioner(&self.xdg_shell, open.size) {
+            Ok(positioner) => positioner,
+            Err(err) => {
+                log::error!("can't open search: {err:#}");
+                return;
+            }
+        };
+        let surface = self.compositor.create_surface(&self.qh);
+        let popup = match Popup::from_surface(None, &positioner, &self.qh, surface, &self.xdg_shell)
+        {
+            Ok(popup) => popup,
+            Err(err) => {
+                log::error!("can't open search: {err}");
+                return;
+            }
+        };
+        self.docks[index].layer.get_popup(popup.xdg_popup());
+        popup.xdg_popup().grab(&seat, serial);
+        open.viewport = self
+            .viewporter
+            .as_ref()
+            .map(|v| v.get_viewport(popup.wl_surface(), &self.qh, Ignore));
+        popup.wl_surface().commit();
+        open.popup = Some(popup);
+    }
+
+    fn close_search(&mut self) {
+        let Some(mut open) = self.search.take() else {
+            return;
+        };
+        open.view.release_textures(&self.gpu);
+        if let Some(target) = open.target.take() {
+            self.gpu.destroy_target(target);
+        }
+        if let Some(viewport) = open.viewport.take() {
+            viewport.destroy();
+        }
+        // Dropping the popup destroys it and its surface.
+        drop(open.popup.take());
+        self.model.query = None;
+        if let Some(i) = self.docks.iter().position(|d| d.output == open.output) {
+            let dock = &mut self.docks[i];
+            dock.layer
+                .set_keyboard_interactivity(KeyboardInteractivity::None);
+            dock.layer.commit();
+            dock.autohide.set_held(false, Instant::now());
+            dock.dirty = true;
+            self.draw(i);
+            self.schedule_hide();
+            self.slide_soon();
+        }
+    }
+
+    /// A key while search is open.
+    fn search_key(&mut self, event: &KeyEvent) {
+        let Some(open) = &mut self.search else {
+            return;
+        };
+        let key = match event.keysym {
+            Keysym::Escape => search::Key::Escape,
+            Keysym::Return | Keysym::KP_Enter => search::Key::Enter,
+            Keysym::BackSpace => search::Key::Backspace,
+            Keysym::Up | Keysym::KP_Up => search::Key::Up,
+            Keysym::Down | Keysym::KP_Down | Keysym::Tab => search::Key::Down,
+            _ => match event.utf8.as_deref() {
+                Some(text) if text.chars().any(|c| !c.is_control()) => {
+                    search::Key::Text(text.chars().filter(|c| !c.is_control()).collect())
+                }
+                _ => return,
+            },
+        };
+        let mut query = open.view.query().to_owned();
+        match key {
+            search::Key::Escape => return self.close_search(),
+            search::Key::Enter => return self.launch_selected(),
+            search::Key::Up => {
+                if open.view.step(-1) {
+                    open.dirty = true;
+                    self.draw_search();
+                }
+                return;
+            }
+            search::Key::Down => {
+                if open.view.step(1) {
+                    open.dirty = true;
+                    self.draw_search();
+                }
+                return;
+            }
+            search::Key::Backspace => {
+                if query.pop().is_none() {
+                    return;
+                }
+            }
+            search::Key::Text(text) => query.push_str(&text),
+        }
+        let now = Instant::now();
+        open.view.set_query(
+            &self.apps,
+            query.clone(),
+            self.appearance.reduce_motion,
+            now,
+        );
+        open.dirty = true;
+        self.model.query = Some(query);
+        let output = open.output.clone();
+        self.draw_search();
+        if let Some(i) = self.docks.iter().position(|d| d.output == output) {
+            self.docks[i].dirty = true;
+            self.draw(i);
+        }
+    }
+
+    /// Opens the selected app (or focuses it, if it's open) and closes search.
+    fn launch_selected(&mut self) {
+        let Some(entry) = self
+            .search
+            .as_ref()
+            .and_then(|o| o.view.selected_entry().cloned())
+        else {
+            return;
+        };
+        self.close_search();
+        let running = self
+            .model
+            .tiles
+            .iter()
+            .find(|t| t.key == entry.id && !t.windows.is_empty());
+        match running {
+            Some(tile) => niri::focus_window(tile.windows[0]),
+            None if !entry.exec.is_empty() => niri::spawn_command(entry.exec),
+            None => {}
+        }
+    }
+
+    /// Draws the results panel, resizing its popup as its height eases.
+    fn draw_search(&mut self) {
+        let Some(open) = &mut self.search else {
+            return;
+        };
+        let Some(popup) = &open.popup else {
+            return;
+        };
+        if !open.configured || open.frame_pending || !open.dirty {
+            return;
+        }
+        let now = Instant::now();
+        // The panel grows upward from the dock, so its size goes through the compositor (a
+        // reposition) and is drawn at the new size once configured.
+        let height = open.view.height(now).max(1.) as u32;
+        if height != open.size.1 {
+            open.size.1 = height;
+            match panel_positioner(&self.xdg_shell, open.size) {
+                Ok(positioner) => {
+                    open.reposition_token += 1;
+                    popup.reposition(&positioner, open.reposition_token);
+                }
+                Err(err) => log::warn!("can't resize search: {err:#}"),
+            }
+            return;
+        }
+        let (width, height) = (open.physical(open.size.0), open.physical(open.size.1));
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let surface = popup.wl_surface().clone();
+        let xdg_surface = popup.xdg_surface().clone();
+        match &mut open.target {
+            Some(target) => self.gpu.resize(target, width, height),
+            None => match self.gpu.create_target(&surface, width, height) {
+                Ok(target) => open.target = Some(target),
+                Err(err) => {
+                    log::error!("can't draw search: {err:#}");
+                    return;
+                }
+            },
+        }
+        open.dirty = false;
+        self.model.look = self.look.look(now);
+        let look_moving = self.look.animating(now);
+        let scale = open.scale();
+        let logical = (open.size.0 as i32, open.size.1 as i32);
+        let viewport = open.viewport.clone();
+        let qh = self.qh.clone();
+        let mut wants_frame = false;
+        let target = open.target.as_ref().expect("created above");
+        let result = open.view.render(
+            &self.gpu,
+            target,
+            &self.model.look,
+            scale,
+            now,
+            |animating| {
+                match &viewport {
+                    Some(viewport) => viewport.set_destination(logical.0, logical.1),
+                    None => surface.set_buffer_scale((scale.round() as i32).max(1)),
+                }
+                xdg_surface.set_window_geometry(0, 0, logical.0, logical.1);
+                if animating || look_moving {
+                    surface.frame(&qh, FrameCallbackData(surface.clone()));
+                    wants_frame = true;
+                }
+            },
+        );
+        open.frame_pending = wants_frame;
+        if let Err(err) = result {
+            log::error!("can't draw search: {err:#}");
+        }
+    }
+
     fn pointer_event(&mut self, event: &PointerEvent) {
         if let Some(index) = self.docks.iter().position(|d| {
             d.edge
@@ -604,6 +932,42 @@ impl App {
             match event.kind {
                 PointerEventKind::Enter { .. } => self.set_inside(index, true),
                 PointerEventKind::Leave { .. } => self.set_inside(index, false),
+                _ => {}
+            }
+            return;
+        }
+        if let Some(open) = &mut self.search
+            && open
+                .popup
+                .as_ref()
+                .is_some_and(|p| p.wl_surface() == &event.surface)
+        {
+            let scale = open.scale();
+            let (x, y) = (event.position.0 * scale, event.position.1 * scale);
+            match event.kind {
+                PointerEventKind::Enter { .. } => {
+                    if let Some(pointer) = &self.pointer {
+                        let _ = pointer.set_cursor(&self.conn, CursorIcon::Default);
+                    }
+                    if open.view.pointer_at(x, y) {
+                        open.dirty = true;
+                        self.draw_search();
+                    }
+                }
+                PointerEventKind::Motion { .. } => {
+                    if open.view.pointer_at(x, y) {
+                        open.dirty = true;
+                        self.draw_search();
+                    }
+                }
+                PointerEventKind::Press {
+                    button: BTN_LEFT, ..
+                } => {
+                    if let Some(row) = open.view.row_at(x, y) {
+                        open.view.selected = row;
+                        self.launch_selected();
+                    }
+                }
                 _ => {}
             }
             return;
@@ -627,8 +991,23 @@ impl App {
                 self.docks[index].view.pointer_left()
             }
             PointerEventKind::Press {
-                button: BTN_LEFT, ..
-            } => self.docks[index].view.press(),
+                button: BTN_LEFT,
+                serial,
+                ..
+            } => match self.docks[index].view.target_at(x, y) {
+                // Search opens on the press, like a menu (the press's serial grabs the popup).
+                Some(DockTarget::Launcher) if self.search.is_some() => {
+                    self.close_search();
+                    false
+                }
+                Some(DockTarget::Launcher | DockTarget::Search) => {
+                    if self.search.is_none() {
+                        self.open_search(index, Some(serial));
+                    }
+                    false
+                }
+                _ => self.docks[index].view.press(),
+            },
             PointerEventKind::Release {
                 button: BTN_LEFT, ..
             } => {
@@ -689,6 +1068,19 @@ impl CompositorHandler for App {
         surface: &wl_surface::WlSurface,
         _time: u32,
     ) {
+        if let Some(open) = &mut self.search
+            && open
+                .popup
+                .as_ref()
+                .is_some_and(|p| p.wl_surface() == surface)
+        {
+            open.frame_pending = false;
+            if open.view.animating(Instant::now()) || self.look.animating(Instant::now()) {
+                open.dirty = true;
+            }
+            self.draw_search();
+            return;
+        }
         if let Some(i) = self.dock_index(surface) {
             let dock = &mut self.docks[i];
             dock.frame_pending = false;
@@ -792,14 +1184,7 @@ impl LayerShellHandler for App {
             return;
         };
         let dock = &mut self.docks[i];
-        let width = configure.new_size.0;
-        if width == 0 {
-            return;
-        }
-        if dock.width != width {
-            dock.width = width;
-            dock.view.invalidate();
-        }
+        dock.configured = true;
         dock.dirty = true;
         dock.frame_pending = false;
         self.draw(i);
@@ -811,7 +1196,9 @@ impl SeatHandler for App {
         &mut self.seat_state
     }
 
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.seat.get_or_insert(seat);
+    }
 
     fn new_capability(
         &mut self,
@@ -820,6 +1207,20 @@ impl SeatHandler for App {
         seat: wl_seat::WlSeat,
         capability: Capability,
     ) {
+        self.seat.get_or_insert(seat.clone());
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            // Held keys repeat (Backspace, the arrows) at the compositor's rate.
+            match self.seat_state.get_keyboard_with_repeat(
+                qh,
+                &seat,
+                None,
+                self.handle.clone(),
+                Box::new(|app: &mut App, _, event| app.search_key(&event)),
+            ) {
+                Ok(keyboard) => self.keyboard = Some(keyboard),
+                Err(err) => log::warn!("no keyboard: {err}"),
+            }
+        }
         if capability == Capability::Pointer && self.pointer.is_none() {
             let surface = self.compositor.create_surface(qh);
             match self.seat_state.get_pointer_with_theme::<Self, ()>(
@@ -846,6 +1247,11 @@ impl SeatHandler for App {
             && let Some(pointer) = self.pointer.take()
         {
             pointer.pointer().release();
+        }
+        if capability == Capability::Keyboard
+            && let Some(keyboard) = self.keyboard.take()
+        {
+            keyboard.release();
         }
     }
 
@@ -934,6 +1340,158 @@ impl Dispatch2<WpFractionalScaleV1, App> for ScaleData {
     ) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
             app.set_fractional_scale(&self.0, scale);
+        }
+    }
+}
+
+/// Places the results panel above the search field: its left edge 6 px left of the field's,
+/// `MENU_GAP` above the dock, growing upward.
+fn panel_positioner(xdg_shell: &WmBase, size: (u32, u32)) -> anyhow::Result<XdgPositioner> {
+    let positioner = XdgPositioner::new(xdg_shell)?;
+    positioner.set_size(size.0 as i32, size.1.max(1) as i32);
+    positioner.set_anchor_rect((SEARCH_X - 6.) as i32, 0, 1, 1);
+    positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+    positioner.set_gravity(xdg_positioner::Gravity::TopRight);
+    positioner.set_offset(0, -(MENU_GAP as i32));
+    positioner.set_constraint_adjustment(
+        xdg_positioner::ConstraintAdjustment::SlideX | xdg_positioner::ConstraintAdjustment::SlideY,
+    );
+    Ok(positioner)
+}
+
+impl KeyboardHandler for App {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        surface: &wl_surface::WlSurface,
+        serial: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+        // Search opened by the shortcut: the dock has the keyboard now; open the panel with
+        // this serial for its grab.
+        if let Some(i) = self.dock_index(surface)
+            && self
+                .search
+                .as_ref()
+                .is_some_and(|o| o.popup.is_none() && o.output == self.docks[i].output)
+        {
+            self.show_panel(i, serial);
+        }
+    }
+
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+    }
+
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        self.search_key(&event);
+    }
+
+    fn repeat_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+    }
+}
+
+impl PopupHandler for App {
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        popup: &Popup,
+        config: PopupConfigure,
+    ) {
+        let Some(open) = &mut self.search else {
+            return;
+        };
+        if open.popup.as_ref() != Some(popup) {
+            return;
+        }
+        if config.width > 0 && config.height > 0 {
+            open.size = (config.width as u32, config.height as u32);
+        }
+        open.configured = true;
+        open.dirty = true;
+        // A configure needs a new frame even if one is pending.
+        open.frame_pending = false;
+        self.draw_search();
+    }
+
+    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        // A click elsewhere: search closes.
+        if self
+            .search
+            .as_ref()
+            .is_some_and(|o| o.popup.as_ref() == Some(popup))
+        {
+            self.close_search();
+        }
+    }
+}
+
+/// xdg-shell, for the search panel's popup (the dock has no windows).
+pub struct WmBase(xdg_wm_base::XdgWmBase);
+
+impl<const V: u32> ProvidesBoundGlobal<xdg_wm_base::XdgWmBase, V> for WmBase {
+    fn bound_global(&self) -> Result<xdg_wm_base::XdgWmBase, GlobalError> {
+        Ok(self.0.clone())
+    }
+}
+
+impl Dispatch2<xdg_wm_base::XdgWmBase, App> for Ignore {
+    fn event(
+        &self,
+        _: &mut App,
+        wm_base: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
         }
     }
 }

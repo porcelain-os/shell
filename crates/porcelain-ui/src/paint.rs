@@ -34,7 +34,14 @@ fn font(size: f64, scale: f64, medium: bool) -> FontDescription {
     font
 }
 
-fn layout(cr: &Context, text: &str, size: f64, scale: f64, medium: bool) -> pango::Layout {
+fn layout(
+    cr: &Context,
+    text: &str,
+    size: f64,
+    scale: f64,
+    medium: bool,
+    letter_spacing: f64,
+) -> pango::Layout {
     let layout = pangocairo::functions::create_layout(cr);
     layout.context().set_round_glyph_positions(false);
     layout.set_single_paragraph_mode(true);
@@ -42,6 +49,11 @@ fn layout(cr: &Context, text: &str, size: f64, scale: f64, medium: bool) -> pang
     // Tabular digits, so the clock doesn't shift sideways as the minutes change.
     let attributes = pango::AttrList::new();
     attributes.insert(pango::AttrFontFeatures::new("tnum"));
+    if letter_spacing != 0. {
+        attributes.insert(pango::AttrInt::new_letter_spacing(
+            (letter_spacing * scale * f64::from(pango::SCALE)).round() as i32,
+        ));
+    }
     layout.set_attributes(Some(&attributes));
     layout.set_text(text);
     layout
@@ -63,6 +75,8 @@ pub struct TextStyle {
     pub medium: bool,
     /// Cut off with an ellipsis past this many logical pixels.
     pub max_width: Option<f64>,
+    /// Extra space between letters, in logical pixels (small capitals labels).
+    pub letter_spacing: f64,
 }
 
 /// Draws a single line of text in the interface font.
@@ -77,10 +91,10 @@ pub fn text(
     let cr = Context::new(&probe)?;
 
     // Center on the digits so every text on the bar shares one optical middle.
-    let reference = layout(&cr, "0123456789", size, scale, style.medium);
+    let reference = layout(&cr, "0123456789", size, scale, style.medium, 0.);
     let (ink, _) = reference.pixel_extents();
 
-    let layout = layout(&cr, text, size, scale, style.medium);
+    let layout = layout(&cr, text, size, scale, style.medium, style.letter_spacing);
     if let Some(max) = style.max_width {
         layout.set_width(px(max, scale) * pango::SCALE);
         layout.set_ellipsize(pango::EllipsizeMode::End);
@@ -865,8 +879,8 @@ mod tests {
     #[test]
     fn long_text_is_cut_off() {
         let style = TextStyle {
-            medium: false,
             max_width: Some(100.),
+            ..TextStyle::default()
         };
         let long = "A very long network name that won't fit in the menu";
         let cut = text(long, 14., 1., Color::hex(0), style).unwrap();

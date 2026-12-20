@@ -225,6 +225,14 @@ impl App {
         match message {
             Message::Niri(state) => {
                 self.model.workspaces = state.workspaces.clone();
+                let mut occupied: Vec<u64> = state
+                    .windows
+                    .iter()
+                    .filter_map(|w| w.workspace_id)
+                    .collect();
+                occupied.sort_unstable();
+                occupied.dedup();
+                self.model.occupied = occupied;
                 self.set_niri(state);
             }
             Message::Network(network) => self.model.network = network,
@@ -353,7 +361,7 @@ impl App {
             },
         }
         let target = edge.target.as_ref().expect("created above");
-        if let Err(err) = self.gpu.present(target, [0.; 4], &[], &[]) {
+        if let Err(err) = self.gpu.present(target, [0.; 4], &[], None, &[]) {
             log::error!("can't draw the bar's edge: {err:#}");
         }
     }

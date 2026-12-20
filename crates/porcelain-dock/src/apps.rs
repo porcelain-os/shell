@@ -17,6 +17,8 @@ pub struct App {
     pub exec: Vec<String>,
     pub icon: Option<String>,
     pub wm_class: Option<String>,
+    /// Other words search finds it by: its Keywords and GenericName, lower case.
+    pub keywords: Vec<String>,
 }
 
 impl App {
@@ -150,6 +152,19 @@ pub fn parse(id: &str, text: &str) -> Option<App> {
         exec,
         icon: fields.get("Icon").map(|s| (*s).to_owned()),
         wm_class: fields.get("StartupWMClass").map(|s| (*s).to_owned()),
+        keywords: fields
+            .get("Keywords")
+            .into_iter()
+            .flat_map(|k| k.split(';'))
+            .chain(
+                fields
+                    .get("GenericName")
+                    .into_iter()
+                    .flat_map(|g| g.split(' ')),
+            )
+            .map(|w| w.trim().to_lowercase())
+            .filter(|w| !w.is_empty())
+            .collect(),
     })
 }
 

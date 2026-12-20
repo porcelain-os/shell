@@ -5,6 +5,7 @@
 pub mod autohide;
 pub mod canvas;
 pub mod config;
+pub mod liquid;
 pub mod motion;
 pub mod niri;
 pub mod paint;

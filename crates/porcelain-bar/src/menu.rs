@@ -492,6 +492,7 @@ impl MenuView {
             target,
             [0.; 4],
             &laid.placed,
+            None,
             animating,
             before_present,
         )
@@ -872,6 +873,7 @@ fn layout(
         style: TextStyle {
             medium,
             max_width: max,
+            ..TextStyle::default()
         },
     };
     let icon = |icon: Icon, color: Color| Piece::Icon {
