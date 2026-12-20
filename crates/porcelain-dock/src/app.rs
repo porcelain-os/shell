@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{LoopHandle, RegistrationToken};
@@ -45,6 +45,9 @@ use crate::dock::{self, DockView, Model, Target as DockTarget, tile_id};
 /// The layer-shell namespace; niri's layer-rule matches it to blur behind the dock.
 pub const NAMESPACE: &str = "porcelain-dock";
 /// The invisible strip at the bottom edge that brings a hidden dock back.
+/// How often a slide is drawn: about once a frame at 60 Hz.
+const SLIDE_FRAME: Duration = Duration::from_millis(16);
+
 pub const EDGE_NAMESPACE: &str = "porcelain-dock-edge";
 
 /// The app search the launcher button and the search field open.
@@ -72,6 +75,8 @@ struct Dock {
     autohide: AutoHide,
     edge: Option<Edge>,
     exclusive: bool,
+    /// The last frame showed the slide's end (or no slide).
+    slide_settled: bool,
     margin: i32,
 }
 
@@ -101,6 +106,8 @@ pub struct App {
     pointer: Option<ThemedPointer>,
     handle: LoopHandle<'static, App>,
     hide_timer: Option<RegistrationToken>,
+    /// Drives auto-hide slides; frame callbacks stop once a surface is off screen.
+    slide_timer: Option<RegistrationToken>,
     appearance: Appearance,
     look: LookMotion,
     niri: niri::State,
@@ -154,6 +161,7 @@ impl App {
             pointer: None,
             handle,
             hide_timer: None,
+            slide_timer: None,
             appearance,
             look: LookMotion::new(appearance),
             niri: niri::State::default(),
@@ -209,6 +217,7 @@ impl App {
             }
         }
         self.schedule_hide();
+        self.slide_soon();
     }
 
     /// The settings file changed: the pinned apps may have.
@@ -302,6 +311,7 @@ impl App {
             autohide,
             edge: None,
             exclusive: true,
+            slide_settled: true,
             margin: DOCK_MARGIN as i32,
         });
         let index = self.docks.len() - 1;
@@ -395,6 +405,7 @@ impl App {
         self.docks[index].dirty = true;
         self.draw(index);
         self.schedule_hide();
+        self.slide_soon();
     }
 
     fn schedule_hide(&mut self) {
@@ -421,6 +432,7 @@ impl App {
                     }
                 }
                 app.schedule_hide();
+                app.slide_soon();
                 TimeoutAction::Drop
             }) {
             Ok(token) => self.hide_timer = Some(token),
@@ -457,7 +469,9 @@ impl App {
         // Auto-hide: give up the reserved space for a maximized window, and slide off the
         // bottom edge.
         let exclusive = dock.autohide.exclusive();
+        let mut moved = false;
         if exclusive != dock.exclusive {
+            moved = true;
             dock.exclusive = exclusive;
             dock.layer
                 .set_exclusive_zone(if exclusive { DOCK_HEIGHT as i32 } else { 0 });
@@ -465,11 +479,18 @@ impl App {
         let travel = f64::from(DOCK_HEIGHT + DOCK_MARGIN);
         let margin = DOCK_MARGIN as i32 - (dock.autohide.amount(now) * travel).round() as i32;
         if margin != dock.margin {
+            moved = true;
             dock.margin = margin;
             dock.layer
                 .set_margin(0, DOCK_SIDE_MARGIN as i32, margin, DOCK_SIDE_MARGIN as i32);
         }
         let sliding = dock.autohide.animating(now);
+        dock.slide_settled = !sliding;
+        // The new zone and margin only reach niri with a commit, and an unchanged frame isn't
+        // presented: draw this one in full so it is.
+        if moved || sliding {
+            dock.view.invalidate();
+        }
 
         let scale = dock.scale();
         let logical = (dock.width as i32, DOCK_HEIGHT as i32);
@@ -484,7 +505,7 @@ impl App {
                     Some(viewport) => viewport.set_destination(logical.0, logical.1),
                     None => surface.set_buffer_scale((scale.round() as i32).max(1)),
                 }
-                if animating || look_moving || sliding {
+                if animating || look_moving {
                     surface.frame(&qh, FrameCallbackData(surface.clone()));
                     wants_frame = true;
                 }
@@ -492,6 +513,35 @@ impl App {
         dock.frame_pending = wants_frame;
         if let Err(err) = result {
             log::error!("can't draw the dock: {err:#}");
+        }
+        if sliding {
+            self.slide_soon();
+        }
+    }
+
+    /// Draws the next step of every auto-hide slide in about a frame's time. A timer, not frame
+    /// callbacks: niri sends none to a surface that is off screen, so a hidden dock could
+    /// never start sliding back. It runs only while something slides.
+    fn slide_soon(&mut self) {
+        if self.slide_timer.is_some() {
+            return;
+        }
+        let timer = Timer::from_duration(SLIDE_FRAME);
+        match self.handle.insert_source(timer, |_, _, app: &mut App| {
+            app.slide_timer = None;
+            let now = Instant::now();
+            for i in 0..app.docks.len() {
+                let d = &mut app.docks[i];
+                if d.autohide.animating(now) || !d.slide_settled {
+                    d.frame_pending = false;
+                    d.dirty = true;
+                    app.draw(i);
+                }
+            }
+            TimeoutAction::Drop
+        }) {
+            Ok(token) => self.slide_timer = Some(token),
+            Err(err) => log::error!("can't set the slide timer: {err}"),
         }
     }
 

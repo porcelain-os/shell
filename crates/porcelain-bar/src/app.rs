@@ -28,7 +28,7 @@ use smithay_client_toolkit::shell::xdg::XdgPositioner;
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
@@ -51,6 +51,9 @@ use porcelain_ui::{niri, settings};
 /// The layer-shell namespace; niri's layer-rule matches it to blur the bar's background.
 pub const NAMESPACE: &str = "porcelain-bar";
 /// The invisible strip at the top edge that brings a hidden bar back (no blur, no rule).
+/// How often a slide is drawn: about once a frame at 60 Hz.
+const SLIDE_FRAME: Duration = Duration::from_millis(16);
+
 pub const EDGE_NAMESPACE: &str = "porcelain-bar-edge";
 
 /// An invisible strip along the screen's top edge, while a maximized window hides the bar:
@@ -82,6 +85,8 @@ struct Bar {
     edge: Option<Edge>,
     /// The exclusive zone and top margin last set on the layer surface.
     exclusive: bool,
+    /// The last frame showed the slide's end (or no slide).
+    slide_settled: bool,
     margin: i32,
 }
 
@@ -152,6 +157,8 @@ pub struct App {
     handle: LoopHandle<'static, App>,
     /// The auto-hide timer, while one is set.
     hide_timer: Option<RegistrationToken>,
+    /// Drives auto-hide slides; frame callbacks stop once a surface is off screen.
+    slide_timer: Option<RegistrationToken>,
     /// niri's workspaces and windows, for auto-hide.
     niri: niri::State,
     pub model: Model,
@@ -199,6 +206,7 @@ impl App {
             sound,
             handle,
             hide_timer: None,
+            slide_timer: None,
             niri: niri::State::default(),
             model: Model {
                 date,
@@ -284,6 +292,7 @@ impl App {
             }
         }
         self.schedule_hide();
+        self.slide_soon();
     }
 
     /// Creates or removes a bar's edge strip, as its auto-hide wants.
@@ -356,6 +365,7 @@ impl App {
         self.bars[index].dirty = true;
         self.draw(index);
         self.schedule_hide();
+        self.slide_soon();
     }
 
     /// Sets a timer for the earliest bar that waits to slide away.
@@ -377,6 +387,7 @@ impl App {
                 }
             }
             app.schedule_hide();
+            app.slide_soon();
             TimeoutAction::Drop
         }) {
             Ok(token) => self.hide_timer = Some(token),
@@ -447,6 +458,7 @@ impl App {
             autohide,
             edge: None,
             exclusive: true,
+            slide_settled: true,
             margin: 0,
         });
         let index = self.bars.len() - 1;
@@ -517,17 +529,26 @@ impl App {
         let viewport = bar.viewport.clone();
         // Auto-hide: give up the reserved space for a maximized window, and slide off the top.
         let exclusive = bar.autohide.exclusive();
+        let mut moved = false;
         if exclusive != bar.exclusive {
+            moved = true;
             bar.exclusive = exclusive;
             bar.layer
                 .set_exclusive_zone(if exclusive { BAR_HEIGHT as i32 } else { 0 });
         }
         let margin = -(bar.autohide.amount(now) * f64::from(BAR_HEIGHT)).round() as i32;
         if margin != bar.margin {
+            moved = true;
             bar.margin = margin;
             bar.layer.set_margin(margin, 0, 0, 0);
         }
         let sliding = bar.autohide.animating(now);
+        bar.slide_settled = !sliding;
+        // The new zone and margin only reach niri with a commit, and an unchanged frame isn't
+        // presented: draw this one in full so it is.
+        if moved || sliding {
+            bar.view.invalidate();
+        }
         let qh = self.qh.clone();
         let mut wants_frame = false;
         let target = bar.target.as_ref().expect("created above");
@@ -542,7 +563,7 @@ impl App {
                     Some(viewport) => viewport.set_destination(logical.0, logical.1),
                     None => surface.set_buffer_scale((scale.round() as i32).max(1)),
                 }
-                if animating || look_moving || sliding {
+                if animating || look_moving {
                     surface.frame(&qh, FrameCallbackData(surface.clone()));
                     wants_frame = true;
                 }
@@ -551,6 +572,35 @@ impl App {
         bar.frame_pending = wants_frame;
         if let Err(err) = result {
             log::error!("can't draw the bar: {err:#}");
+        }
+        if sliding {
+            self.slide_soon();
+        }
+    }
+
+    /// Draws the next step of every auto-hide slide in about a frame's time. A timer, not frame
+    /// callbacks: niri sends none to a surface that is off screen, so a hidden bar could
+    /// never start sliding back. It runs only while something slides.
+    fn slide_soon(&mut self) {
+        if self.slide_timer.is_some() {
+            return;
+        }
+        let timer = Timer::from_duration(SLIDE_FRAME);
+        match self.handle.insert_source(timer, |_, _, app: &mut App| {
+            app.slide_timer = None;
+            let now = Instant::now();
+            for i in 0..app.bars.len() {
+                let s = &mut app.bars[i];
+                if s.autohide.animating(now) || !s.slide_settled {
+                    s.frame_pending = false;
+                    s.dirty = true;
+                    app.draw(i);
+                }
+            }
+            TimeoutAction::Drop
+        }) {
+            Ok(token) => self.slide_timer = Some(token),
+            Err(err) => log::error!("can't set the slide timer: {err}"),
         }
     }
 

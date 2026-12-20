@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.4.0
+Version:        0.4.1
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -86,6 +86,10 @@ install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hi
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
 
 %changelog
+* Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.4.1-1
+- The top bar and the dock really slide away for a maximized window, and come
+  back when it's unmaximized or the mouse reaches the edge
+
 * Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.4.0-1
 - The dock: launcher button and search field (app search), pinned and open
   apps with running dots, hover glow, a glow pulse on launch

@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-bar"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -819,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-dock"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-settings"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -849,7 +849,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-ui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "cairo-rs",
