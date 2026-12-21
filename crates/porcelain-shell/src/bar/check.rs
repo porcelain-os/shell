@@ -1,4 +1,4 @@
-//! `porcelain-bar --preview FILE.png [--dark]` in package builds, which leave the preview
+//! `porcelain-shell --preview FILE.png [--dark]` in package builds, which leave the preview
 //! renderer out (it's the `preview` cargo feature). The package's CI check runs it on the
 //! installed RPM, so instead of the full bar it draws a strip with the bar's pieces: the clock
 //! in the interface font, the status icons and the battery percentage in Medium. That proves
@@ -15,7 +15,7 @@ use porcelain_ui::theme::{Appearance, BAR_HEIGHT, CLOCK_FONT_SIZE, ICON_GAP, Loo
 pub fn main(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let path = args
         .next()
-        .context("usage: porcelain-bar --preview FILE.png [--dark]")?;
+        .context("usage: porcelain-shell --preview FILE.png [--dark]")?;
     let dark_mode = args.any(|a| a == "--dark");
     // The solid Reduce-transparency background: a PNG has no blur behind the glass tint.
     let look = Look::of(Appearance {

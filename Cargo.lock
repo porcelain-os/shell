@@ -789,7 +789,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "porcelain-bar"
+name = "porcelain-settings"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "env_logger",
+ "log",
+ "porcelain-ui",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "porcelain-shell"
 version = "0.6.0"
 dependencies = [
  "anyhow",
@@ -807,35 +820,6 @@ dependencies = [
  "smithay-client-toolkit",
  "wayland-client",
  "wayland-protocols",
-]
-
-[[package]]
-name = "porcelain-dock"
-version = "0.6.0"
-dependencies = [
- "anyhow",
- "cairo-rs",
- "calloop",
- "calloop-wayland-source",
- "env_logger",
- "log",
- "porcelain-ui",
- "smithay-client-toolkit",
- "wayland-client",
- "wayland-protocols",
-]
-
-[[package]]
-name = "porcelain-settings"
-version = "0.6.0"
-dependencies = [
- "anyhow",
- "env_logger",
- "log",
- "porcelain-ui",
- "rustix",
- "serde",
- "serde_json",
 ]
 
 [[package]]

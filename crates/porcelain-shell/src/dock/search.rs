@@ -12,7 +12,7 @@ use porcelain_ui::paint::{self, TextStyle, px};
 use porcelain_ui::render::{Gpu, Rect, Target as RenderTarget};
 use porcelain_ui::theme::*;
 
-use crate::apps::{self, App, Picture};
+use crate::dock::apps::{self, App, Picture};
 
 /// The panel's width, and its insets.
 pub const PANEL_WIDTH: f64 = token::search::WIDTH;

@@ -1,4 +1,4 @@
-//! `porcelain-dock --preview FILE.png`: draws the dock with sample apps into a PNG, over the
+//! `porcelain-shell --preview-dock FILE.png`: draws the dock with sample apps into a PNG, over the
 //! desktop background, without a compositor. For reviewing the look; the real dock's glass is
 //! also blurred by niri.
 
@@ -9,8 +9,8 @@ use porcelain_ui::canvas::Size;
 use porcelain_ui::paint::{Icon, px};
 use porcelain_ui::theme::{Appearance, DOCK_HEIGHT, DOCK_MARGIN, Look};
 
-use crate::apps::Picture;
-use crate::dock::{Model, Shown, Target, Tile, layout, tile_id, width as dock_width_for};
+use crate::dock::apps::Picture;
+use crate::dock::view::{Model, Shown, Target, Tile, layout, tile_id, width as dock_width_for};
 
 pub struct Options {
     pub dark: bool,
@@ -45,7 +45,7 @@ pub fn main(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     use anyhow::Context as _;
 
     let path = args.next().context(
-        "usage: porcelain-dock --preview FILE.png [--dark] [--scale N] [--hover] [--grow 0..1] [--search QUERY]",
+        "usage: porcelain-shell --preview-dock FILE.png [--dark] [--scale N] [--hover] [--grow 0..1] [--search QUERY]",
     )?;
     let mut options = Options::default();
     while let Some(arg) = args.next() {
@@ -195,15 +195,15 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             .iter()
             .find(|h| h.target == Target::Tile(terminal))
     {
-        let text = crate::dock::label_text("Terminal", &model.look);
+        let text = crate::dock::view::label_text("Terminal", &model.look);
         let w = px(
-            f64::from(crate::dock::label_width(size_of(&text).width, scale)),
+            f64::from(crate::dock::view::label_width(size_of(&text).width, scale)),
             scale,
         );
-        let h = px(crate::dock::LABEL_HEIGHT, scale);
-        let placed = crate::dock::label_layout("Terminal", &model.look, scale, w, h, size_of);
+        let h = px(crate::dock::view::LABEL_HEIGHT, scale);
+        let placed = crate::dock::view::label_layout("Terminal", &model.look, scale, w, h, size_of);
         let lx = x0 + hit.rect.x + hit.rect.w / 2 - w / 2;
-        let ly = y0 - px(crate::dock::LABEL_GAP, scale) - h;
+        let ly = y0 - px(crate::dock::view::LABEL_GAP, scale) - h;
         for p in &placed {
             let painted = p.piece.paint(scale)?;
             cr.set_source_surface(&painted.image, f64::from(lx + p.x), f64::from(ly + p.y))?;
@@ -212,7 +212,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     }
 
     if let Some(query) = &options.search {
-        let sample = |id: &str, name: &str, icon: &str, words: &[&str]| crate::apps::App {
+        let sample = |id: &str, name: &str, icon: &str, words: &[&str]| crate::dock::apps::App {
             id: id.into(),
             name: name.into(),
             exec: vec![id.into()],
@@ -220,7 +220,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             wm_class: None,
             keywords: words.iter().map(|w| (*w).to_owned()).collect(),
         };
-        let apps: std::collections::HashMap<String, crate::apps::App> = [
+        let apps: std::collections::HashMap<String, crate::dock::apps::App> = [
             sample(
                 "foot",
                 "Terminal",
@@ -243,9 +243,9 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         .into_iter()
         .map(|a| (a.id.clone(), a))
         .collect();
-        let listing = crate::search::Listing::new(&apps, query);
+        let listing = crate::dock::search::Listing::new(&apps, query);
         let panel_h = px(listing.height(), scale);
-        let laid = crate::search::layout(
+        let laid = crate::dock::search::layout(
             &listing,
             &model.look,
             scale,
@@ -256,7 +256,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             |_| 1.,
         );
         // 6 px above the dock, its left edge 6 px left of the search field's.
-        let px0 = x0 + px(crate::dock::SEARCH_X - 6., scale);
+        let px0 = x0 + px(crate::dock::view::SEARCH_X - 6., scale);
         let py0 = y0 - px(porcelain_ui::theme::MENU_GAP, scale) - panel_h;
         for p in &laid.placed {
             let painted = p.piece.paint(scale)?;

@@ -1,6 +1,6 @@
 [package]
-name = "porcelain-bar"
-description = "The Porcelain OS top bar"
+name = "porcelain-shell"
+description = "The Porcelain OS shell: the top bar and the dock"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -25,6 +25,7 @@ wayland-client.workspace = true
 wayland-protocols.workspace = true
 
 [features]
-# `--preview FILE.png`: draws the bar into a PNG without a compositor, for design reviews
-# and the deck. Development builds only; the RPM is built without it.
+# `--preview FILE.png` and `--preview-dock FILE.png`: draw the bar or the dock into a PNG without
+# a compositor, for design reviews and the deck. Development builds only; the RPM is built
+# without it.
 preview = ["porcelain-ui/preview"]

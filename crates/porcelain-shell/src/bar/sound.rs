@@ -19,7 +19,7 @@ use pulse::mainloop::standard::{IterateResult, Mainloop};
 use pulse::proplist::{Proplist, properties};
 use pulse::volume::{ChannelVolumes, Volume};
 
-use crate::Message;
+use crate::bar::Message;
 
 /// The default output.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,7 +139,7 @@ fn follow(
 
     let mut mainloop = Mainloop::new().context("no PulseAudio main loop")?;
     let context = Rc::new(RefCell::new(
-        Context::new_with_proplist(&mainloop, "porcelain-bar", &proplist)
+        Context::new_with_proplist(&mainloop, "porcelain-shell", &proplist)
             .context("no PulseAudio context")?,
     ));
     context
