@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.6.0
+Version:        0.7.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -74,8 +74,7 @@ export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 cargo build --release --frozen --offline
 
 %install
-install -Dpm0755 target/release/porcelain-bar -t %{buildroot}%{_bindir}
-install -Dpm0755 target/release/porcelain-dock -t %{buildroot}%{_bindir}
+install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings -t %{buildroot}%{_bindir}
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
@@ -95,8 +94,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 %files
 %license LICENSE ASSETS-LICENSE.md LICENSES/feather.txt LICENSES/lucide.txt
 %doc README.md
-%{_bindir}/porcelain-bar
-%{_bindir}/porcelain-dock
+%{_bindir}/porcelain-shell
 %{_bindir}/porcelain-settings
 %{_datadir}/porcelain-shell/
 %{_datadir}/applications/porcelain-settings.desktop
@@ -105,6 +103,12 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Mon Dec 21 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.7.0-1
+- The top bar and the dock are one program, porcelain-shell, sharing one
+  Wayland connection, GPU context, niri event stream and settings watcher;
+  porcelain-bar and porcelain-dock are gone (Super+D runs
+  porcelain-shell --search)
+
 * Mon Dec 21 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.6.0-1
 - Every color, size and timing comes from Porcelain's design tokens; a test
   fails on one written into the code
