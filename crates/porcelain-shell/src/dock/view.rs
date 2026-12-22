@@ -15,7 +15,7 @@ use porcelain_ui::paint::{self, Icon, TextStyle, px};
 use porcelain_ui::render::{Gpu, Rect, Target as RenderTarget};
 use porcelain_ui::theme::*;
 
-use crate::apps::{self, App, Picture};
+use crate::dock::apps::{self, App, Picture};
 
 /// A tile in the middle of the dock.
 #[derive(Debug, Clone, PartialEq)]

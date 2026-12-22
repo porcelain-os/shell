@@ -1,0 +1,535 @@
+//! The Wayland side shared by the top bar and the dock: one connection, one GPU, one seat. The
+//! Wayland handlers live here, once, and pass each event to the panel whose surface it's for.
+
+use std::rc::Rc;
+
+use calloop::LoopHandle;
+use porcelain_ui::niri;
+use porcelain_ui::render::Gpu;
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::dispatch2::Dispatch2;
+use smithay_client_toolkit::error::GlobalError;
+use smithay_client_toolkit::globals::ProvidesBoundGlobal;
+use smithay_client_toolkit::output::{OutputHandler, OutputState};
+use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::keyboard::{
+    KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers,
+};
+use smithay_client_toolkit::seat::pointer::{
+    PointerEvent, PointerHandler, ThemeSpec, ThemedPointer,
+};
+use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
+use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shell::wlr_layer::{
+    LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
+};
+use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
+use smithay_client_toolkit::shm::{Shm, ShmHandler};
+use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
+use wayland_client::backend::ObjectId;
+use wayland_client::globals::GlobalList;
+use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
+use wayland_client::{Connection, Proxy, QueueHandle};
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
+    self, WpFractionalScaleV1,
+};
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
+use wayland_protocols::xdg::shell::client::xdg_wm_base;
+
+use crate::{bar, dock};
+
+/// Which panel has the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    Bar,
+    Dock,
+}
+
+pub struct Shell {
+    registry_state: RegistryState,
+    seat_state: SeatState,
+    output_state: OutputState,
+    compositor: CompositorState,
+    shm: Shm,
+    handle: LoopHandle<'static, Shell>,
+    seat: Option<wl_seat::WlSeat>,
+    pointer: Option<Rc<ThemedPointer>>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    keyboard_focus: Option<Focus>,
+    pub bar: bar::Panel,
+    pub dock: dock::Panel,
+}
+
+impl Shell {
+    pub fn new(
+        globals: &GlobalList,
+        qh: &QueueHandle<Self>,
+        conn: Connection,
+        sender: calloop::channel::Sender<bar::Message>,
+        sound: bar::sound::Control,
+        handle: LoopHandle<'static, Self>,
+    ) -> anyhow::Result<Self> {
+        // One EGL display and context for every surface of both panels.
+        let gpu = Rc::new(Gpu::new(&conn)?);
+        let bar = bar::Panel::new(
+            globals,
+            qh,
+            conn.clone(),
+            gpu.clone(),
+            sender,
+            sound,
+            handle.clone(),
+        )?;
+        let dock = dock::Panel::new(globals, qh, conn, gpu, handle.clone())?;
+        Ok(Self {
+            registry_state: RegistryState::new(globals),
+            seat_state: SeatState::new(globals, qh),
+            output_state: OutputState::new(globals, qh),
+            compositor: CompositorState::bind(globals, qh)?,
+            shm: Shm::bind(globals, qh)?,
+            handle,
+            seat: None,
+            pointer: None,
+            keyboard: None,
+            keyboard_focus: None,
+            bar,
+            dock,
+        })
+    }
+
+    /// niri's workspaces or windows changed.
+    pub fn niri_changed(&mut self, state: niri::State) {
+        self.bar.niri_changed(state.clone());
+        self.dock.set_niri(state);
+    }
+
+    /// The settings file changed: the appearance, or the dock's pinned apps.
+    pub fn settings_changed(&mut self) {
+        self.bar.reload_appearance();
+        self.dock.reload_config();
+        self.dock.reload_appearance();
+    }
+
+    /// Gives both panels the seat and the pointer.
+    fn share_seat(&mut self) {
+        self.bar.set_seat(self.seat.clone());
+        self.dock.set_seat(self.seat.clone());
+        self.bar.set_pointer(self.pointer.clone());
+        self.dock.set_pointer(self.pointer.clone());
+    }
+
+    fn owner(&self, surface: &wl_surface::WlSurface) -> Option<Focus> {
+        if self.bar.owns(surface) {
+            Some(Focus::Bar)
+        } else if self.dock.owns(surface) {
+            Some(Focus::Dock)
+        } else {
+            None
+        }
+    }
+
+    /// A held key repeats.
+    fn repeat_key(&mut self, event: KeyEvent) {
+        // Only the search field types repeated keys (the bar's password field doesn't need to).
+        if self.keyboard_focus == Some(Focus::Dock) {
+            self.dock.search_key(&event);
+        }
+    }
+}
+
+impl CompositorHandler for Shell {
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        factor: i32,
+    ) {
+        self.bar.scale_factor_changed(surface, factor);
+        self.dock.scale_factor_changed(surface, factor);
+    }
+
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
+
+    fn frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        match self.owner(surface) {
+            Some(Focus::Bar) => self.bar.frame(surface),
+            Some(Focus::Dock) => self.dock.frame(surface),
+            None => {}
+        }
+    }
+
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl OutputHandler for Shell {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+
+    fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        let info = self.output_state.info(&output);
+        self.bar.new_output(qh, output.clone(), info.clone());
+        self.dock.new_output(qh, output, info);
+    }
+
+    fn update_output(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        output: wl_output::WlOutput,
+    ) {
+        let name = self.output_state.info(&output).and_then(|i| i.name);
+        self.bar.update_output(output.clone(), name.clone());
+        self.dock.update_output(output, name);
+    }
+
+    fn output_destroyed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        output: wl_output::WlOutput,
+    ) {
+        self.bar.output_destroyed(output.clone());
+        self.dock.output_destroyed(output);
+    }
+}
+
+impl LayerShellHandler for Shell {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        self.bar.layer_closed(layer);
+        self.dock.layer_closed(layer);
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        layer: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _: u32,
+    ) {
+        match self.owner(layer.wl_surface()) {
+            Some(Focus::Bar) => self.bar.layer_configure(layer, configure),
+            Some(Focus::Dock) => self.dock.layer_configure(layer, configure),
+            None => {}
+        }
+    }
+}
+
+impl PopupHandler for Shell {
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        popup: &Popup,
+        config: PopupConfigure,
+    ) {
+        match self.owner(popup.wl_surface()) {
+            Some(Focus::Bar) => self.bar.popup_configure(popup, config),
+            Some(Focus::Dock) => self.dock.popup_configure(popup, config),
+            None => {}
+        }
+    }
+
+    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        self.bar.popup_done(popup);
+        self.dock.popup_done(popup);
+    }
+}
+
+impl SeatHandler for Shell {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.seat.get_or_insert(seat);
+        self.share_seat();
+    }
+
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        self.seat.get_or_insert(seat.clone());
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            // Held keys repeat in the search field.
+            match self.seat_state.get_keyboard_with_repeat(
+                qh,
+                &seat,
+                None,
+                self.handle.clone(),
+                Box::new(|shell: &mut Shell, _, event| shell.repeat_key(event)),
+            ) {
+                Ok(keyboard) => self.keyboard = Some(keyboard),
+                Err(err) => log::warn!("no keyboard: {err}"),
+            }
+        }
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            let cursor_surface = self.compositor.create_surface(qh);
+            match self.seat_state.get_pointer_with_theme::<Self, ()>(
+                qh,
+                &seat,
+                self.shm.wl_shm(),
+                cursor_surface,
+                ThemeSpec::default(),
+            ) {
+                Ok(pointer) => self.pointer = Some(Rc::new(pointer)),
+                Err(err) => log::warn!("no pointer: {err}"),
+            }
+        }
+        self.share_seat();
+    }
+
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Pointer
+            && let Some(pointer) = self.pointer.take()
+        {
+            pointer.pointer().release();
+        }
+        if capability == Capability::Keyboard
+            && let Some(keyboard) = self.keyboard.take()
+        {
+            keyboard.release();
+            self.keyboard_focus = None;
+        }
+        self.share_seat();
+    }
+
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl PointerHandler for Shell {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for event in events {
+            match self.owner(&event.surface) {
+                Some(Focus::Bar) => self.bar.pointer_event(event),
+                Some(Focus::Dock) => self.dock.pointer_event(event),
+                None => {}
+            }
+        }
+    }
+}
+
+impl KeyboardHandler for Shell {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        surface: &wl_surface::WlSurface,
+        serial: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+        self.keyboard_focus = self.owner(surface);
+        if self.keyboard_focus == Some(Focus::Dock) {
+            self.dock.keyboard_enter(surface, serial);
+        }
+    }
+
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        if self.keyboard_focus.take() == Some(Focus::Dock) {
+            self.dock.keyboard_leave();
+        }
+    }
+
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        match self.keyboard_focus {
+            Some(Focus::Bar) => self.bar.press_key(event),
+            Some(Focus::Dock) => self.dock.press_key(event),
+            None => {}
+        }
+    }
+
+    fn repeat_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+    }
+}
+
+impl ShmHandler for Shell {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+impl ProvidesRegistryState for Shell {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry_state
+    }
+    registry_handlers![OutputState, SeatState];
+}
+
+delegate_registry!(Shell);
+delegate_dispatch2!(Shell);
+
+/// User data for protocol objects whose events the shell ignores (or that have none).
+pub struct Ignore;
+
+impl Dispatch2<WpFractionalScaleManagerV1, Shell> for Ignore {
+    fn event(
+        &self,
+        _: &mut Shell,
+        _: &WpFractionalScaleManagerV1,
+        _: <WpFractionalScaleManagerV1 as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<Shell>,
+    ) {
+    }
+}
+
+impl Dispatch2<WpViewporter, Shell> for Ignore {
+    fn event(
+        &self,
+        _: &mut Shell,
+        _: &WpViewporter,
+        _: <WpViewporter as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<Shell>,
+    ) {
+    }
+}
+
+impl Dispatch2<WpViewport, Shell> for Ignore {
+    fn event(
+        &self,
+        _: &mut Shell,
+        _: &WpViewport,
+        _: <WpViewport as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<Shell>,
+    ) {
+    }
+}
+
+/// xdg-shell, for the panels' popups (the shell has no windows).
+pub struct WmBase(pub xdg_wm_base::XdgWmBase);
+
+impl<const V: u32> ProvidesBoundGlobal<xdg_wm_base::XdgWmBase, V> for WmBase {
+    fn bound_global(&self) -> Result<xdg_wm_base::XdgWmBase, GlobalError> {
+        Ok(self.0.clone())
+    }
+}
+
+impl Dispatch2<xdg_wm_base::XdgWmBase, Shell> for Ignore {
+    fn event(
+        &self,
+        _: &mut Shell,
+        wm_base: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        _: &Connection,
+        _: &QueueHandle<Shell>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
+        }
+    }
+}
+
+/// A panel surface's fractional scale object; remembers which surface it belongs to.
+pub struct ScaleData(pub ObjectId);
+
+impl Dispatch2<WpFractionalScaleV1, Shell> for ScaleData {
+    fn event(
+        &self,
+        shell: &mut Shell,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<Shell>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            shell.bar.set_fractional_scale(&self.0, scale);
+            shell.dock.set_fractional_scale(&self.0, scale);
+        }
+    }
+}

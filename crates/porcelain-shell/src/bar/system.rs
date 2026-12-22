@@ -17,7 +17,7 @@ use dbus::blocking::Connection;
 use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
 use dbus::message::{MatchRule, MessageType};
 
-use crate::Message;
+use crate::bar::Message;
 
 /// What the network icon shows. It is always shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

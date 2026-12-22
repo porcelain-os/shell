@@ -2,10 +2,10 @@
 
 use std::time::Instant;
 
-use crate::dots::{self, Dots};
-use crate::menu::MenuKind;
-use crate::sound::{Output, Sound};
-use crate::system::{Battery, Network, NetworkDetails};
+use crate::bar::dots::{self, Dots};
+use crate::bar::menu::MenuKind;
+use crate::bar::sound::{Output, Sound};
+use crate::bar::system::{Battery, Network, NetworkDetails};
 use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
 use porcelain_ui::liquid::{self, Liquid};
 use porcelain_ui::niri::Workspace;

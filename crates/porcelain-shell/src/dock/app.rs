@@ -1,6 +1,11 @@
 //! The Wayland side: one layer-shell surface per output along the bottom, input, frame pacing,
 //! and sliding away from maximized windows.
 
+use std::rc::Rc;
+
+use crate::shell::{Ignore, ScaleData, Shell, WmBase};
+use smithay_client_toolkit::output::OutputInfo;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -14,48 +19,33 @@ use porcelain_ui::theme::{
     Appearance, DOCK_HEIGHT, DOCK_MARGIN, Look, LookMotion, MENU_GAP, token,
 };
 use porcelain_ui::{config, niri};
-use smithay_client_toolkit::compositor::{
-    CompositorHandler, CompositorState, FrameCallbackData, Region,
-};
-use smithay_client_toolkit::dispatch2::Dispatch2;
-use smithay_client_toolkit::error::GlobalError;
-use smithay_client_toolkit::globals::ProvidesBoundGlobal;
-use smithay_client_toolkit::output::{OutputHandler, OutputState};
-use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
-use smithay_client_toolkit::seat::keyboard::{
-    KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers,
-};
+use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData, Region};
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use smithay_client_toolkit::seat::pointer::{
-    BTN_LEFT, CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
+    BTN_LEFT, CursorIcon, PointerEvent, PointerEventKind, ThemedPointer,
 };
-use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{
-    Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
-    LayerSurfaceConfigure,
+    Anchor, KeyboardInteractivity, Layer, LayerShell, LayerSurface, LayerSurfaceConfigure,
 };
 use smithay_client_toolkit::shell::xdg::XdgPositioner;
-use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
-use smithay_client_toolkit::shm::{Shm, ShmHandler};
-use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
+use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure};
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
-use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
+use wayland_client::protocol::{wl_output, wl_seat, wl_surface};
 use wayland_client::{Connection, Proxy, QueueHandle};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
-use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
-    self, WpFractionalScaleV1,
-};
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
-use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_wm_base};
+use wayland_protocols::xdg::shell::client::xdg_positioner;
 
-use crate::apps::{self, App as DesktopApp};
-use crate::dock::{
+use crate::dock::apps::{self, App as DesktopApp};
+use crate::dock::search::{self, PANEL_WIDTH, Search};
+use crate::dock::view::{
     self, DockView, LABEL_DELAY_MS, LABEL_GAP, LABEL_HEIGHT, Model, SEARCH_X, Target as DockTarget,
     tile_id,
 };
-use crate::search::{self, PANEL_WIDTH, Search};
 
 /// The layer-shell namespace; niri's layer-rule matches it to blur behind the dock.
 pub const NAMESPACE: &str = "porcelain-dock";
@@ -150,22 +140,18 @@ impl Dock {
     }
 }
 
-pub struct App {
-    registry_state: RegistryState,
-    seat_state: SeatState,
-    output_state: OutputState,
+pub struct Panel {
     compositor: CompositorState,
     layer_shell: LayerShell,
-    shm: Shm,
     fractional_manager: Option<WpFractionalScaleManagerV1>,
     viewporter: Option<WpViewporter>,
     conn: Connection,
-    qh: QueueHandle<Self>,
-    gpu: Gpu,
+    qh: QueueHandle<Shell>,
+    gpu: Rc<Gpu>,
     docks: Vec<Dock>,
-    pointer: Option<ThemedPointer>,
+    /// The seat's pointer, shared with the other panel (for setting the cursor).
+    pointer: Option<Rc<ThemedPointer>>,
     seat: Option<wl_seat::WlSeat>,
-    keyboard: Option<wl_keyboard::WlKeyboard>,
     xdg_shell: WmBase,
     search: Option<OpenSearch>,
     /// The dock has the keyboard (search is open and focused): the caret blinks.
@@ -176,7 +162,7 @@ pub struct App {
     /// A label about to show: the dock and the tile, once the pointer has rested.
     label_pending: Option<(usize, u64)>,
     label_timer: Option<RegistrationToken>,
-    handle: LoopHandle<'static, App>,
+    handle: LoopHandle<'static, Shell>,
     hide_timer: Option<RegistrationToken>,
     /// Drives auto-hide slides; frame callbacks stop once a surface is off screen.
     slide_timer: Option<RegistrationToken>,
@@ -188,7 +174,6 @@ pub struct App {
     /// App ids no installed app owns (so a rescan doesn't repeat for them).
     unknown: HashSet<String>,
     model: Model,
-    pub exit: bool,
 }
 
 /// The logo for the launcher button: installed with the shell, or from the source tree.
@@ -201,30 +186,35 @@ fn logo_path() -> PathBuf {
     }
 }
 
-impl App {
+impl Panel {
+    /// The seat, for popup grabs (from the shell, which owns it).
+    pub fn set_seat(&mut self, seat: Option<wl_seat::WlSeat>) {
+        self.seat = seat;
+    }
+
+    /// The pointer, for setting the cursor (from the shell, which owns it).
+    pub fn set_pointer(&mut self, pointer: Option<Rc<ThemedPointer>>) {
+        self.pointer = pointer;
+    }
+
     pub fn new(
         globals: &GlobalList,
-        qh: &QueueHandle<Self>,
+        qh: &QueueHandle<Shell>,
         conn: Connection,
-        handle: LoopHandle<'static, App>,
+        gpu: Rc<Gpu>,
+        handle: LoopHandle<'static, Shell>,
     ) -> anyhow::Result<Self> {
         let compositor = CompositorState::bind(globals, qh)?;
         let layer_shell = LayerShell::bind(globals, qh)?;
-        let shm = Shm::bind(globals, qh)?;
         let fractional_manager = globals.bind(qh, 1..=1, Ignore).ok();
         let viewporter = globals.bind(qh, 1..=1, Ignore).ok();
         let xdg_shell = WmBase(globals.bind(qh, 1..=6, Ignore)?);
-        let gpu = Gpu::new(&conn)?;
         let appearance = config::appearance().unwrap_or_default();
         let pinned = load_pinned();
         let apps = apps::load_all();
         let mut app = Self {
-            registry_state: RegistryState::new(globals),
-            seat_state: SeatState::new(globals, qh),
-            output_state: OutputState::new(globals, qh),
             compositor,
             layer_shell,
-            shm,
             fractional_manager,
             viewporter,
             conn,
@@ -233,7 +223,6 @@ impl App {
             docks: Vec::new(),
             pointer: None,
             seat: None,
-            keyboard: None,
             xdg_shell,
             search: None,
             search_focused: false,
@@ -257,7 +246,6 @@ impl App {
                 logo: logo_path(),
                 ..Model::default()
             },
-            exit: false,
         };
         app.rebuild();
         Ok(app)
@@ -265,7 +253,7 @@ impl App {
 
     /// Rebuilds the tiles; redraws if they changed.
     fn rebuild(&mut self) {
-        let tiles = dock::tiles(&self.pinned, &self.apps, &self.niri.windows);
+        let tiles = view::tiles(&self.pinned, &self.apps, &self.niri.windows);
         if tiles != self.model.tiles {
             self.model.tiles = tiles;
             self.redraw_all();
@@ -339,13 +327,37 @@ impl App {
         }
     }
 
+    /// Whether a surface is one of the dock's: a dock, an edge strip, the search panel or the
+    /// name label.
+    pub fn owns(&self, surface: &wl_surface::WlSurface) -> bool {
+        self.docks.iter().any(|d| {
+            d.layer.wl_surface() == surface
+                || d.edge
+                    .as_ref()
+                    .is_some_and(|e| e.layer.wl_surface() == surface)
+        }) || self
+            .search
+            .as_ref()
+            .and_then(|o| o.popup.as_ref())
+            .is_some_and(|p| p.wl_surface() == surface)
+            || self
+                .label
+                .as_ref()
+                .is_some_and(|l| l.popup.wl_surface() == surface)
+    }
+
     fn dock_index(&self, surface: &wl_surface::WlSurface) -> Option<usize> {
         self.docks
             .iter()
             .position(|d| d.layer.wl_surface() == surface)
     }
 
-    fn create_dock(&mut self, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
+    fn create_dock(
+        &mut self,
+        qh: &QueueHandle<Shell>,
+        output: wl_output::WlOutput,
+        info: Option<OutputInfo>,
+    ) {
         let surface = self.compositor.create_surface(qh);
         let (fractional, viewport) = match (&self.fractional_manager, &self.viewporter) {
             (Some(manager), Some(viewporter)) => (
@@ -372,7 +384,6 @@ impl App {
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.commit();
 
-        let info = self.output_state.info(&output);
         let output_name = info.as_ref().and_then(|i| i.name.clone());
         let scale120 = info.map_or(1, |i| i.scale_factor.max(1)) as u32 * 120;
         log::info!("dock on output {output_name:?}");
@@ -507,9 +518,10 @@ impl App {
         else {
             return;
         };
-        match self
-            .handle
-            .insert_source(Timer::from_deadline(deadline), |_, _, app: &mut App| {
+        match self.handle.insert_source(
+            Timer::from_deadline(deadline),
+            |_, _, shell: &mut Shell| {
+                let app = &mut shell.dock;
                 app.hide_timer = None;
                 let now = Instant::now();
                 for i in 0..app.docks.len() {
@@ -521,7 +533,8 @@ impl App {
                 app.schedule_hide();
                 app.slide_soon();
                 TimeoutAction::Drop
-            }) {
+            },
+        ) {
             Ok(token) => self.hide_timer = Some(token),
             Err(err) => log::error!("can't set the auto-hide timer: {err}"),
         }
@@ -620,7 +633,8 @@ impl App {
             return;
         }
         let timer = Timer::from_duration(SLIDE_FRAME);
-        match self.handle.insert_source(timer, |_, _, app: &mut App| {
+        match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+            let app = &mut shell.dock;
             app.slide_timer = None;
             let now = Instant::now();
             for i in 0..app.docks.len() {
@@ -687,7 +701,7 @@ impl App {
         }
     }
 
-    /// Super+D (`porcelain-dock --search`): opens search on the focused output's dock, or
+    /// Super+D (`porcelain-shell --search`): opens search on the focused output's dock, or
     /// closes it.
     pub fn toggle_search(&mut self) {
         if self.search.is_some() {
@@ -812,7 +826,7 @@ impl App {
     }
 
     /// A key while search is open.
-    fn search_key(&mut self, event: &KeyEvent) {
+    pub fn search_key(&mut self, event: &KeyEvent) {
         let Some(open) = &mut self.search else {
             return;
         };
@@ -974,7 +988,7 @@ impl App {
         }
     }
 
-    fn pointer_event(&mut self, event: &PointerEvent) {
+    pub fn pointer_event(&mut self, event: &PointerEvent) {
         if let Some(index) = self.docks.iter().position(|d| {
             d.edge
                 .as_ref()
@@ -1097,7 +1111,8 @@ impl App {
             self.handle.remove(token);
         }
         let timer = Timer::from_duration(CARET_BLINK);
-        match self.handle.insert_source(timer, |_, _, app: &mut App| {
+        match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+            let app = &mut shell.dock;
             app.caret_blinks += 1;
             let stop = app.caret_blinks >= CARET_BLINKS;
             app.model.caret = stop || !app.model.caret;
@@ -1162,7 +1177,8 @@ impl App {
         }
         self.label_pending = Some((index, id));
         let timer = Timer::from_duration(Duration::from_millis(LABEL_DELAY_MS));
-        match self.handle.insert_source(timer, |_, _, app: &mut App| {
+        match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
+            let app = &mut shell.dock;
             app.label_timer = None;
             if let Some((index, id)) = app.label_pending.take()
                 && index < app.docks.len()
@@ -1195,14 +1211,14 @@ impl App {
             return;
         };
         let scale = dock.scale();
-        let text_width = match dock::label_text(&name, &self.model.look).paint(scale) {
+        let text_width = match view::label_text(&name, &self.model.look).paint(scale) {
             Ok(painted) => painted.image.width(),
             Err(err) => {
                 log::error!("can't draw the label: {err:#}");
                 return;
             }
         };
-        let size = (dock::label_width(text_width, scale), LABEL_HEIGHT as u32);
+        let size = (view::label_width(text_width, scale), LABEL_HEIGHT as u32);
         let logical = |v: i32| (f64::from(v) / scale).round() as i32;
         let (x, y, w, h) = (
             logical(rect.x),
@@ -1298,7 +1314,7 @@ impl App {
         let gpu = &self.gpu;
         let result = label.canvas.begin(gpu, target, scale).and_then(|()| {
             let canvas = &mut label.canvas;
-            let placed = dock::label_layout(&label.name, &look, scale, width, height, |p| {
+            let placed = view::label_layout(&label.name, &look, scale, width, height, |p| {
                 canvas.size_of(gpu, p)
             });
             label
@@ -1327,14 +1343,8 @@ fn load_pinned() -> Vec<String> {
     }
 }
 
-impl CompositorHandler for App {
-    fn scale_factor_changed(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        surface: &wl_surface::WlSurface,
-        factor: i32,
-    ) {
+impl Panel {
+    pub fn scale_factor_changed(&mut self, surface: &wl_surface::WlSurface, factor: i32) {
         if let Some(i) = self.dock_index(surface)
             && self.docks[i].fractional.is_none()
         {
@@ -1343,22 +1353,7 @@ impl CompositorHandler for App {
         }
     }
 
-    fn transform_changed(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: wl_output::Transform,
-    ) {
-    }
-
-    fn frame(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        surface: &wl_surface::WlSurface,
-        _time: u32,
-    ) {
+    pub fn frame(&mut self, surface: &wl_surface::WlSurface) {
         if let Some(open) = &mut self.search
             && open
                 .popup
@@ -1382,42 +1377,19 @@ impl CompositorHandler for App {
             self.draw(i);
         }
     }
-
-    fn surface_enter(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: &wl_output::WlOutput,
-    ) {
-    }
-
-    fn surface_leave(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: &wl_output::WlOutput,
-    ) {
-    }
 }
 
-impl OutputHandler for App {
-    fn output_state(&mut self) -> &mut OutputState {
-        &mut self.output_state
-    }
-
-    fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
-        self.create_dock(qh, output);
-    }
-
-    fn update_output(
+impl Panel {
+    pub fn new_output(
         &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Shell>,
         output: wl_output::WlOutput,
+        info: Option<OutputInfo>,
     ) {
-        let name = self.output_state.info(&output).and_then(|i| i.name);
+        self.create_dock(qh, output, info);
+    }
+
+    pub fn update_output(&mut self, output: wl_output::WlOutput, name: Option<String>) {
         if let Some(i) = self.docks.iter().position(|d| d.output == output)
             && self.docks[i].output_name != name
         {
@@ -1425,20 +1397,15 @@ impl OutputHandler for App {
         }
     }
 
-    fn output_destroyed(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        output: wl_output::WlOutput,
-    ) {
+    pub fn output_destroyed(&mut self, output: wl_output::WlOutput) {
         if let Some(i) = self.docks.iter().position(|d| d.output == output) {
             self.remove_dock(i);
         }
     }
 }
 
-impl LayerShellHandler for App {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+impl Panel {
+    pub fn layer_closed(&mut self, layer: &LayerSurface) {
         if let Some(i) = self.docks.iter().position(|d| &d.layer == layer) {
             self.remove_dock(i);
         } else if let Some(dock) = self
@@ -1452,14 +1419,7 @@ impl LayerShellHandler for App {
         }
     }
 
-    fn configure(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        layer: &LayerSurface,
-        configure: LayerSurfaceConfigure,
-        _serial: u32,
-    ) {
+    pub fn layer_configure(&mut self, layer: &LayerSurface, configure: LayerSurfaceConfigure) {
         if let Some(i) = self
             .docks
             .iter()
@@ -1482,159 +1442,6 @@ impl LayerShellHandler for App {
     }
 }
 
-impl SeatHandler for App {
-    fn seat_state(&mut self) -> &mut SeatState {
-        &mut self.seat_state
-    }
-
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
-        self.seat.get_or_insert(seat);
-    }
-
-    fn new_capability(
-        &mut self,
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-        seat: wl_seat::WlSeat,
-        capability: Capability,
-    ) {
-        self.seat.get_or_insert(seat.clone());
-        if capability == Capability::Keyboard && self.keyboard.is_none() {
-            // Held keys repeat (Backspace, the arrows) at the compositor's rate.
-            match self.seat_state.get_keyboard_with_repeat(
-                qh,
-                &seat,
-                None,
-                self.handle.clone(),
-                Box::new(|app: &mut App, _, event| app.search_key(&event)),
-            ) {
-                Ok(keyboard) => self.keyboard = Some(keyboard),
-                Err(err) => log::warn!("no keyboard: {err}"),
-            }
-        }
-        if capability == Capability::Pointer && self.pointer.is_none() {
-            let surface = self.compositor.create_surface(qh);
-            match self.seat_state.get_pointer_with_theme::<Self, ()>(
-                qh,
-                &seat,
-                self.shm.wl_shm(),
-                surface,
-                ThemeSpec::default(),
-            ) {
-                Ok(pointer) => self.pointer = Some(pointer),
-                Err(err) => log::warn!("no pointer: {err}"),
-            }
-        }
-    }
-
-    fn remove_capability(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: wl_seat::WlSeat,
-        capability: Capability,
-    ) {
-        if capability == Capability::Pointer
-            && let Some(pointer) = self.pointer.take()
-        {
-            pointer.pointer().release();
-        }
-        if capability == Capability::Keyboard
-            && let Some(keyboard) = self.keyboard.take()
-        {
-            keyboard.release();
-        }
-    }
-
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
-}
-
-impl PointerHandler for App {
-    fn pointer_frame(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_pointer::WlPointer,
-        events: &[PointerEvent],
-    ) {
-        for event in events {
-            self.pointer_event(event);
-        }
-    }
-}
-
-impl ShmHandler for App {
-    fn shm_state(&mut self) -> &mut Shm {
-        &mut self.shm
-    }
-}
-
-impl ProvidesRegistryState for App {
-    fn registry(&mut self) -> &mut RegistryState {
-        &mut self.registry_state
-    }
-    registry_handlers![OutputState, SeatState];
-}
-
-delegate_registry!(App);
-delegate_dispatch2!(App);
-
-/// For the globals whose events the dock doesn't use.
-pub struct Ignore;
-
-impl Dispatch2<WpFractionalScaleManagerV1, App> for Ignore {
-    fn event(
-        &self,
-        _: &mut App,
-        _: &WpFractionalScaleManagerV1,
-        _: <WpFractionalScaleManagerV1 as Proxy>::Event,
-        _: &Connection,
-        _: &QueueHandle<App>,
-    ) {
-    }
-}
-
-impl Dispatch2<WpViewporter, App> for Ignore {
-    fn event(
-        &self,
-        _: &mut App,
-        _: &WpViewporter,
-        _: <WpViewporter as Proxy>::Event,
-        _: &Connection,
-        _: &QueueHandle<App>,
-    ) {
-    }
-}
-
-impl Dispatch2<WpViewport, App> for Ignore {
-    fn event(
-        &self,
-        _: &mut App,
-        _: &WpViewport,
-        _: <WpViewport as Proxy>::Event,
-        _: &Connection,
-        _: &QueueHandle<App>,
-    ) {
-    }
-}
-
-pub struct ScaleData(ObjectId);
-
-impl Dispatch2<WpFractionalScaleV1, App> for ScaleData {
-    fn event(
-        &self,
-        app: &mut App,
-        _: &WpFractionalScaleV1,
-        event: wp_fractional_scale_v1::Event,
-        _: &Connection,
-        _: &QueueHandle<App>,
-    ) {
-        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
-            app.set_fractional_scale(&self.0, scale);
-        }
-    }
-}
-
 /// Places the results panel above the search field: its left edge 6 px left of the field's,
 /// `MENU_GAP` above the dock, growing upward.
 fn panel_positioner(xdg_shell: &WmBase, size: (u32, u32)) -> anyhow::Result<XdgPositioner> {
@@ -1650,17 +1457,8 @@ fn panel_positioner(xdg_shell: &WmBase, size: (u32, u32)) -> anyhow::Result<XdgP
     Ok(positioner)
 }
 
-impl KeyboardHandler for App {
-    fn enter(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        surface: &wl_surface::WlSurface,
-        serial: u32,
-        _: &[u32],
-        _: &[Keysym],
-    ) {
+impl Panel {
+    pub fn keyboard_enter(&mut self, surface: &wl_surface::WlSurface, serial: u32) {
         // Search opened by the shortcut: the dock has the keyboard now; open the panel with
         // this serial for its grab.
         if let Some(i) = self.dock_index(surface)
@@ -1681,14 +1479,7 @@ impl KeyboardHandler for App {
         }
     }
 
-    fn leave(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: &wl_surface::WlSurface,
-        _: u32,
-    ) {
+    pub fn keyboard_leave(&mut self) {
         if self.search_focused {
             self.search_focused = false;
             self.stop_caret();
@@ -1696,58 +1487,13 @@ impl KeyboardHandler for App {
         }
     }
 
-    fn press_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
-        event: KeyEvent,
-    ) {
+    pub fn press_key(&mut self, event: KeyEvent) {
         self.search_key(&event);
-    }
-
-    fn repeat_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
-        _: KeyEvent,
-    ) {
-    }
-
-    fn release_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
-        _: KeyEvent,
-    ) {
-    }
-
-    fn update_modifiers(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
-        _: Modifiers,
-        _: RawModifiers,
-        _: u32,
-    ) {
     }
 }
 
-impl PopupHandler for App {
-    fn configure(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        popup: &Popup,
-        config: PopupConfigure,
-    ) {
+impl Panel {
+    pub fn popup_configure(&mut self, popup: &Popup, config: PopupConfigure) {
         if let Some(label) = &mut self.label
             && &label.popup == popup
         {
@@ -1771,7 +1517,7 @@ impl PopupHandler for App {
         self.draw_search();
     }
 
-    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+    pub fn popup_done(&mut self, popup: &Popup) {
         if self.label.as_ref().is_some_and(|l| &l.popup == popup) {
             self.hide_label();
             return;
@@ -1783,30 +1529,6 @@ impl PopupHandler for App {
             .is_some_and(|o| o.popup.as_ref() == Some(popup))
         {
             self.close_search();
-        }
-    }
-}
-
-/// xdg-shell, for the search panel's popup (the dock has no windows).
-pub struct WmBase(xdg_wm_base::XdgWmBase);
-
-impl<const V: u32> ProvidesBoundGlobal<xdg_wm_base::XdgWmBase, V> for WmBase {
-    fn bound_global(&self) -> Result<xdg_wm_base::XdgWmBase, GlobalError> {
-        Ok(self.0.clone())
-    }
-}
-
-impl Dispatch2<xdg_wm_base::XdgWmBase, App> for Ignore {
-    fn event(
-        &self,
-        _: &mut App,
-        wm_base: &xdg_wm_base::XdgWmBase,
-        event: xdg_wm_base::Event,
-        _: &Connection,
-        _: &QueueHandle<App>,
-    ) {
-        if let xdg_wm_base::Event::Ping { serial } = event {
-            wm_base.pong(serial);
         }
     }
 }

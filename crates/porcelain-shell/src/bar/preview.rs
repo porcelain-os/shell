@@ -1,4 +1,4 @@
-//! `porcelain-bar --preview FILE.png`: draws the bar with sample content into a PNG, over the
+//! `porcelain-shell --preview FILE.png`: draws the bar with sample content into a PNG, over the
 //! desktop background, without a compositor. For reviewing the look; the real bar's glass is
 //! also blurred by niri.
 
@@ -6,11 +6,11 @@ use std::fs::File;
 
 use cairo::{Context, Format, ImageSurface, LinearGradient};
 
-use crate::bar::{BarTarget, Model, layout, shown};
-use crate::dots::Dots;
-use crate::menu::{self, MenuKind};
-use crate::sound::{Output, Sound};
-use crate::system::{Battery, Network, NetworkDetails, WifiNetwork};
+use crate::bar::dots::Dots;
+use crate::bar::menu::{self, MenuKind};
+use crate::bar::sound::{Output, Sound};
+use crate::bar::system::{Battery, Network, NetworkDetails, WifiNetwork};
+use crate::bar::view::{BarTarget, Model, layout, shown};
 use porcelain_ui::canvas::{Piece, Size};
 use porcelain_ui::niri::Workspace;
 use porcelain_ui::paint::px;
@@ -48,7 +48,7 @@ pub fn main(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
 
     let path = args
         .next()
-        .context("usage: porcelain-bar --preview FILE.png [--dark] [--reduce-transparency] [--scale N] [--width N] [--hover] [--menu network|sound|battery|notifications]")?;
+        .context("usage: porcelain-shell --preview FILE.png [--dark] [--reduce-transparency] [--scale N] [--width N] [--hover] [--menu network|sound|battery|notifications]")?;
     let mut options = Options::default();
     while let Some(arg) = args.next() {
         match arg.as_str() {

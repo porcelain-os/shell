@@ -8,9 +8,9 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use crate::bar::{Model, sound_icon};
-use crate::sound::Sound;
-use crate::system::{Battery, NetworkDetails};
+use crate::bar::sound::Sound;
+use crate::bar::system::{Battery, NetworkDetails};
+use crate::bar::view::{Model, sound_icon};
 use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
 use porcelain_ui::motion::{GLIDE, LINEAR, REDUCED_MS, SETTLE, Tween};
 use porcelain_ui::paint::{self, Icon, TextStyle, px};
@@ -1181,8 +1181,8 @@ fn layout(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sound::Output;
-    use crate::system::WifiNetwork;
+    use crate::bar::sound::Output;
+    use crate::bar::system::WifiNetwork;
 
     fn measure(scale: f64) -> impl FnMut(&Piece) -> Size {
         move |piece| {

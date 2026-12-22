@@ -1,12 +1,23 @@
 # Porcelain shell
 
 The desktop shell of [Porcelain OS](https://github.com/porcelain-os/porcelain-os): the top
-bar, the dock and Settings now; the widget column, launcher and notifications later. Each piece is its own
-Wayland layer-shell client written in Rust, so it runs on niri (Porcelain's compositor,
+bar, the dock and Settings now; the widget column, launcher and notifications later. It is
+written in Rust on the Wayland layer-shell protocol, so it runs on niri (Porcelain's compositor,
 [porcelain-os/niri](https://github.com/porcelain-os/niri)) and on other wlroots or Smithay
 compositors.
 
-## porcelain-bar
+## porcelain-shell
+
+One program draws the top bar and the dock. They share one Wayland connection, one GPU
+context, one niri event stream and one settings watcher, so the pair costs one process's
+memory. Each is still its own set of layer surfaces with its own namespace (`porcelain-bar`,
+`porcelain-dock`), so niri styles them apart.
+
+```kdl
+spawn-at-startup "porcelain-shell"
+```
+
+## The top bar
 
 The top bar, 30 px tall, on every output:
 
@@ -80,8 +91,7 @@ growing in, and fading out, is drawn by the compositor.
 
 ### niri
 
-The bar's layer-shell namespace is `porcelain-bar`. Porcelain OS's niri config blurs it and
-starts it:
+The bar's layer-shell namespace is `porcelain-bar`. Porcelain OS's niri config blurs it:
 
 ```kdl
 layer-rule {
@@ -97,19 +107,18 @@ layer-rule {
         }
     }
 }
-
-spawn-at-startup "porcelain-bar"
 ```
 
 ### Preview (bar)
 
-`porcelain-bar --preview bar.png [--dark] [--reduce-transparency] [--scale 2] [--hover]
+`porcelain-shell --preview bar.png [--dark] [--reduce-transparency] [--scale 2] [--hover]
 [--menu network|sound|battery|notifications]` draws the bar, and a menu open under its icon,
 with sample content into a PNG, without a compositor. Previews are a development feature,
 left out of the RPM: run them with
-`cargo run -p porcelain-bar --features preview -- --preview bar.png`.
+`cargo run -p porcelain-shell --features preview -- --preview bar.png`. The package's
+`porcelain-shell --preview` draws a small check image of the bar's pieces instead.
 
-## porcelain-dock
+## The dock
 
 The dock at the bottom of every output: a compact glass bar 12 px above the bottom edge,
 60 px tall, centered and as wide as what it holds. Icons float with no box behind them; new
@@ -117,8 +126,8 @@ ones grow in and closed ones narrow away (220 ms), and the dock widens and narro
 
 - Left: the launcher button (the Porcelain logo, no box) and the search field.
 - Search: Windows 10's behavior with Porcelain's look. Clicking the field or the logo, or
-  Super+D (`porcelain-dock --search`, which tells the running dock over
-  `$XDG_RUNTIME_DIR/porcelain-dock.sock`), puts the caret in the field and opens a glass panel
+  Super+D (`porcelain-shell --search`, which tells the running shell over
+  `$XDG_RUNTIME_DIR/porcelain-shell.sock`), puts the caret in the field and opens a glass panel
   above it listing the apps. Typing shows the best match and the other apps that match (by
   name, then the desktop entry's Keywords and GenericName). Up and Down move the glowing
   selection, Enter opens it (or focuses it, if it's open), Esc or a click elsewhere closes
@@ -134,9 +143,9 @@ ones grow in and closed ones narrow away (220 ms), and the dock widens and narro
 It slides away from maximized windows like the bar, coming back at the bottom edge. It never
 magnifies. Its namespace is `porcelain-dock`; niri blurs it with a 16 px corner radius.
 
-`porcelain-dock --preview dock.png [--dark] [--scale 1.5] [--hover] [--grow 0..1]
+`porcelain-shell --preview-dock dock.png [--dark] [--scale 1.5] [--hover] [--grow 0..1]
 [--search QUERY]` draws it with sample apps, and with `--search` the results panel above it
-(also a development feature: `cargo run -p porcelain-dock --features preview -- --preview …`).
+(also a development feature: `cargo run -p porcelain-shell --features preview -- --preview-dock …`).
 
 ## porcelain-settings
 
