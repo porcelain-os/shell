@@ -62,7 +62,7 @@ check() { # popups open at the end, steps...
   shift
   WAYLAND_DEBUG=1 "$shell" > "$dir/shell.log" 2>&1 &
   local pid=$!
-  wait_for "bar and dock" sh -c 'niri msg layers | grep -c porcelain- | grep -qx 2'
+  wait_for "wallpaper, bar and dock" sh -c 'niri msg layers | grep -c porcelain- | grep -qx 3'
   sleep 0.5
   for step in "$@"; do "$step" || true; done
   open=$(open_popups)

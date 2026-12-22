@@ -1,6 +1,6 @@
-//! porcelain-shell: the Porcelain OS top bar and dock, in one process.
+//! porcelain-shell: the Porcelain OS wallpaper, top bar and dock, in one process.
 //!
-//! Both are layer-shell panels on every output, sharing one Wayland connection, one GPU context,
+//! They are layer-shell surfaces on every output, sharing one Wayland connection, one GPU context,
 //! one niri event stream and one settings watcher. It is event-driven: it wakes for Wayland
 //! input, a timer at each new minute, D-Bus signals, PipeWire and niri events, a change to the
 //! settings file and `porcelain-shell --search` (Super+D). Nothing polls.
@@ -8,6 +8,7 @@
 mod bar;
 mod dock;
 mod shell;
+mod wallpaper;
 
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};

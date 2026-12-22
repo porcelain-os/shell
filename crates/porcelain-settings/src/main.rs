@@ -3,10 +3,11 @@
 //! - `porcelain-settings` (the "Settings" app): fills in the displays niri knows about, with
 //!   their current resolution and scale and the resolutions they offer, then opens the file in
 //!   Text Editor.
-//! - `porcelain-settings --daemon` (started with the session): applies the appearance and the
-//!   displays' settings through niri's IPC at login and whenever the file is saved. It sleeps on inotify between
-//!   saves; nothing polls.
+//! - `porcelain-settings --daemon` (started with the session): applies the file at login and
+//!   whenever it is saved: the appearance to niri, the Terminal and GTK apps, and the displays'
+//!   settings to niri. It sleeps on inotify between saves; nothing polls.
 
+mod apps;
 mod displays;
 
 use std::os::unix::process::CommandExt as _;
@@ -86,6 +87,8 @@ fn apply() {
     if let Err(err) = porcelain_ui::niri::request(&request) {
         log::warn!("can't set the appearance: {err:#}");
     }
+    // After niri, so its crossfade covers the apps switching.
+    apps::set_dark_mode(settings.appearance.dark_mode);
     let outputs = match displays::outputs() {
         Ok(outputs) => outputs,
         Err(err) => {

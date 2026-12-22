@@ -1354,6 +1354,8 @@ impl Panel {
         }
     }
 
+    /// A frame was asked for because something was moving when the last one was drawn, so this one
+    /// is always drawn, even if the motion has ended since: it shows where it ended.
     pub fn frame(&mut self, surface: &wl_surface::WlSurface) {
         if let Some(open) = &mut self.search
             && open
@@ -1362,19 +1364,14 @@ impl Panel {
                 .is_some_and(|p| p.wl_surface() == surface)
         {
             open.frame_pending = false;
-            if open.view.animating(Instant::now()) || self.look.animating(Instant::now()) {
-                open.dirty = true;
-            }
+            open.dirty = true;
             self.draw_search();
             return;
         }
         if let Some(i) = self.dock_index(surface) {
             let dock = &mut self.docks[i];
             dock.frame_pending = false;
-            let now = Instant::now();
-            if dock.view.animating() || self.look.animating(now) || dock.autohide.animating(now) {
-                dock.dirty = true;
-            }
+            dock.dirty = true;
             self.draw(i);
         }
     }

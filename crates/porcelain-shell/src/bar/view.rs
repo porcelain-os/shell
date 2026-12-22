@@ -398,12 +398,6 @@ impl BarView {
         )
     }
 
-    /// Whether the bar must be drawn again for an animation.
-    pub fn animating(&self) -> bool {
-        let now = Instant::now();
-        self.hover.animating(now) || self.dots.animating(now)
-    }
-
     /// Forgets the last frame, so the next one is drawn in full.
     pub fn invalidate(&mut self) {
         self.canvas.invalidate();

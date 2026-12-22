@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.7.1
+Version:        0.8.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -57,7 +57,7 @@ Requires:       mesa-libEGL
 
 %description
 The Porcelain OS desktop shell, drawn on the GPU as layer-shell clients: the
-top bar (workspaces, the date and time, Wi-Fi, sound, battery and
+wallpaper, the top bar (workspaces, the date and time, Wi-Fi, sound, battery and
 notifications), the dock (app search, pinned and open apps), and Settings (a
 settings file for the displays and the dock, applied as it is saved).
 
@@ -103,6 +103,13 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Tue Dec 22 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.8.0-1
+- Dark mode switches everything: the shell draws the wallpaper (instead of
+  swaybg) and crossfades between the light and dark one, and the settings
+  daemon switches open and new Terminals and GTK apps
+- Animations always draw their last frame. When a frame came late, the top bar
+  and the dock could stop partway between light and dark
+
 * Tue Dec 22 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.7.1-1
 - Fix a crash since 0.7.0: opening search with a menu of the bar open (or the
   other way round) ended the shell. Pressing one panel now closes the other's
