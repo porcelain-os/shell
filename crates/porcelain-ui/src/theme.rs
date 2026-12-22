@@ -161,8 +161,9 @@ impl ColorKey for Color {
     }
 }
 
-/// The appearance settings, from the `porcelain {}` section of niri's config.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// The appearance settings, from the settings file (`config`), which niri gets too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Appearance {
     pub dark_mode: bool,
     pub reduce_transparency: bool,

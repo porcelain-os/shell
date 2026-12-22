@@ -10,5 +10,4 @@ pub mod motion;
 pub mod niri;
 pub mod paint;
 pub mod render;
-pub mod settings;
 pub mod theme;

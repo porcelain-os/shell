@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.5.2
+Version:        0.6.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -105,6 +105,12 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Mon Dec 21 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.6.0-1
+- Every color, size and timing comes from Porcelain's design tokens; a test
+  fails on one written into the code
+- Dark mode, Reduce transparency and Reduce motion are set in settings.json
+  ("appearance"); the settings daemon passes them to niri
+
 * Sun Dec 20 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.5.2-1
 - Red Hat Display's weights are corrected in fontconfig, so Medium text gets
   the Medium face (it used to fall back to Regular, and Bold to SemiBold)

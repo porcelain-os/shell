@@ -4,6 +4,7 @@
 //!
 //! ```json
 //! {
+//!   "appearance": { "dark_mode": true, "reduce_transparency": false, "reduce_motion": false },
 //!   "displays": {
 //!     "Virtual-1": {
 //!       "resolution": "1920x1080",
@@ -17,10 +18,11 @@
 //! ```
 //!
 //! `available` is written by Porcelain for reference: the resolutions the display offers.
-//! Dark mode, Reduce transparency and Reduce motion still live in niri's config (see
-//! `settings`).
+//! The settings daemon (`porcelain-settings --daemon`) passes the appearance to niri, for its
+//! title bars; the bar and dock read it here.
 
 use std::collections::BTreeMap;
+use std::env;
 use std::fs;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -30,11 +32,12 @@ use anyhow::Context as _;
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use serde::{Deserialize, Serialize};
 
-use crate::settings::user_config_dir;
+use crate::theme::Appearance;
 
 /// What the file says at the top, for whoever opens it.
 pub const ABOUT: &str = "Porcelain settings. Change a value and save: it applies at once. \
-    displays: resolution (\"WIDTHxHEIGHT\", one of \"available\"), refresh_rate (optional) and \
+    appearance: dark_mode, reduce_transparency (solid instead of glass) and reduce_motion \
+    (fades instead of slides), true or false. displays: resolution (\"WIDTHxHEIGHT\", one of \"available\"), refresh_rate (optional) and \
     scale (1.0 = 100%, 1.25, 1.5, 2.0...) for each display. dock: pinned apps, by the name of \
     their .desktop file.";
 
@@ -42,6 +45,8 @@ pub const ABOUT: &str = "Porcelain settings. Change a value and save: it applies
 pub struct Settings {
     #[serde(rename = "_about", default = "about")]
     pub about: String,
+    #[serde(default)]
+    pub appearance: Appearance,
     #[serde(default)]
     pub displays: BTreeMap<String, Display>,
     #[serde(default)]
@@ -56,6 +61,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             about: about(),
+            appearance: Appearance::default(),
             displays: BTreeMap::new(),
             dock: Dock::default(),
         }
@@ -108,6 +114,14 @@ fn default_pinned() -> Vec<String> {
     vec!["foot".to_owned(), "porcelain-settings".to_owned()]
 }
 
+pub fn user_config_dir() -> PathBuf {
+    env::var_os("XDG_CONFIG_HOME")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("/nonexistent"))
+}
+
 pub fn dir() -> PathBuf {
     user_config_dir().join("porcelain")
 }
@@ -124,6 +138,17 @@ pub fn load() -> anyhow::Result<Settings> {
         Ok(text) => parse(&text).with_context(|| format!("{} isn't valid", path.display())),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
         Err(err) => Err(err).with_context(|| format!("can't read {}", path.display())),
+    }
+}
+
+/// The appearance settings, or `None` if the file is broken (the caller keeps what it has).
+pub fn appearance() -> Option<Appearance> {
+    match load() {
+        Ok(settings) => Some(settings.appearance),
+        Err(err) => {
+            log::warn!("{err:#}");
+            None
+        }
     }
 }
 
@@ -226,6 +251,20 @@ mod tests {
         let text = serde_json::to_string_pretty(&settings).unwrap();
         assert!(text.contains("_about"));
         assert_eq!(parse(&text).unwrap(), settings);
+    }
+
+    #[test]
+    fn reads_the_appearance() {
+        let settings = parse(r#"{"appearance":{"dark_mode":true}}"#).unwrap();
+        assert_eq!(
+            settings.appearance,
+            Appearance {
+                dark_mode: true,
+                reduce_transparency: false,
+                reduce_motion: false,
+            }
+        );
+        assert_eq!(parse("{}").unwrap().appearance, Appearance::default());
     }
 
     #[test]

@@ -22,7 +22,7 @@ use anyhow::Context;
 use calloop::generic::Generic;
 use calloop::{EventLoop, Interest, Mode, PostAction};
 use calloop_wayland_source::WaylandSource;
-use porcelain_ui::{config, niri, settings};
+use porcelain_ui::{config, niri};
 use wayland_client::Connection;
 use wayland_client::globals::registry_queue_init;
 
@@ -73,21 +73,6 @@ fn run() -> anyhow::Result<()> {
         })
         .map_err(|err| anyhow::anyhow!("{}", err.error))?;
 
-    match settings::Watcher::new() {
-        Ok(watcher) => {
-            handle
-                .insert_source(
-                    Generic::new(watcher, Interest::READ, Mode::Level),
-                    |_, watcher, app: &mut App| {
-                        watcher.drain();
-                        app.reload_appearance();
-                        Ok(PostAction::Continue)
-                    },
-                )
-                .map_err(|err| anyhow::anyhow!("{}", err.error))?;
-        }
-        Err(err) => log::warn!("can't watch niri's config: {err}"),
-    }
     match config::Watcher::new() {
         Ok(watcher) => {
             handle
@@ -96,6 +81,7 @@ fn run() -> anyhow::Result<()> {
                     |_, watcher, app: &mut App| {
                         watcher.drain();
                         app.reload_config();
+                        app.reload_appearance();
                         Ok(PostAction::Continue)
                     },
                 )
