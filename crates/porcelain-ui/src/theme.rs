@@ -8,7 +8,9 @@ use std::time::Instant;
 
 /// The tokens themselves, for values that have no shell name here.
 pub use porcelain_theme as token;
-use porcelain_theme::{bar, dock, font, icon, menu, motion, workspaces};
+use porcelain_theme::{
+    bar, control_center, dock, font, glass, icon, menu, motion, slider, workspaces,
+};
 
 pub use porcelain_theme::{Color, Palette};
 
@@ -80,24 +82,54 @@ pub const SWITCH_KNOB_INSET: f64 = menu::SWITCH_KNOB_INSET;
 /// The switch's slide, and how far its knob stretches while pressed.
 pub const SWITCH_MS: u64 = menu::SWITCH_TIME_MS as u64;
 pub const SWITCH_STRETCH: f64 = menu::SWITCH_STRETCH;
-/// A click or scroll on the volume eases the knob and fill.
-pub const SLIDER_EASE_MS: u64 = menu::SLIDER_EASE_MS as u64;
 /// New rows fade in; the menu's height eases.
 pub const ROW_FADE_MS: u64 = menu::ROW_FADE_MS as u64;
 pub const MENU_RESIZE_MS: u64 = menu::RESIZE_MS as u64;
-/// The volume slider.
-pub const SLIDER_HEIGHT: f64 = menu::SLIDER_HEIGHT;
-/// The slider knob's shadow (blur, drop, reach) and its hairline edge.
-pub const KNOB_SHADOW_BLUR: f64 = menu::KNOB_SHADOW_BLUR;
-pub const KNOB_SHADOW_OFFSET: f64 = menu::KNOB_SHADOW_OFFSET;
-pub const KNOB_SHADOW_REACH: f64 = menu::KNOB_SHADOW_REACH;
-pub const KNOB_EDGE_WIDTH: f64 = menu::KNOB_EDGE_WIDTH;
 /// The password field.
 pub const FIELD_HEIGHT: f64 = menu::FIELD_HEIGHT;
 pub const FIELD_RADIUS: f64 = token::radius::BUTTON;
 pub const FIELD_ROW_HEIGHT: f64 = menu::FIELD_ROW_HEIGHT;
 /// At most this many Wi-Fi networks are listed.
 pub const MAX_NETWORKS: usize = menu::MAX_NETWORKS;
+
+/// The thin slider: its line, the area that takes clicks and drags, and its glass knob.
+pub const TRACK_HEIGHT: f64 = slider::TRACK_HEIGHT;
+pub const SLIDER_HIT_HEIGHT: f64 = slider::HIT_HEIGHT;
+pub const KNOB_WIDTH: f64 = slider::KNOB_WIDTH;
+pub const KNOB_HEIGHT: f64 = slider::KNOB_HEIGHT;
+/// The knob's shadow: blur, drop and reach.
+pub const KNOB_SHADOW_BLUR: f64 = slider::KNOB_SHADOW_BLUR;
+pub const KNOB_SHADOW_OFFSET: f64 = slider::KNOB_SHADOW_OFFSET;
+pub const KNOB_SHADOW_REACH: f64 = slider::KNOB_SHADOW_REACH;
+/// A click or scroll eases the knob and the filled part.
+pub const SLIDER_EASE_MS: u64 = slider::EASE_MS as u64;
+
+/// The light along clear glass's edge.
+pub const EDGE_WIDTH: f64 = glass::EDGE_WIDTH;
+pub const EDGE_ANGLE: f64 = glass::EDGE_ANGLE as f64;
+pub const EDGE_MIDDLE: f64 = glass::EDGE_MIDDLE;
+
+/// The control center: its width, the space between its pieces, and their corners.
+pub const CONTROL_WIDTH: f64 = control_center::WIDTH;
+pub const CONTROL_GAP: f64 = control_center::GAP;
+pub const CONTROL_RADIUS: f64 = token::radius::WINDOW;
+/// The Wi-Fi and Dark mode tiles, their round buttons and their two lines of text.
+pub const CONTROL_TILE_HEIGHT: f64 = control_center::TILE_HEIGHT;
+pub const CONTROL_TILE_PADDING: f64 = control_center::TILE_PADDING;
+pub const CONTROL_BUTTON: f64 = control_center::BUTTON_SIZE;
+pub const CONTROL_BUTTON_GAP: f64 = control_center::BUTTON_GAP;
+pub const CONTROL_LINE_SPACING: f64 = control_center::LINE_SPACING;
+/// A tile's button changes color as it turns on or off.
+pub const CONTROL_BUTTON_FADE_MS: u64 = control_center::BUTTON_FADE_MS as u64;
+/// The slider pieces and the battery and Settings piece.
+pub const CONTROL_SLIDER_HEIGHT: f64 = control_center::SLIDER_HEIGHT;
+pub const CONTROL_FOOTER_HEIGHT: f64 = control_center::FOOTER_HEIGHT;
+pub const CONTROL_INSET: f64 = control_center::INSET;
+pub const CONTROL_ITEM_GAP: f64 = control_center::ITEM_GAP;
+/// Room for a slider's percentage.
+pub const PERCENT_WIDTH: f64 = control_center::PERCENT_WIDTH;
+/// The spacing grid.
+pub const GRID: f64 = token::space::GRID;
 
 /// The dock's height.
 pub const DOCK_HEIGHT: u32 = dock::HEIGHT as u32;
@@ -185,6 +217,16 @@ impl Appearance {
             palette.glass_tint
         }
     }
+
+    /// The control center's pieces: a thinner tint, or solid with Reduce transparency.
+    pub fn clear_background(self) -> Color {
+        let palette = self.palette();
+        if self.reduce_transparency {
+            palette.solid
+        } else {
+            palette.clear_tint
+        }
+    }
 }
 
 /// What the bar and menus draw with right now: the palette and background, mid-crossfade while
@@ -193,6 +235,8 @@ impl Appearance {
 pub struct Look {
     pub palette: Palette,
     pub background: Color,
+    /// Clear glass, for the control center.
+    pub clear: Color,
 }
 
 impl Default for Look {
@@ -206,6 +250,7 @@ impl Look {
         Self {
             palette: *appearance.palette(),
             background: appearance.background(),
+            clear: appearance.clear_background(),
         }
     }
 }
@@ -243,6 +288,7 @@ impl LookMotion {
         let palette = LIGHT.mix(&DARK, dark);
         Look {
             background: palette.glass_tint.mix(palette.solid, solid),
+            clear: palette.clear_tint.mix(palette.solid, solid),
             palette,
         }
     }

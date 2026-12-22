@@ -1,13 +1,15 @@
 //! The Wayland side: one layer-shell surface per output, the status menus as its popups,
 //! input, and frame pacing.
 
+use std::os::fd::AsFd;
 use std::rc::Rc;
 
 use crate::shell::{Ignore, ScaleData, Shell, WmBase};
 use smithay_client_toolkit::output::OutputInfo;
 
+use calloop::generic::Generic;
 use calloop::timer::{TimeoutAction, Timer};
-use calloop::{LoopHandle, RegistrationToken};
+use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use porcelain_ui::autohide::AutoHide;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData, Region};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
@@ -25,16 +27,22 @@ use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::{wl_output, wl_seat, wl_surface};
 use wayland_client::{Connection, Proxy, QueueHandle};
+use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1;
+use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::shell::client::xdg_positioner;
 
+use crate::bar::backlight::Backlight;
+use crate::bar::control::ControlView;
 use crate::bar::menu::{self, Action, MenuKind, MenuView};
+use crate::bar::popup::{PopupView, rounded_region};
 use crate::bar::view::{BarTarget, BarView, Model};
 use crate::bar::{Message, clock, sound, system};
-use porcelain_ui::render::{Gpu, Target};
+use crate::dock::apps;
+use porcelain_ui::render::{Gpu, Rect, Target};
 use porcelain_ui::theme::{BAR_HEIGHT, Look, LookMotion, MENU_GAP};
 use porcelain_ui::{config, niri};
 
@@ -98,7 +106,11 @@ struct OpenMenu {
     popup: Popup,
     viewport: Option<WpViewport>,
     target: Option<Target>,
-    view: MenuView,
+    view: Box<dyn PopupView>,
+    /// Its separate pieces of glass, as niri last heard of them.
+    glass: Vec<Rect>,
+    /// Tells niri where to blur, for a popup of separate pieces.
+    effect: Option<ExtBackgroundEffectSurfaceV1>,
     /// Logical size, as last requested.
     size: (u32, u32),
     /// The icon it hangs from: x and width on the bar, logical.
@@ -126,6 +138,7 @@ pub struct Panel {
     xdg_shell: WmBase,
     fractional_manager: Option<WpFractionalScaleManagerV1>,
     viewporter: Option<WpViewporter>,
+    background_effect: Option<ExtBackgroundEffectManagerV1>,
     conn: Connection,
     qh: QueueHandle<Shell>,
     gpu: Rc<Gpu>,
@@ -136,6 +149,8 @@ pub struct Panel {
     /// The bar under the pointer, by surface.
     pointer_surface: Option<ObjectId>,
     menu: Option<OpenMenu>,
+    /// The screen's brightness, and the source that follows it, while the control center is open.
+    backlight: Option<(Backlight, Option<RegistrationToken>)>,
     /// Colors crossfading after dark mode or Reduce transparency changes.
     look: LookMotion,
     sender: calloop::channel::Sender<Message>,
@@ -175,6 +190,7 @@ impl Panel {
         let xdg_shell = WmBase(globals.bind(qh, 1..=6, Ignore)?);
         let fractional_manager = globals.bind(qh, 1..=1, Ignore).ok();
         let viewporter = globals.bind(qh, 1..=1, Ignore).ok();
+        let background_effect = globals.bind(qh, 1..=1, Ignore).ok();
         let (date, time) = clock::now();
         let appearance = config::appearance().unwrap_or_default();
         Ok(Self {
@@ -183,6 +199,7 @@ impl Panel {
             xdg_shell,
             fractional_manager,
             viewporter,
+            background_effect,
             conn,
             qh: qh.clone(),
             gpu,
@@ -191,6 +208,7 @@ impl Panel {
             seat: None,
             pointer_surface: None,
             menu: None,
+            backlight: None,
             sender,
             sound,
             handle,
@@ -659,10 +677,16 @@ impl Panel {
         let right = (f64::from(anchor.x + anchor.w) / scale).round() as i32;
         let anchor = (left, (right - left).max(1));
 
-        if kind == MenuKind::Network {
+        if shows_network(kind) {
             system::want_details(&self.sender, true);
         }
-        let view = MenuView::new(kind);
+        let view: Box<dyn PopupView> = if kind == MenuKind::Control {
+            self.open_backlight();
+            Box::new(ControlView::default())
+        } else {
+            Box::new(MenuView::new(kind))
+        };
+        let bar = &mut self.bars[index];
         let size = view.size(&self.model);
         let positioner = match positioner(&self.xdg_shell, size, anchor) {
             Ok(positioner) => positioner,
@@ -692,6 +716,10 @@ impl Panel {
             .viewporter
             .as_ref()
             .map(|v| v.get_viewport(popup.wl_surface(), &self.qh, Ignore));
+        let effect = view.glass(&self.model).and_then(|_| {
+            let manager = self.background_effect.as_ref()?;
+            Some(manager.get_background_effect(popup.wl_surface(), &self.qh, Ignore))
+        });
         popup.wl_surface().commit();
 
         bar.view.open = Some(kind);
@@ -703,6 +731,8 @@ impl Panel {
             viewport,
             target: None,
             view,
+            glass: Vec::new(),
+            effect,
             size,
             anchor,
             scale120: bar.scale120,
@@ -726,9 +756,13 @@ impl Panel {
         if let Some(viewport) = menu.viewport.take() {
             viewport.destroy();
         }
-        if menu.view.kind == MenuKind::Network {
+        if let Some(effect) = menu.effect.take() {
+            effect.destroy();
+        }
+        if shows_network(menu.view.kind()) {
             system::want_details(&self.sender, false);
         }
+        self.close_backlight();
         // Dropping the popup destroys it and its surface.
         drop(menu);
         if let Some(i) = self.bars.iter().position(|b| b.view.open.is_some()) {
@@ -799,6 +833,18 @@ impl Panel {
         menu.dirty = false;
         self.model.look = self.look.look(Instant::now());
         let look_moving = self.look.animating(Instant::now());
+        if let Some((pieces, radius)) = menu.view.glass(&self.model)
+            && pieces != menu.glass
+        {
+            set_glass(
+                &self.compositor,
+                &surface,
+                menu.effect.as_ref(),
+                &pieces,
+                radius,
+            );
+            menu.glass = pieces;
+        }
         let scale = menu.scale();
         let logical = (menu.size.0 as i32, logical_height as i32);
         let viewport = menu.viewport.clone();
@@ -808,7 +854,7 @@ impl Panel {
         let target = menu.target.as_ref().expect("created above");
         let result = menu
             .view
-            .render(&self.gpu, target, &self.model, scale, |animating| {
+            .render(&self.gpu, target, &self.model, scale, &mut |animating| {
                 match &viewport {
                     Some(viewport) => viewport.set_destination(logical.0, logical.1),
                     None => surface.set_buffer_scale((scale.round() as i32).max(1)),
@@ -834,7 +880,72 @@ impl Panel {
             Action::SetVolume(volume) => self.sound.send(sound::Command::SetVolume(volume)),
             Action::ToggleMute => self.sound.send(sound::Command::ToggleMute),
             Action::SetOutput(name) => self.sound.send(sound::Command::SetOutput(name)),
+            Action::SetBrightness(value) => {
+                if let Some((backlight, _)) = &self.backlight {
+                    self.model.brightness = Some(backlight.set(value));
+                }
+            }
+            Action::SetDarkMode(on) => {
+                // Everything follows the settings file, the shell too.
+                if let Err(err) = config::set_dark_mode(on) {
+                    log::error!("can't change dark mode: {err:#}");
+                }
+            }
+            Action::OpenSettings => {
+                self.close_menu();
+                match apps::load_all().remove(SETTINGS_APP) {
+                    Some(app) if !app.exec.is_empty() => niri::spawn_command(app.exec),
+                    _ => log::error!("{SETTINGS_APP} isn't installed"),
+                }
+            }
             Action::Close => self.close_menu(),
+        }
+    }
+
+    /// The control center opened: reads the brightness, and again whenever it changes.
+    fn open_backlight(&mut self) {
+        let Some(backlight) = Backlight::open() else {
+            self.model.brightness = None;
+            return;
+        };
+        self.model.brightness = backlight.read();
+        let source = backlight.changes().map(|changes| {
+            self.handle.insert_source(
+                Generic::new(changes, Interest::READ, Mode::Level),
+                |_, changes, shell: &mut Shell| {
+                    Backlight::drain(changes.as_fd());
+                    shell.bar.brightness_changed();
+                    Ok(PostAction::Continue)
+                },
+            )
+        });
+        let token = match source {
+            Ok(Ok(token)) => Some(token),
+            Ok(Err(err)) => {
+                log::warn!("can't follow the brightness: {err}");
+                None
+            }
+            Err(err) => {
+                log::warn!("can't follow the brightness: {err}");
+                None
+            }
+        };
+        self.backlight = Some((backlight, token));
+    }
+
+    fn close_backlight(&mut self) {
+        if let Some((_, Some(token))) = self.backlight.take() {
+            self.handle.remove(token);
+        }
+    }
+
+    fn brightness_changed(&mut self) {
+        if let Some((backlight, _)) = &self.backlight {
+            let brightness = backlight.read();
+            if brightness != self.model.brightness {
+                self.model.brightness = brightness;
+                self.update_menu();
+            }
         }
     }
 
@@ -927,7 +1038,7 @@ impl Panel {
                 Some(BarTarget::Menu(kind)) => {
                     bar.view.cancel_press();
                     let same = self.menu.as_ref().is_some_and(|m| {
-                        m.view.kind == kind && m.output == self.bars[index].output
+                        m.view.kind() == kind && m.output == self.bars[index].output
                     });
                     if same {
                         self.close_menu();
@@ -937,7 +1048,11 @@ impl Panel {
                     return;
                 }
                 Some(_) => true,
-                None => false,
+                // An empty spot counts as outside the menu.
+                None => {
+                    self.close_menu();
+                    return;
+                }
             },
             PointerEventKind::Release {
                 button: BTN_LEFT, ..
@@ -964,6 +1079,44 @@ impl Panel {
             bar.dirty = true;
             self.draw(index);
         }
+    }
+}
+
+/// The Settings app's desktop entry.
+const SETTINGS_APP: &str = "porcelain-settings";
+
+/// Whether a popup shows the Wi-Fi networks, which are only read while one does.
+fn shows_network(kind: MenuKind) -> bool {
+    matches!(kind, MenuKind::Network | MenuKind::Control)
+}
+
+/// Tells niri which parts of a popup are glass: only those are blurred and take clicks, so a
+/// click between them goes past the popup and closes it.
+fn set_glass(
+    compositor: &CompositorState,
+    surface: &wl_surface::WlSurface,
+    effect: Option<&ExtBackgroundEffectSurfaceV1>,
+    pieces: &[Rect],
+    radius: f64,
+) {
+    let region = |rects: &[Rect]| {
+        let region = Region::new(compositor)
+            .inspect_err(|err| log::error!("can't make a region: {err}"))
+            .ok()?;
+        for r in rects {
+            region.add(r.x, r.y, r.w, r.h);
+        }
+        Some(region)
+    };
+    if let Some(input) = region(pieces) {
+        surface.set_input_region(Some(input.wl_region()));
+    }
+    let rounded: Vec<Rect> = pieces
+        .iter()
+        .flat_map(|r| rounded_region(*r, radius))
+        .collect();
+    if let (Some(effect), Some(blur)) = (effect, region(&rounded)) {
+        effect.set_blur_region(Some(blur.wl_region()));
     }
 }
 

@@ -6,6 +6,7 @@ use std::fs::File;
 
 use cairo::{Context, Format, ImageSurface, LinearGradient};
 
+use crate::bar::control;
 use crate::bar::dots::Dots;
 use crate::bar::menu::{self, MenuKind};
 use crate::bar::sound::{Output, Sound};
@@ -48,7 +49,7 @@ pub fn main(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
 
     let path = args
         .next()
-        .context("usage: porcelain-shell --preview FILE.png [--dark] [--reduce-transparency] [--scale N] [--width N] [--hover] [--menu network|sound|battery|notifications]")?;
+        .context("usage: porcelain-shell --preview FILE.png [--dark] [--reduce-transparency] [--scale N] [--width N] [--hover] [--menu network|sound|battery|notifications|control]")?;
     let mut options = Options::default();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -63,7 +64,10 @@ pub fn main(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
                     Some("sound") => menu::MenuKind::Sound,
                     Some("battery") => menu::MenuKind::Battery,
                     Some("notifications") => menu::MenuKind::Notifications,
-                    _ => anyhow::bail!("--menu needs network, sound, battery or notifications"),
+                    Some("control") => menu::MenuKind::Control,
+                    _ => anyhow::bail!(
+                        "--menu needs network, sound, battery, notifications or control"
+                    ),
                 })
             }
             other => anyhow::bail!("unknown option {other}"),
@@ -114,6 +118,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             full: false,
             seconds_left: Some(7800),
         }),
+        brightness: Some(0.8),
         appearance,
         look: Look::of(appearance),
     };
@@ -130,9 +135,10 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         }
     };
     let hover = options.hover;
-    let menu = options
-        .menu
-        .map(|kind| menu::preview(kind, &model, scale, size_of, hover.then_some(4)));
+    let menu = options.menu.map(|kind| match kind {
+        MenuKind::Control => control::preview(&model, scale, size_of, hover),
+        _ => menu::preview(kind, &model, scale, size_of, hover.then_some(4)),
+    });
     // The bar and a strip of desktop under it (and the menu).
     let height = match &menu {
         Some((_, h)) => bar_height + px(MENU_GAP, scale) + h + bar_height,

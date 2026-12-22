@@ -27,6 +27,8 @@ pub struct Model {
     pub sound: Option<Sound>,
     pub outputs: Vec<Output>,
     pub battery: Option<Battery>,
+    /// The built-in screen's brightness, 0.0 to 1.0; read while the control center is open.
+    pub brightness: Option<f64>,
     pub appearance: Appearance,
     /// The colors drawn now (crossfading after an appearance change).
     pub look: Look,
@@ -266,17 +268,22 @@ pub fn layout(
         None,
     );
 
+    status(
+        &mut placed,
+        &mut right,
+        MenuKind::Control,
+        Icon::ToggleRight,
+        None,
+        None,
+    );
+
     if let Some(battery) = model.battery {
         let percent = Piece::text(
             format!("{:.0}%", battery.percent),
             PERCENT_FONT_SIZE,
             palette.secondary_text,
         );
-        let (icon, fill) = if battery.charging {
-            (Icon::BatteryCharging, None)
-        } else {
-            (Icon::Battery, Some(battery.percent / 100.))
-        };
+        let (icon, fill) = battery_icon(battery);
         status(
             &mut placed,
             &mut right,
@@ -318,6 +325,15 @@ pub fn layout(
         anchors,
         liquid,
         dots_region,
+    }
+}
+
+/// The battery icon, and how full it's drawn.
+pub fn battery_icon(battery: Battery) -> (Icon, Option<f64>) {
+    if battery.charging {
+        (Icon::BatteryCharging, None)
+    } else {
+        (Icon::Battery, Some(battery.percent / 100.))
     }
 }
 
@@ -529,10 +545,16 @@ mod tests {
         // Placed right to left.
         assert_eq!(
             icons,
-            [Icon::Bell, Icon::Battery, Icon::Volume2, Icon::Wifi]
+            [
+                Icon::Bell,
+                Icon::ToggleRight,
+                Icon::Battery,
+                Icon::Volume2,
+                Icon::Wifi
+            ]
         );
-        // Two dots (the empty workspace has none) and four status icons.
-        assert_eq!(hits.len(), 6);
+        // Two dots (the empty workspace has none) and five status icons.
+        assert_eq!(hits.len(), 7);
 
         // The bell's box is 18 px from the right edge.
         let bell = placed
@@ -611,7 +633,7 @@ mod tests {
             .iter()
             .filter(|p| matches!(p.piece, Piece::Icon { .. }))
             .count();
-        assert_eq!(icons, 3, "network, sound and the bell");
+        assert_eq!(icons, 4, "network, sound, the control center and the bell");
         assert!(
             !placed
                 .iter()
@@ -708,6 +730,7 @@ mod tests {
             menus,
             [
                 MenuKind::Notifications,
+                MenuKind::Control,
                 MenuKind::Battery,
                 MenuKind::Sound,
                 MenuKind::Network
