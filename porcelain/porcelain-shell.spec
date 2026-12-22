@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.7.0
+Version:        0.7.1
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -103,6 +103,11 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Tue Dec 22 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.7.1-1
+- Fix a crash since 0.7.0: opening search with a menu of the bar open (or the
+  other way round) ended the shell. Pressing one panel now closes the other's
+  popup, and so does Super+D
+
 * Mon Dec 21 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.7.0-1
 - The top bar and the dock are one program, porcelain-shell, sharing one
   Wayland connection, GPU context, niri event stream and settings watcher;

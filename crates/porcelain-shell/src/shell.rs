@@ -16,7 +16,7 @@ use smithay_client_toolkit::seat::keyboard::{
     KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers,
 };
 use smithay_client_toolkit::seat::pointer::{
-    PointerEvent, PointerHandler, ThemeSpec, ThemedPointer,
+    PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
 };
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::WaylandSurface;
@@ -40,7 +40,7 @@ use wayland_protocols::xdg::shell::client::xdg_wm_base;
 
 use crate::{bar, dock};
 
-/// Which panel has the keyboard.
+/// One of the two panels: the one with the keyboard, or that an event is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
     Bar,
@@ -97,6 +97,23 @@ impl Shell {
             bar,
             dock,
         })
+    }
+
+    /// Super+D (`porcelain-shell --search`): opens search, or closes it.
+    pub fn toggle_search(&mut self) {
+        self.bar.close_menu();
+        self.dock.toggle_search();
+    }
+
+    /// Closes the popup of the panel that isn't `pressed`. The compositor closes a popup when
+    /// another app is clicked, but both panels are one app. It must close before the pressed
+    /// panel opens its own: a second popup that takes the input is a protocol error, which
+    /// ends the shell.
+    fn close_other_popup(&mut self, pressed: Focus) {
+        match pressed {
+            Focus::Bar => self.dock.close_search(),
+            Focus::Dock => self.bar.close_menu(),
+        }
     }
 
     /// niri's workspaces or windows changed.
@@ -349,10 +366,15 @@ impl PointerHandler for Shell {
         events: &[PointerEvent],
     ) {
         for event in events {
-            match self.owner(&event.surface) {
-                Some(Focus::Bar) => self.bar.pointer_event(event),
-                Some(Focus::Dock) => self.dock.pointer_event(event),
-                None => {}
+            let Some(panel) = self.owner(&event.surface) else {
+                continue;
+            };
+            if matches!(event.kind, PointerEventKind::Press { .. }) {
+                self.close_other_popup(panel);
+            }
+            match panel {
+                Focus::Bar => self.bar.pointer_event(event),
+                Focus::Dock => self.dock.pointer_event(event),
             }
         }
     }

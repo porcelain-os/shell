@@ -714,7 +714,8 @@ impl Panel {
         self.draw(index);
     }
 
-    fn close_menu(&mut self) {
+    /// Closes the open menu, if there is one.
+    pub fn close_menu(&mut self) {
         let Some(mut menu) = self.menu.take() else {
             return;
         };

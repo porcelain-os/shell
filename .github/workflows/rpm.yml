@@ -58,6 +58,12 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Click through the popups in niri
+        run: |
+          dnf5 -y install --setopt=install_weak_deps=False niri sway wlrctl mesa-dri-drivers
+          cargo build --locked -p porcelain-shell
+          porcelain/test-popups.sh target/debug/porcelain-shell
+
   rpm:
     strategy:
       fail-fast: false

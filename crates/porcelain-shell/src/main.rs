@@ -129,7 +129,7 @@ fn run() -> anyhow::Result<()> {
                             let mut message = [0u8; 16];
                             let n = stream.read(&mut message).unwrap_or(0);
                             if message[..n].trim_ascii() == b"search" {
-                                shell.dock.toggle_search();
+                                shell.toggle_search();
                             }
                         }
                         Ok(PostAction::Continue)
