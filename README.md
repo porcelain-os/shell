@@ -184,6 +184,9 @@ cargo build --release
 cargo test
 ```
 
+`porcelain/test-popups.sh target/release/porcelain-shell` clicks through the menus and search in
+a real niri without a screen (it needs niri, sway and wlrctl). CI runs it too.
+
 ## Releases
 
 CI builds x86_64 and aarch64 RPMs on every push. A tag `v<version>-<release>` (for example

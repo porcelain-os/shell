@@ -796,7 +796,8 @@ impl Panel {
         open.popup = Some(popup);
     }
 
-    fn close_search(&mut self) {
+    /// Closes search, if it's open.
+    pub fn close_search(&mut self) {
         let Some(mut open) = self.search.take() else {
             return;
         };
