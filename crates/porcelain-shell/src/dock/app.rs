@@ -178,7 +178,7 @@ pub struct Panel {
 
 /// The logo for the launcher button: installed with the shell, or from the source tree.
 fn logo_path() -> PathBuf {
-    let installed = PathBuf::from("/usr/share/porcelain-shell/logo.png");
+    let installed = PathBuf::from(porcelain_ui::config::LOGO);
     if installed.is_file() {
         installed
     } else {

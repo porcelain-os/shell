@@ -163,6 +163,18 @@ pub enum Icon {
     Search,
     /// An app without an icon.
     Square,
+    /// Settings' pages: Appearance, Displays, Dock and About.
+    Sun,
+    Monitor,
+    Sidebar,
+    Info,
+    /// The handle that drags a row.
+    Menu,
+    Plus,
+    X,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
 }
 
 /// Draws an icon into a square image `ICON_SIZE` logical pixels wide.
@@ -576,6 +588,51 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.line(21., 21., 16.65, 16.65);
         }
         Icon::Square => p.rect(3., 3., 18., 18., 2.),
+        Icon::Sun => {
+            p.move_to(17., 12.);
+            p.arc_to(5., false, true, 7., 12.);
+            p.arc_to(5., false, true, 17., 12.);
+            p.line(12., 1., 12., 3.);
+            p.line(12., 21., 12., 23.);
+            p.line(4.22, 4.22, 5.64, 5.64);
+            p.line(18.36, 18.36, 19.78, 19.78);
+            p.line(1., 12., 3., 12.);
+            p.line(21., 12., 23., 12.);
+            p.line(4.22, 19.78, 5.64, 18.36);
+            p.line(18.36, 5.64, 19.78, 4.22);
+        }
+        Icon::Monitor => {
+            p.rect(2., 3., 20., 14., 2.);
+            p.line(8., 21., 16., 21.);
+            p.line(12., 17., 12., 21.);
+        }
+        Icon::Sidebar => {
+            p.rect(3., 3., 18., 18., 2.);
+            p.line(9., 3., 9., 21.);
+        }
+        Icon::Info => {
+            p.move_to(22., 12.);
+            p.arc_to(10., false, true, 2., 12.);
+            p.arc_to(10., false, true, 22., 12.);
+            p.line(12., 16., 12., 12.);
+            p.dot(12., 8.);
+        }
+        Icon::Menu => {
+            p.line(3., 12., 21., 12.);
+            p.line(3., 6., 21., 6.);
+            p.line(3., 18., 21., 18.);
+        }
+        Icon::Plus => {
+            p.line(12., 5., 12., 19.);
+            p.line(5., 12., 19., 12.);
+        }
+        Icon::X => {
+            p.line(18., 6., 6., 18.);
+            p.line(6., 6., 18., 18.);
+        }
+        Icon::ChevronDown => p.polyline(&[(6., 9.), (12., 15.), (18., 9.)]),
+        Icon::ChevronLeft => p.polyline(&[(15., 18.), (9., 12.), (15., 6.)]),
+        Icon::ChevronRight => p.polyline(&[(9., 18.), (15., 12.), (9., 6.)]),
         Icon::Check => p.polyline(&[(20., 6.), (9., 17.), (4., 12.)]),
         Icon::Lock => {
             p.rect(3., 11., 18., 11., 2.);

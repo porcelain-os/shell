@@ -6,7 +6,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use porcelain_ui::paint::Icon;
+use crate::paint::Icon;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct App {

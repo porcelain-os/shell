@@ -1,6 +1,5 @@
-//! Porcelain's settings file, `~/.config/porcelain/settings.json`, until there is a settings
-//! app. It's listed in app search as "Settings" and opens in Text Editor; a change applies as
-//! soon as the file is saved.
+//! Porcelain's settings file, `~/.config/porcelain/settings.json`. The Settings app reads and
+//! writes it, and it can be edited by hand; a change applies as soon as the file is saved.
 //!
 //! ```json
 //! {
@@ -33,6 +32,11 @@ use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use serde::{Deserialize, Serialize};
 
 use crate::theme::Appearance;
+
+/// The wallpapers of light and dark mode, from the OS image, and Porcelain's logo.
+pub const LIGHT_WALLPAPER: &str = "/usr/share/backgrounds/porcelain/porcelain-light.png";
+pub const DARK_WALLPAPER: &str = "/usr/share/backgrounds/porcelain/porcelain-dark.png";
+pub const LOGO: &str = "/usr/share/porcelain-shell/logo.png";
 
 /// What the file says at the top, for whoever opens it.
 pub const ABOUT: &str = "Porcelain settings. Change a value and save: it applies at once. \

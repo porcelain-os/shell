@@ -12,10 +12,11 @@ itself, without written permission from Porcelain OS.
 
 - `data/logo.png`: the logo, on the dock's launcher button
 - `data/porcelain-settings.svg`: the Settings icon
+- `docs/settings-light.png`, `docs/settings-dark.png`: pictures of the Settings window
 
 ## Other people's work in this repository
 
-- **Feather icons** (feathericons.com): the paths of the status, menu and dock icons drawn by
+- **Feather icons** (feathericons.com): the paths of the status, menu, dock and Settings icons drawn by
   `crates/porcelain-ui`. © 2013-2023 Cole Bemis, MIT license: [LICENSES/feather.txt](LICENSES/feather.txt).
 - **Lucide's "ethernet-port" icon** (lucide.dev): the wired network icon. © Lucide Icons and
   Contributors, ISC license: [LICENSES/lucide.txt](LICENSES/lucide.txt).

@@ -4,7 +4,7 @@
 //! slides away from maximized windows, like the top bar.
 
 pub mod app;
-pub mod apps;
+pub use porcelain_ui::apps;
 #[cfg(feature = "preview")]
 pub mod preview;
 pub mod search;

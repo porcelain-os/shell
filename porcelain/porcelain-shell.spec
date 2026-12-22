@@ -10,14 +10,14 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.8.0
+Version:        0.10.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
-# The code is GPL-3.0-or-later; the vendored crates and the Feather (MIT) and Lucide (ISC) icon
-# paths bring the others. The logo and the Settings icon are Porcelain OS artwork, all rights
-# reserved (ASSETS-LICENSE.md).
-License:        GPL-3.0-or-later AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT AND Unicode-3.0 AND Unlicense AND Zlib AND LicenseRef-Porcelain-All-Rights-Reserved
+# The code is GPL-3.0-or-later. Slint, which draws Settings, is used under GPL-3.0-only; the
+# other vendored crates and the Feather (MIT) and Lucide (ISC) icon paths bring the rest. The
+# logo and the Settings icon are Porcelain OS artwork, all rights reserved (ASSETS-LICENSE.md).
+License:        GPL-3.0-or-later AND GPL-3.0-only AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT AND Unicode-3.0 AND Unlicense AND Zlib AND LicenseRef-Porcelain-All-Rights-Reserved
 URL:            https://github.com/porcelain-os/shell
 # git archive of the source, and its crates from `cargo vendor`.
 Source0:        porcelain-shell-%{version}.tar.gz
@@ -26,13 +26,14 @@ Source2:        vendor.toml
 
 ExcludeArch:    %{ix86}
 
-BuildRequires:  cargo >= 1.88
-BuildRequires:  rust >= 1.88
+BuildRequires:  cargo >= 1.95
+BuildRequires:  rust >= 1.95
 BuildRequires:  gcc
 BuildRequires:  pkgconfig(cairo)
 BuildRequires:  pkgconfig(cairo-gobject)
 BuildRequires:  pkgconfig(dbus-1)
 BuildRequires:  pkgconfig(egl)
+BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(libpulse)
 BuildRequires:  pkgconfig(pango)
 BuildRequires:  pkgconfig(pangocairo)
@@ -49,8 +50,6 @@ Requires(post): fontconfig
 Requires(postun): fontconfig
 # Battery status (started on demand through D-Bus).
 Requires:       upower
-# Opens the settings file.
-Requires:       gnome-text-editor
 # GPU drivers, loaded at run time.
 Requires:       mesa-dri-drivers
 Requires:       mesa-libEGL
@@ -58,8 +57,8 @@ Requires:       mesa-libEGL
 %description
 The Porcelain OS desktop shell, drawn on the GPU as layer-shell clients: the
 wallpaper, the top bar (workspaces, the date and time, Wi-Fi, sound, battery and
-notifications), the dock (app search, pinned and open apps), and Settings (a
-settings file for the displays and the dock, applied as it is saved).
+notifications) and the dock (app search, pinned and open apps); and Settings, a
+window for the appearance, the displays and the dock.
 
 %prep
 %autosetup -n porcelain-shell-%{version} -a1
@@ -76,6 +75,7 @@ cargo build --release --frozen --offline
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings -t %{buildroot}%{_bindir}
+install -Dpm0755 target/release/porcelain-settings-daemon -t %{buildroot}%{_bindir}
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
@@ -96,6 +96,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 %doc README.md
 %{_bindir}/porcelain-shell
 %{_bindir}/porcelain-settings
+%{_bindir}/porcelain-settings-daemon
 %{_datadir}/porcelain-shell/
 %{_datadir}/applications/porcelain-settings.desktop
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
@@ -103,6 +104,12 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Wed Dec 23 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.10.0-1
+- Settings is a window: Appearance (light or dark, Reduce transparency, Reduce
+  motion), Displays (resolution, refresh rate, size), Dock (add, remove and
+  drag the pinned apps) and About. Changes apply at once. It used to open the
+  settings file in Text Editor
+
 * Tue Dec 22 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.8.0-1
 - Dark mode switches everything: the shell draws the wallpaper (instead of
   swaybg) and crossfades between the light and dark one, and the settings

@@ -1,0 +1,191 @@
+// The Settings window: the pages on the left, the chosen page on the right.
+import { Tokens } from "tokens.slint";
+import { Theme, Art } from "theme.slint";
+import { Icon, Label, Middle, Page } from "parts.slint";
+import { Dropdown, DropdownLayer } from "dropdown.slint";
+import { Settings, AppearancePage, DisplaysPage, DockPage, AboutPage, CreditsPage } from "pages.slint";
+
+export { Theme, Art, Page, Dropdown, Settings }
+
+export component SettingsWindow inherits Window {
+    // The pages in the list, and Credits after them, which opens from About.
+    in-out property <int> page;
+    private property <int> credits: 4;
+    private property <int> chosen: min(root.page, 3);
+    callback page-opened(page: int);
+    callback file-changed();
+
+    title: "Settings";
+    preferred-width: Tokens.settings-width;
+    preferred-height: Tokens.settings-height;
+    background: transparent;
+    default-font-family: Tokens.font-family;
+    default-font-size: Tokens.font-interface;
+
+    function open(page: int) {
+        Dropdown.open = false;
+        flick.content-y = 0px;
+        root.page = page;
+        root.page-opened(page);
+    }
+
+    init => {
+        list.focus();
+    }
+
+    // Light and dark crossfade, and so do glass and solid.
+    private property <float> dark-amount: Theme.dark ? 1 : 0;
+    animate dark-amount {
+        duration: Theme.fades ? Tokens.motion-dark-mode-fade-ms : 0ms;
+        easing: Tokens.motion-glide;
+    }
+    changed dark-amount => {
+        Theme.dark-amount = self.dark-amount;
+    }
+    private property <float> solid-amount: Theme.solid ? 1 : 0;
+    animate solid-amount {
+        duration: Theme.fades ? Tokens.motion-solid-fade-ms : 0ms;
+        easing: Tokens.motion-glide;
+    }
+    changed solid-amount => {
+        Theme.solid-amount = self.solid-amount;
+    }
+
+    // The glass: niri blurs what's behind it.
+    Rectangle {
+        background: Theme.background;
+    }
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(_) => {
+            Page.keyboard = true;
+            return reject;
+        }
+        // Not taken here, only noticed: the control under the mouse still gets the click.
+        TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    Page.keyboard = false;
+                }
+            }
+        }
+    HorizontalLayout {
+        Rectangle {
+            width: Tokens.settings-sidebar-width;
+            list := FocusScope {
+                focus-on-click: false;
+                key-pressed(event) => {
+                    if event.text == Key.UpArrow {
+                        root.open(max(root.chosen - 1, 0));
+                        return accept;
+                    }
+                    if event.text == Key.DownArrow {
+                        root.open(min(root.chosen + 1, 3));
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            VerticalLayout {
+                padding: Tokens.settings-sidebar-padding;
+                padding-top: Tokens.settings-sidebar-top;
+                spacing: Tokens.settings-sidebar-gap;
+                alignment: start;
+                accessible-role: tab-list;
+                accessible-label: "Pages";
+                for item[i] in [
+                    { name: "Appearance", icon: "sun" },
+                    { name: "Displays", icon: "monitor" },
+                    { name: "Dock", icon: "sidebar" },
+                    { name: "About", icon: "info" },
+                ]: row := Rectangle {
+                    private property <bool> on: i == root.chosen;
+                    private property <color> ink: self.on || touch.has-hover ? Theme.text : Theme.secondary-text;
+                    height: Tokens.menu-row-height;
+                    border-radius: Tokens.radius-button;
+                    background: self.on ? Theme.line : transparent;
+                    accessible-role: tab;
+                    accessible-label: item.name;
+                    accessible-item-selectable: true;
+                    accessible-item-selected: self.on;
+                    accessible-item-index: i;
+                    accessible-action-default => {
+                        root.open(i);
+                    }
+                    touch := TouchArea {
+                        clicked => {
+                            root.open(i);
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: Tokens.settings-sidebar-inset;
+                        spacing: Tokens.menu-row-icon-gap;
+                        Middle {
+                            Icon {
+                                name: item.icon;
+                                ink: row.ink;
+                                lit: touch.has-hover || (list.has-focus && Page.keyboard && row.on);
+                                pressed: touch.pressed;
+                            }
+                        }
+                        Label {
+                            text: item.name;
+                            strong: row.on;
+                            color: row.ink;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            width: max(1, floor(1px / 1phx)) * 1phx;
+            background: Theme.line;
+        }
+        area := Rectangle {
+            horizontal-stretch: 1;
+            min-width: Tokens.settings-width - Tokens.settings-sidebar-width - 1px;
+            flick := Flickable {
+                interactive: false;
+                content-width: self.width;
+                content-height: max(self.height, body.preferred-height);
+                body := VerticalLayout {
+                    // A page keeps its width in a bigger window, in the middle.
+                    x: (parent.width - self.width) / 2;
+                    y: 0px;
+                    width: Tokens.settings-width - Tokens.settings-sidebar-width - 1px;
+                    padding: Tokens.settings-page-padding;
+                    padding-top: Tokens.settings-page-top;
+                    alignment: start;
+                    if root.page == 0: AppearancePage { }
+                    if root.page == 1: DisplaysPage { }
+                    if root.page == 2: DockPage { }
+                    if root.page == 3: AboutPage {
+                        credits => {
+                            root.open(root.credits);
+                        }
+                    }
+                    if root.page == root.credits: CreditsPage {
+                        back => {
+                            root.open(3);
+                            list.focus();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    DropdownLayer { }
+    }
+
+    // A control that gets the keyboard scrolls into view.
+    public function reveal(y: length, height: length) {
+        let lowest = min(0px, root.height - flick.content-height);
+        if y < Tokens.settings-page-top {
+            flick.content-y = min(0px, flick.content-y + Tokens.settings-page-top - y);
+        } else if y + height > root.height - Tokens.settings-page-padding {
+            flick.content-y = max(lowest, flick.content-y - (y + height - (root.height - Tokens.settings-page-padding)));
+        }
+    }
+}

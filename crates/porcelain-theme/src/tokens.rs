@@ -54,6 +54,10 @@ pub struct Palette {
     pub desktop_top: crate::Color,
     /// The bottom of the desktop's background gradient, and niri's base color behind the wallpaper.
     pub desktop_bottom: crate::Color,
+    /// The chosen one of a row of choices in Settings (100%, 125%...), on color.track.
+    pub segment_on: crate::Color,
+    /// The dock in Settings' small pictures of light and dark mode.
+    pub preview_dock: crate::Color,
     /// Status colors, the same in both modes.
     pub status_red: crate::Color,
     /// Status colors, the same in both modes.
@@ -80,6 +84,8 @@ pub const LIGHT: Palette = Palette {
     knob_edge: crate::Color::hex(0x000000).with_alpha(0.08),
     desktop_top: crate::Color::hex(0xFBFCFD),
     desktop_bottom: crate::Color::hex(0xEEF2F8),
+    segment_on: crate::Color::hex(0xFFFFFF),
+    preview_dock: crate::Color::hex(0xFFFFFF).with_alpha(0.7),
     status_red: crate::Color::hex(0xED6666),
     status_yellow: crate::Color::hex(0xEDC266),
     status_green: crate::Color::hex(0x66C78F),
@@ -103,6 +109,8 @@ pub const DARK: Palette = Palette {
     knob_edge: crate::Color::hex(0x000000).with_alpha(0.08),
     desktop_top: crate::Color::hex(0x1C1D22),
     desktop_bottom: crate::Color::hex(0x08080A),
+    segment_on: crate::Color::hex(0xFFFFFF).with_alpha(0.18),
+    preview_dock: crate::Color::hex(0xFFFFFF).with_alpha(0.15),
     status_red: crate::Color::hex(0xED6666),
     status_yellow: crate::Color::hex(0xEDC266),
     status_green: crate::Color::hex(0x66C78F),
@@ -126,6 +134,8 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
         knob_edge: a.knob_edge.mix(b.knob_edge, t),
         desktop_top: a.desktop_top.mix(b.desktop_top, t),
         desktop_bottom: a.desktop_bottom.mix(b.desktop_bottom, t),
+        segment_on: a.segment_on.mix(b.segment_on, t),
+        preview_dock: a.preview_dock.mix(b.preview_dock, t),
         status_red: a.status_red.mix(b.status_red, t),
         status_yellow: a.status_yellow.mix(b.status_yellow, t),
         status_green: a.status_green.mix(b.status_green, t),
@@ -514,5 +524,133 @@ pub mod search {
     pub const ROW_FADE_MS: u32 = 150;
     /// New rows fade in; the panel's height eases.
     pub const RESIZE_MS: u32 = 200;
+}
+
+pub mod settings {
+    //! The Settings window: glass, with the pages listed on the left and the chosen page on the right.
+    //! Pages are made of cards (glass on glass, with radius.menu corners) holding rows. The rows of the
+    //! page list and of the drop-down lists are as tall as a menu's (menu.row-height), and the switches
+    //! are the menus' (menu.switch-*).
+
+    /// The window's size when it opens, without its title bar.
+    pub const WIDTH: f64 = 720.0;
+    /// The window's size when it opens, without its title bar.
+    pub const HEIGHT: f64 = 444.0;
+    /// The page list on the left: its width, the space around it and above its first row, the space
+    /// between rows, and where a row's icon starts. The chosen page's row is filled with color.line.
+    pub const SIDEBAR_WIDTH: f64 = 198.0;
+    /// The page list on the left: its width, the space around it and above its first row, the space
+    /// between rows, and where a row's icon starts. The chosen page's row is filled with color.line.
+    pub const SIDEBAR_PADDING: f64 = 12.0;
+    /// The page list on the left: its width, the space around it and above its first row, the space
+    /// between rows, and where a row's icon starts. The chosen page's row is filled with color.line.
+    pub const SIDEBAR_TOP: f64 = 6.0;
+    /// The page list on the left: its width, the space around it and above its first row, the space
+    /// between rows, and where a row's icon starts. The chosen page's row is filled with color.line.
+    pub const SIDEBAR_GAP: f64 = 3.0;
+    /// The page list on the left: its width, the space around it and above its first row, the space
+    /// between rows, and where a row's icon starts. The chosen page's row is filled with color.line.
+    pub const SIDEBAR_INSET: f64 = 12.0;
+    /// Space around the page, and above it.
+    pub const PAGE_PADDING: f64 = 24.0;
+    /// Space around the page, and above it.
+    pub const PAGE_TOP: f64 = 12.0;
+    /// Space between a page's parts.
+    pub const SECTION_GAP: f64 = 18.0;
+    /// A heading above a card ("Built-in display"), and the space between it and the card.
+    pub const HEADING_HEIGHT: f64 = 24.0;
+    /// A heading above a card ("Built-in display"), and the space between it and the card.
+    pub const HEADING_GAP: f64 = 6.0;
+    /// Where a card's rows start and end, from its sides.
+    pub const CARD_INSET: f64 = 18.0;
+    /// A row in a card; one with a line of explanation under its name; one that only shows a fact.
+    pub const ROW_HEIGHT: f64 = 48.0;
+    /// A row in a card; one with a line of explanation under its name; one that only shows a fact.
+    pub const TALL_ROW_HEIGHT: f64 = 60.0;
+    /// A row in a card; one with a line of explanation under its name; one that only shows a fact.
+    pub const FACT_ROW_HEIGHT: f64 = 42.0;
+    /// Space between things in a row.
+    pub const ITEM_GAP: f64 = 12.0;
+    /// Space between a row's name and its explanation.
+    pub const LINE_GAP: f64 = 3.0;
+    /// Small icons: arrows, ticks, the x that removes an app, the handle that drags one.
+    pub const SMALL_ICON: f64 = 14.0;
+    /// Space between a small icon and the text it belongs to.
+    pub const SMALL_ICON_GAP: f64 = 6.0;
+    /// The pictures of light and dark mode: their height, and the space between them.
+    pub const PREVIEW_HEIGHT: f64 = 126.0;
+    /// The pictures of light and dark mode: their height, and the space between them.
+    pub const PREVIEW_GAP: f64 = 18.0;
+    /// The ring around the chosen picture (color.accent) sits this far outside it.
+    pub const PREVIEW_RING: f64 = 3.0;
+    /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
+    pub const PREVIEW_BAR: f64 = 6.0;
+    /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
+    pub const PREVIEW_WINDOW_TOP: f64 = 24.0;
+    /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
+    pub const PREVIEW_WINDOW_WIDTH: f64 = 0.52;
+    /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
+    pub const PREVIEW_WINDOW_HEIGHT: f64 = 66.0;
+    /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
+    pub const PREVIEW_WINDOW_RADIUS: f64 = 6.0;
+    /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
+    pub const PREVIEW_DOCK_WIDTH: f64 = 72.0;
+    /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
+    pub const PREVIEW_DOCK_HEIGHT: f64 = 9.0;
+    /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
+    pub const PREVIEW_DOCK_BOTTOM: f64 = 6.0;
+    /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
+    pub const PREVIEW_DOCK_RADIUS: f64 = 3.0;
+    /// The lines standing for text in the pictures' window: where they start, how thick and long they
+    /// are, and how strong next to color.text. The first is a heading.
+    pub const PREVIEW_LINE_INSET: f64 = 9.0;
+    /// The lines standing for text in the pictures' window: where they start, how thick and long they
+    /// are, and how strong next to color.text. The first is a heading.
+    pub const PREVIEW_LINE_TOP: f64 = 18.0;
+    /// The lines standing for text in the pictures' window: where they start, how thick and long they
+    /// are, and how strong next to color.text. The first is a heading.
+    pub const PREVIEW_LINE_STEP: f64 = 9.0;
+    /// The lines standing for text in the pictures' window: where they start, how thick and long they
+    /// are, and how strong next to color.text. The first is a heading.
+    pub const PREVIEW_LINE_HEIGHT: f64 = 3.0;
+    /// The lines standing for text in the pictures' window: where they start, how thick and long they
+    /// are, and how strong next to color.text. The first is a heading.
+    pub const PREVIEW_LINE_FIRST: f64 = 48.0;
+    /// The lines standing for text in the pictures' window: where they start, how thick and long they
+    /// are, and how strong next to color.text. The first is a heading.
+    pub const PREVIEW_LINE_SECOND: f64 = 72.0;
+    /// The lines standing for text in the pictures' window: where they start, how thick and long they
+    /// are, and how strong next to color.text. The first is a heading.
+    pub const PREVIEW_LINE_THIRD: f64 = 60.0;
+    /// The lines standing for text in the pictures' window: where they start, how thick and long they
+    /// are, and how strong next to color.text. The first is a heading.
+    pub const PREVIEW_HEADING_STRENGTH: f64 = 0.5;
+    /// The lines standing for text in the pictures' window: where they start, how thick and long they
+    /// are, and how strong next to color.text. The first is a heading.
+    pub const PREVIEW_TEXT_STRENGTH: f64 = 0.25;
+    /// A row of choices (100%, 125%...): its height, each choice's width, and how far in the chosen
+    /// one sits.
+    pub const SEGMENT_HEIGHT: f64 = 30.0;
+    /// A row of choices (100%, 125%...): its height, each choice's width, and how far in the chosen
+    /// one sits.
+    pub const SEGMENT_WIDTH: f64 = 51.0;
+    /// A row of choices (100%, 125%...): its height, each choice's width, and how far in the chosen
+    /// one sits.
+    pub const SEGMENT_INSET: f64 = 2.0;
+    /// A drop-down list: solid (color.solid), with radius.menu corners. Its width, the space above the
+    /// first row and below the last, and where rows start and end.
+    pub const DROPDOWN_WIDTH: f64 = 216.0;
+    /// A drop-down list: solid (color.solid), with radius.menu corners. Its width, the space above the
+    /// first row and below the last, and where rows start and end.
+    pub const DROPDOWN_PADDING: f64 = 6.0;
+    /// A drop-down list: solid (color.solid), with radius.menu corners. Its width, the space above the
+    /// first row and below the last, and where rows start and end.
+    pub const DROPDOWN_INSET: f64 = 12.0;
+    /// It is at most this many rows tall; longer lists scroll.
+    pub const DROPDOWN_MAX_ROWS: usize = 6;
+    /// The logo on the About page, and the space between it and the lines under it.
+    pub const LOGO: f64 = 72.0;
+    /// The logo on the About page, and the space between it and the lines under it.
+    pub const LOGO_GAP: f64 = 6.0;
 }
 

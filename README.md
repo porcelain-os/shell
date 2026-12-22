@@ -158,10 +158,24 @@ magnifies. Its namespace is `porcelain-dock`; niri blurs it with a 16 px corner 
 
 ## porcelain-settings
 
-Settings, as a file until there is a settings app: `~/.config/porcelain/settings.json`.
-"Settings" in app search (and the dock) runs `porcelain-settings`, which fills in the connected
-displays with their current resolution and scale and the resolutions they offer, then opens
-the file in Text Editor.
+![Settings in light mode](docs/settings-light.png)
+![Settings in dark mode](docs/settings-dark.png)
+
+The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
+`porcelain-settings`):
+
+- Appearance: light or dark, Reduce transparency, Reduce motion.
+- Displays: each connected display's resolution, refresh rate and size. Sizes that would leave
+  no room for this window aren't offered.
+- Dock: the pinned apps. Drag them into order (or Alt with the arrow keys), remove them, and add
+  others.
+- About: the version, the computer, and Credits.
+
+There is no Save button: every change is written at once to
+`~/.config/porcelain/settings.json`, which the settings daemon, the bar and the dock follow. The
+window follows the file too, so it can also be edited by hand; a file that can't be read is kept
+as `settings.broken.json` when Settings writes a new one. Settings also lists the connected
+displays in it, with the resolutions they offer.
 
 ```json
 {
@@ -177,7 +191,8 @@ the file in Text Editor.
 }
 ```
 
-`porcelain-settings --daemon` runs with the session and applies the file at login and each time
+`porcelain-settings --daemon` runs with the session (as `porcelain-settings-daemon`, a small
+program without the window) and applies the file at login and each time
 it is saved: the appearance and the displays through niri's IPC (`scale` makes everything
 bigger: 1.25 is 125%), and dark mode to the apps that don't read this file:
 
@@ -188,6 +203,23 @@ bigger: 1.25 is 125%), and dark mode to the apps that don't read this file:
 
 A resolution the display doesn't offer, or a scale outside 0.5 to 4, is skipped, so a typo
 never leaves the screen black. The dock follows `pinned` as soon as the file is saved.
+
+The window is in `crates/porcelain-settings/ui`. Its colors, sizes and timings are the design
+tokens, which `build.rs` writes into a Slint file, so nothing there is a value of its own
+(`tests/design_values.rs` checks that too). Its icons are drawn by the same code as the bar's
+and the dock's. Everything can be done with the keyboard, and screen readers get every control.
+
+Behind the window, niri blurs what the glass shows:
+
+```kdl
+window-rule {
+    match app-id="^porcelain-settings$"
+    background-effect {
+        blur true
+        xray false
+    }
+}
+```
 
 ## Building
 
@@ -201,7 +233,9 @@ cargo test
 ```
 
 `porcelain/test-popups.sh target/release/porcelain-shell` clicks through the menus and search in
-a real niri without a screen (it needs niri, sway and wlrctl). CI runs it too.
+a real niri without a screen (it needs niri, sway and wlrctl), and
+`porcelain/test-settings.sh target/release/porcelain-settings` opens Settings there, clicks, and
+checks the picture and the settings file (it needs grim too). CI runs both.
 
 ## Releases
 
@@ -217,6 +251,9 @@ The Porcelain OS name, logo, icons and other artwork (here, the logo and the Set
 © 2026 Porcelain OS, all rights reserved, and are not covered by the GPL: see
 [ASSETS-LICENSE.md](ASSETS-LICENSE.md).
 
-The status, menu and dock icons are Feather's (feathericons.com, MIT:
+The status, menu, dock and Settings icons are Feather's (feathericons.com, MIT:
 [LICENSES/feather.txt](LICENSES/feather.txt)); the wired network icon is Lucide's
 "ethernet-port" (lucide.dev, ISC: [LICENSES/lucide.txt](LICENSES/lucide.txt)).
+
+Settings uses Slint under its GPL-3.0-only option, so the `porcelain-settings` program as a
+whole is under GPL version 3.

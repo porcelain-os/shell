@@ -1,11 +1,12 @@
 [Desktop Entry]
-# Porcelain OS: the settings file (displays, dock), opened in Text Editor.
+# Porcelain OS: the Settings window.
 Type=Application
 Exec=porcelain-settings
 Icon=porcelain-settings
 Terminal=false
 Categories=Settings;
-Keywords=settings;preferences;display;resolution;scale;size;dock;
+StartupWMClass=porcelain-settings
+Keywords=settings;preferences;appearance;dark;light;transparency;motion;display;resolution;refresh;scale;size;dock;about;version;
 
 Name=Settings
-Comment=Display resolution and size, dock apps
+Comment=Appearance, displays, the dock, and about this computer
