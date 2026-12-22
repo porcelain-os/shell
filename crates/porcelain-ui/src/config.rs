@@ -156,6 +156,13 @@ pub fn parse(text: &str) -> anyhow::Result<Settings> {
     Ok(serde_json::from_str(text)?)
 }
 
+/// Turns dark mode on or off in the settings file; everything that watches it follows.
+pub fn set_dark_mode(on: bool) -> anyhow::Result<()> {
+    let mut settings = load()?;
+    settings.appearance.dark_mode = on;
+    save(&settings)
+}
+
 /// Writes the settings, replacing the file at once (so a reader never sees half of it).
 pub fn save(settings: &Settings) -> anyhow::Result<()> {
     let dir = dir();

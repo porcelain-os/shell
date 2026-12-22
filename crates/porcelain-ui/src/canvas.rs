@@ -46,6 +46,14 @@ pub enum Piece {
         radius: f64,
         color: Color,
     },
+    /// The light along clear glass's edge, brightest at the top left: `light` is its color at
+    /// the start, along the middle and at the end.
+    Edge {
+        width: f64,
+        height: f64,
+        radius: f64,
+        light: [Color; 3],
+    },
     /// An icon at another size than the bar's (the dock's tiles).
     Glyph { icon: Icon, size: f64, color: Color },
     /// An image from a file (an app's icon, the logo), `size` wide; with `tint`, only its
@@ -64,6 +72,16 @@ impl Piece {
             size,
             color,
             style: TextStyle::default(),
+        }
+    }
+
+    /// Clear glass's edge light, for a piece of glass this size.
+    pub fn edge(width: f64, height: f64, radius: f64, palette: &Palette) -> Self {
+        Piece::Edge {
+            width,
+            height,
+            radius,
+            light: [palette.edge_start, palette.edge_middle, palette.edge_end],
         }
     }
 
@@ -119,6 +137,17 @@ impl Piece {
                 radius,
                 color,
             } => format!("frame|{width}|{height}|{radius}|{:08x}", color.key()),
+            Piece::Edge {
+                width,
+                height,
+                radius,
+                light: [a, b, c],
+            } => format!(
+                "edge|{width}|{height}|{radius}|{:08x}{:08x}{:08x}",
+                a.key(),
+                b.key(),
+                c.key()
+            ),
             Piece::Image { path, size, tint } => {
                 format!("image|{size}|{:?}|{}", tint.map(Color::key), path.display())
             }
@@ -136,6 +165,7 @@ impl Piece {
             | Piece::Glow { color, .. }
             | Piece::Glyph { color, .. }
             | Piece::Frame { color, .. } => *color = new,
+            Piece::Edge { light, .. } => *light = [new; 3],
             Piece::Image { tint, .. } => *tint = Some(new),
         }
         piece
@@ -190,6 +220,15 @@ impl Piece {
                 image: paint::frame(*width, *height, *radius, *color, scale)?,
                 digits: None,
             },
+            Piece::Edge {
+                width,
+                height,
+                radius,
+                light,
+            } => Painted {
+                image: paint::edge(*width, *height, *radius, *light, scale)?,
+                digits: None,
+            },
             Piece::Glyph { icon, size, color } => Painted {
                 image: paint::icon_sized(*icon, *size, scale, *color, None)?,
                 digits: None,
@@ -217,6 +256,17 @@ pub struct Size {
     pub digits: Option<(i32, i32)>,
 }
 
+impl Size {
+    /// The top of a piece this size, vertically centered in the band of height `h` at `top`.
+    /// Text is centered on its digits, so everything on a line looks level.
+    pub fn centered(&self, top: i32, h: i32) -> i32 {
+        match self.digits {
+            Some((digit_top, digit_h)) => top + (h - digit_h) / 2 - digit_top,
+            None => top + (h - self.height) / 2,
+        }
+    }
+}
+
 /// A piece at its place, in physical pixels.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
@@ -224,6 +274,33 @@ pub struct Placed {
     pub x: i32,
     pub y: i32,
     pub alpha: f32,
+}
+
+/// Places a piece, over its hover glow at `strength`.
+pub fn put(
+    placed: &mut Vec<Placed>,
+    piece: Piece,
+    x: i32,
+    y: i32,
+    palette: &Palette,
+    strength: f32,
+    scale: f64,
+) {
+    if strength > 0. {
+        let margin = paint::glow_margin(scale);
+        placed.push(Placed {
+            piece: piece.glow(palette.glow),
+            x: x - margin,
+            y: y - margin,
+            alpha: strength,
+        });
+    }
+    placed.push(Placed {
+        piece,
+        x,
+        y,
+        alpha: 1.,
+    });
 }
 
 /// Something clickable, in physical pixels.
