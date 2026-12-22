@@ -1,4 +1,4 @@
-//! The Wayland side shared by the top bar and the dock: one connection, one GPU, one seat. The
+//! The Wayland side shared by the wallpaper, the top bar and the dock: one connection, one GPU, one seat. The
 //! Wayland handlers live here, once, and pass each event to the panel whose surface it's for.
 
 use std::rc::Rc;
@@ -38,6 +38,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::shell::client::xdg_wm_base;
 
+use crate::wallpaper::Wallpaper;
 use crate::{bar, dock};
 
 /// One of the two panels: the one with the keyboard, or that an event is for.
@@ -58,6 +59,7 @@ pub struct Shell {
     pointer: Option<Rc<ThemedPointer>>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     keyboard_focus: Option<Focus>,
+    wallpaper: Wallpaper,
     pub bar: bar::Panel,
     pub dock: dock::Panel,
 }
@@ -71,6 +73,7 @@ impl Shell {
         sound: bar::sound::Control,
         handle: LoopHandle<'static, Self>,
     ) -> anyhow::Result<Self> {
+        let wallpaper = Wallpaper::new(globals, qh)?;
         // One EGL display and context for every surface of both panels.
         let gpu = Rc::new(Gpu::new(&conn)?);
         let bar = bar::Panel::new(
@@ -94,6 +97,7 @@ impl Shell {
             pointer: None,
             keyboard: None,
             keyboard_focus: None,
+            wallpaper,
             bar,
             dock,
         })
@@ -124,6 +128,7 @@ impl Shell {
 
     /// The settings file changed: the appearance, or the dock's pinned apps.
     pub fn settings_changed(&mut self) {
+        self.wallpaper.reload_appearance();
         self.bar.reload_appearance();
         self.dock.reload_config();
         self.dock.reload_appearance();
@@ -187,6 +192,7 @@ impl CompositorHandler for Shell {
         match self.owner(surface) {
             Some(Focus::Bar) => self.bar.frame(surface),
             Some(Focus::Dock) => self.dock.frame(surface),
+            None if self.wallpaper.owns(surface) => self.wallpaper.frame(),
             None => {}
         }
     }
@@ -217,6 +223,7 @@ impl OutputHandler for Shell {
 
     fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
         let info = self.output_state.info(&output);
+        self.wallpaper.new_output(qh, output.clone());
         self.bar.new_output(qh, output.clone(), info.clone());
         self.dock.new_output(qh, output, info);
     }
@@ -238,6 +245,7 @@ impl OutputHandler for Shell {
         _: &QueueHandle<Self>,
         output: wl_output::WlOutput,
     ) {
+        self.wallpaper.output_destroyed(&output);
         self.bar.output_destroyed(output.clone());
         self.dock.output_destroyed(output);
     }
@@ -245,6 +253,7 @@ impl OutputHandler for Shell {
 
 impl LayerShellHandler for Shell {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        self.wallpaper.layer_closed(layer);
         self.bar.layer_closed(layer);
         self.dock.layer_closed(layer);
     }
@@ -260,7 +269,7 @@ impl LayerShellHandler for Shell {
         match self.owner(layer.wl_surface()) {
             Some(Focus::Bar) => self.bar.layer_configure(layer, configure),
             Some(Focus::Dock) => self.dock.layer_configure(layer, configure),
-            None => {}
+            None => self.wallpaper.layer_configure(layer, configure),
         }
     }
 }

@@ -496,11 +496,6 @@ impl MenuView {
         )
     }
 
-    pub fn animating(&self) -> bool {
-        let now = Instant::now();
-        self.hover.animating(now) || self.moving(now)
-    }
-
     pub fn invalidate(&mut self) {
         self.canvas.invalidate();
     }

@@ -1,21 +1,29 @@
 # Porcelain shell
 
-The desktop shell of [Porcelain OS](https://github.com/porcelain-os/porcelain-os): the top
-bar, the dock and Settings now; the widget column, launcher and notifications later. It is
+The desktop shell of [Porcelain OS](https://github.com/porcelain-os/porcelain-os): the
+wallpaper, the top bar, the dock and Settings now; the widget column, launcher and notifications later. It is
 written in Rust on the Wayland layer-shell protocol, so it runs on niri (Porcelain's compositor,
 [porcelain-os/niri](https://github.com/porcelain-os/niri)) and on other wlroots or Smithay
 compositors.
 
 ## porcelain-shell
 
-One program draws the top bar and the dock. They share one Wayland connection, one GPU
-context, one niri event stream and one settings watcher, so the pair costs one process's
-memory. Each is still its own set of layer surfaces with its own namespace (`porcelain-bar`,
-`porcelain-dock`), so niri styles them apart.
+One program draws the wallpaper, the top bar and the dock. They share one Wayland connection, one GPU
+context, one niri event stream and one settings watcher, so together they cost one process's
+memory. Each is still its own set of layer surfaces with its own namespace
+(`porcelain-wallpaper`, `porcelain-bar`, `porcelain-dock`), so niri styles them apart.
 
 ```kdl
 spawn-at-startup "porcelain-shell"
 ```
+
+## The wallpaper
+
+Porcelain's light or dark wallpaper (`/usr/share/backgrounds/porcelain/porcelain-light.png` and
+`porcelain-dark.png`), filling every output behind everything else. Switching dark mode
+crossfades from one to the other in 250 ms, together with the bar and the dock. The compositor
+scales the picture and keeps it on the GPU: the shell draws nothing between switches and holds
+no copy. The two files must be the same size, or they switch without the fade.
 
 ## The top bar
 
@@ -67,7 +75,8 @@ whether a window is maximized in its IPC (`is_maximized`, a Porcelain addition).
 
 Dark mode, Reduce transparency and Reduce motion are in the settings file (see
 porcelain-settings below), under `appearance`. The bar and the dock apply a change as soon as
-the file is saved, and the settings daemon passes it to niri for its title bars.
+the file is saved, and the settings daemon passes it on: to niri for its title bars, and dark
+mode to the Terminal and GTK apps.
 
 ### Design tokens
 
@@ -168,8 +177,15 @@ the file in Text Editor.
 }
 ```
 
-`porcelain-settings --daemon` runs with the session and applies the appearance and the
-displays through niri's IPC at login and each time the file is saved (`scale` makes everything bigger: 1.25 is 125%).
+`porcelain-settings --daemon` runs with the session and applies the file at login and each time
+it is saved: the appearance and the displays through niri's IPC (`scale` makes everything
+bigger: 1.25 is 125%), and dark mode to the apps that don't read this file:
+
+- The Terminal (foot): `~/.config/porcelain/terminal.ini`, which the OS's `foot.ini` includes,
+  says which colors new ones start with; open ones get foot's signal to switch.
+- GTK apps: `color-scheme` in `org.gnome.desktop.interface` (Flatpaks get it through the settings
+  portal), and for GTK 3 apps the `Adwaita-dark` theme, unless another theme was picked.
+
 A resolution the display doesn't offer, or a scale outside 0.5 to 4, is skipped, so a typo
 never leaves the screen black. The dock follows `pinned` as soon as the file is saved.
 

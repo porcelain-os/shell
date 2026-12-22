@@ -1007,24 +1007,21 @@ impl Panel {
         }
     }
 
+    /// A frame was asked for because something was moving when the last one was drawn, so this one
+    /// is always drawn, even if the motion has ended since: it shows where it ended.
     pub fn frame(&mut self, surface: &wl_surface::WlSurface) {
         if let Some(menu) = &mut self.menu
             && menu.popup.wl_surface() == surface
         {
             menu.frame_pending = false;
-            if menu.view.animating() || self.look.animating(Instant::now()) {
-                menu.dirty = true;
-            }
+            menu.dirty = true;
             self.draw_menu();
             return;
         }
         if let Some(i) = self.bar_index(surface) {
             let bar = &mut self.bars[i];
             bar.frame_pending = false;
-            let now = Instant::now();
-            if bar.view.animating() || self.look.animating(now) || bar.autohide.animating(now) {
-                bar.dirty = true;
-            }
+            bar.dirty = true;
             self.draw(i);
         }
     }
