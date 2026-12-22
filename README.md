@@ -37,8 +37,8 @@ The top bar, 30 px tall, on every output:
   goes to a new desktop. Reduce motion turns all of this into short fades.
 - Center: the date and time ("Tue 8 Dec  13:41").
 - Right: the network (Wi-Fi, Ethernet, or Wi-Fi off when not connected), sound (muted when
-  there is no output), the battery with its percentage, and notifications. Only the battery
-  hides, on machines that have none.
+  there is no output), the battery with its percentage, the control center and notifications.
+  Only the battery hides, on machines that have none.
 
 Clicking a status icon opens its menu under it (click again, Esc or a click elsewhere closes it):
 
@@ -47,11 +47,18 @@ Clicking a status icon opens its menu under it (click again, Esc or a click else
 - Sound: a volume slider (click the speaker in it to mute) and the output to play on.
   Scrolling on the sound icon changes the volume too.
 - Battery: the percentage and the time left or until full.
+- Control center: separate pieces of clear glass. Wi-Fi and dark mode (click to turn on or off),
+  the screen's brightness, the volume (click the speaker to mute), the battery's time left, and
+  a way to Settings. What the machine doesn't have is left out: no brightness without a
+  built-in screen, and the Ethernet state instead of Wi-Fi without a Wi-Fi card.
 - Notifications: empty until the notification daemon exists.
 
 Menus are popups of the bar (xdg_popup), so the compositor closes them on an outside click and
 gives them the keyboard while open. Joining networks goes through NetworkManager, which asks
-polkit; an active local session is allowed by default.
+polkit; an active local session is allowed by default. The brightness is set through logind,
+which allows the active session, and followed (inotify) only while the control center is open.
+The control center tells niri where its pieces are (ext_background_effect_v1), so only they
+blur, not the gaps between them.
 
 Looks follow the Porcelain design deck: Red Hat Display, thin 1 px Feather icons, the glass
 material (white 55% light, 8% dark, over niri's blur) and a solid color with Reduce
@@ -121,7 +128,7 @@ layer-rule {
 ### Preview (bar)
 
 `porcelain-shell --preview bar.png [--dark] [--reduce-transparency] [--scale 2] [--hover]
-[--menu network|sound|battery|notifications]` draws the bar, and a menu open under its icon,
+[--menu network|sound|battery|control|notifications]` draws the bar, and a menu open under its icon,
 with sample content into a PNG, without a compositor. Previews are a development feature,
 left out of the RPM: run them with
 `cargo run -p porcelain-shell --features preview -- --preview bar.png`. The package's

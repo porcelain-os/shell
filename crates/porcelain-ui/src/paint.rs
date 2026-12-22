@@ -5,12 +5,12 @@
 //! as a GPU texture; frames only composite textures.
 
 use anyhow::ensure;
-use cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
+use cairo::{Context, Format, ImageSurface, LineCap, LineJoin, LinearGradient, Operator};
 use pango::FontDescription;
 
 use crate::theme::{
-    Color, FONT_FAMILY, GLOW_RADIUS, ICON_SIZE, ICON_STROKE, KNOB_EDGE_WIDTH, KNOB_SHADOW_BLUR,
-    KNOB_SHADOW_OFFSET, KNOB_SHADOW_REACH, LIGHT,
+    Color, EDGE_ANGLE, EDGE_MIDDLE, EDGE_WIDTH, FONT_FAMILY, GLOW_RADIUS, ICON_SIZE, ICON_STROKE,
+    KNOB_SHADOW_BLUR, KNOB_SHADOW_OFFSET, KNOB_SHADOW_REACH, LIGHT,
 };
 
 /// Converts a logical length to whole physical pixels.
@@ -146,7 +146,13 @@ pub enum Icon {
     Ethernet,
     Headphones,
     Lock,
+    /// Dark mode.
+    Moon,
     Speaker,
+    /// Brightness, and Settings' Appearance page.
+    Sun,
+    /// The control center.
+    ToggleRight,
     Wifi,
     WifiOff,
     Volume,
@@ -163,8 +169,7 @@ pub enum Icon {
     Search,
     /// An app without an icon.
     Square,
-    /// Settings' pages: Appearance, Displays, Dock and About.
-    Sun,
+    /// Settings' pages: Displays, Dock and About (Appearance is the sun).
     Monitor,
     Sidebar,
     Info,
@@ -269,8 +274,8 @@ pub fn shadow_margin(scale: f64) -> i32 {
     px(KNOB_SHADOW_REACH, scale)
 }
 
-/// A rounded rectangle (the menus, switches, the slider, the password field). With a
-/// shadow, the image is larger by `shadow_margin` on every side.
+/// A rounded rectangle (the menus, switches, sliders, the password field). With a shadow, the
+/// image is larger by `shadow_margin` on every side.
 pub fn shape(
     width: f64,
     height: f64,
@@ -301,17 +306,63 @@ pub fn shape(
             &mut image,
             (KNOB_SHADOW_BLUR * scale).round().max(1.) as usize,
         )?;
+        // Only around the shape: a glass knob would show the shadow through it.
+        let cr = Context::new(&image)?;
+        rounded_rect(&cr, x, y, w, h, r);
+        cr.set_operator(Operator::DestOut);
+        cr.set_source_rgb(0., 0., 0.);
+        cr.fill()?;
     }
     let cr = Context::new(&image)?;
     rounded_rect(&cr, x, y, w, h, r);
     set_color(&cr, color);
-    cr.fill_preserve()?;
     if shadow {
-        // A hairline edge, so a white knob stays visible on white.
-        set_color(&cr, LIGHT.knob_edge);
-        cr.set_line_width(KNOB_EDGE_WIDTH * scale);
-        cr.stroke()?;
+        // The two antialiased edges meet without a gap.
+        cr.set_operator(Operator::Add);
     }
+    cr.fill()?;
+    drop(cr);
+    Ok(image)
+}
+
+/// The light along the edge of a piece of clear glass: a line just inside its bounds, its color
+/// running across the glass as a gradient at `EDGE_ANGLE` (counted as in CSS).
+pub fn edge(
+    width: f64,
+    height: f64,
+    radius: f64,
+    [start, middle, end]: [Color; 3],
+    scale: f64,
+) -> anyhow::Result<ImageSurface> {
+    let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
+    let image = ImageSurface::create(Format::ARgb32, w, h)?;
+    let (w, h) = (f64::from(w), f64::from(h));
+    let (sin, cos) = EDGE_ANGLE.to_radians().sin_cos();
+    // Long enough that the first and last colors land exactly on two corners.
+    let half = ((w * sin).abs() + (h * cos).abs()) / 2.;
+    let (dx, dy) = (sin * half, -cos * half);
+    let gradient = LinearGradient::new(w / 2. - dx, h / 2. - dy, w / 2. + dx, h / 2. + dy);
+    for (at, c) in [
+        (0., start),
+        (EDGE_MIDDLE, middle),
+        (1. - EDGE_MIDDLE, middle),
+        (1., end),
+    ] {
+        gradient.add_color_stop_rgba(at, c.r.into(), c.g.into(), c.b.into(), c.a.into());
+    }
+    let line = (EDGE_WIDTH * scale).round().max(1.);
+    let cr = Context::new(&image)?;
+    rounded_rect(
+        &cr,
+        line / 2.,
+        line / 2.,
+        w - line,
+        h - line,
+        radius * scale - line / 2.,
+    );
+    cr.set_source(&gradient)?;
+    cr.set_line_width(line);
+    cr.stroke()?;
     drop(cr);
     Ok(image)
 }
@@ -495,6 +546,14 @@ impl<'a> Pen<'a> {
         rounded_rect(self.cr, x0, y0, x1 - x0, y1 - y0, r * self.unit);
     }
 
+    /// A circle, its radius in whole pixels so it stays round and crisp.
+    fn circle(&self, x: f64, y: f64, r: f64) {
+        let (x, y) = self.point(x, y);
+        let r = (r * self.unit).round().max(1.);
+        self.cr.new_sub_path();
+        self.cr.arc(x, y, r, 0., std::f64::consts::TAU);
+    }
+
     /// A round dot (Feather's zero-length line with round caps).
     fn dot(&self, x: f64, y: f64) {
         let (x, y) = self.point(x, y);
@@ -588,19 +647,6 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.line(21., 21., 16.65, 16.65);
         }
         Icon::Square => p.rect(3., 3., 18., 18., 2.),
-        Icon::Sun => {
-            p.move_to(17., 12.);
-            p.arc_to(5., false, true, 7., 12.);
-            p.arc_to(5., false, true, 17., 12.);
-            p.line(12., 1., 12., 3.);
-            p.line(12., 21., 12., 23.);
-            p.line(4.22, 4.22, 5.64, 5.64);
-            p.line(18.36, 18.36, 19.78, 19.78);
-            p.line(1., 12., 3., 12.);
-            p.line(21., 12., 23., 12.);
-            p.line(4.22, 19.78, 5.64, 18.36);
-            p.line(18.36, 5.64, 19.78, 4.22);
-        }
         Icon::Monitor => {
             p.rect(2., 3., 20., 14., 2.);
             p.line(8., 21., 16., 21.);
@@ -611,9 +657,7 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.line(9., 3., 9., 21.);
         }
         Icon::Info => {
-            p.move_to(22., 12.);
-            p.arc_to(10., false, true, 2., 12.);
-            p.arc_to(10., false, true, 22., 12.);
+            p.circle(12., 12., 10.);
             p.line(12., 16., 12., 12.);
             p.dot(12., 8.);
         }
@@ -641,6 +685,28 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.line_to(7., 7.);
             p.arc_to(5., false, true, 17., 7.);
             p.line_to(17., 11.);
+        }
+        Icon::Moon => {
+            // M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z
+            p.move_to(21., 12.79);
+            p.arc_to(9., true, true, 11.21, 3.);
+            p.arc_to(7., false, false, 21., 12.79);
+            p.close();
+        }
+        Icon::Sun => {
+            p.circle(12., 12., 5.);
+            p.line(12., 1., 12., 3.);
+            p.line(12., 21., 12., 23.);
+            p.line(4.22, 4.22, 5.64, 5.64);
+            p.line(18.36, 18.36, 19.78, 19.78);
+            p.line(1., 12., 3., 12.);
+            p.line(21., 12., 23., 12.);
+            p.line(4.22, 19.78, 5.64, 18.36);
+            p.line(18.36, 5.64, 19.78, 4.22);
+        }
+        Icon::ToggleRight => {
+            p.rect(1., 5., 22., 14., 7.);
+            p.circle(16., 12., 3.);
         }
         Icon::Speaker => {
             p.rect(4., 2., 16., 20., 2.);
@@ -878,6 +944,19 @@ pub fn frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sun_and_the_toggle_are_symmetric() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            for icon in [Icon::Sun, Icon::ToggleRight] {
+                let mut image = super::icon(icon, scale, LIGHT.text, None).unwrap();
+                let (x0, y0, x1, y1) = ink(&mut image).unwrap();
+                let (w, h) = (image.width(), image.height());
+                assert!((x0 - (w - 1 - x1)).abs() <= 1, "{icon:?} {scale}");
+                assert!((y0 - (h - 1 - y1)).abs() <= 1, "{icon:?} {scale}");
+            }
+        }
+    }
 
     /// Bounding box of the opaque pixels.
     fn ink(image: &mut ImageSurface) -> Option<(i32, i32, i32, i32)> {

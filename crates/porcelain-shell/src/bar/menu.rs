@@ -2,12 +2,13 @@
 //!
 //! The look follows the mockup the user approved: glass with 12 px corners, 36 px rows on the
 //! 6 px grid, Red Hat Display, 1 px Feather icons, and hover as a soft glow (no highlight
-//! shapes). The volume slider is Apple-style: a capsule that fills, with a knob as tall as the
-//! capsule.
+//! shapes). The volume is a thin slider with a glass knob, the same as in the control center.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use crate::bar::popup::PopupView;
+use crate::bar::slider::{self, Slider};
 use crate::bar::sound::Sound;
 use crate::bar::system::{Battery, NetworkDetails};
 use crate::bar::view::{Model, sound_icon};
@@ -23,6 +24,8 @@ pub enum MenuKind {
     Sound,
     Battery,
     Notifications,
+    /// The control center, which has its own view (`control`).
+    Control,
 }
 
 /// What a menu asks the bar to do.
@@ -36,6 +39,9 @@ pub enum Action {
     SetVolume(f64),
     ToggleMute,
     SetOutput(String),
+    SetBrightness(f64),
+    SetDarkMode(bool),
+    OpenSettings,
     Close,
 }
 
@@ -122,6 +128,8 @@ impl Row {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum MenuHit {
     Row(usize),
+    /// The speaker next to the volume slider.
+    Mute,
     Slider,
 }
 
@@ -159,8 +167,8 @@ struct Motion {
     switch_position: f64,
     switch_color: f64,
     switch_stretch: f64,
-    /// The slider's volume as shown (easing, or following a drag).
-    volume: Option<f64>,
+    /// The volume as the slider shows it (easing, or following a drag).
+    volume: f64,
     /// Each row's opacity, by index.
     row_alpha: Vec<f32>,
     reduce: bool,
@@ -168,20 +176,16 @@ struct Motion {
 
 /// One open menu: its rows, hover state, slider drag and password field.
 pub struct MenuView {
-    pub kind: MenuKind,
+    kind: MenuKind,
     canvas: Canvas,
     hover: Hover<MenuHit>,
     hits: Vec<Hit<MenuHit>>,
     rows: Vec<Row>,
-    /// The slider's capsule, in physical pixels.
-    slider: Option<Rect>,
-    /// The volume while the slider is dragged (the sound server catches up).
-    dragging: Option<f64>,
     password: Option<Password>,
     joining: Option<String>,
     failed: Option<String>,
     switch: Option<SwitchMotion>,
-    volume: Option<Tween>,
+    volume: Slider,
     /// Rows shown so far (none fade in on the first frame), and rows fading in.
     seen_rows: Option<HashSet<String>>,
     row_fades: HashMap<String, Tween>,
@@ -198,32 +202,16 @@ impl MenuView {
             hover: Hover::default(),
             hits: Vec::new(),
             rows: Vec::new(),
-            slider: None,
-            dragging: None,
             password: None,
             joining: None,
             failed: None,
             switch: None,
-            volume: None,
+            volume: Slider::default(),
             seen_rows: None,
             row_fades: HashMap::new(),
             height: None,
             reduce_motion: false,
         }
-    }
-
-    /// The height to draw now, in logical pixels: eases toward `size()` when rows come and go.
-    pub fn height(&mut self, target: u32, reduce_motion: bool, now: Instant) -> f64 {
-        let target = f64::from(target);
-        let height = self.height.get_or_insert_with(|| Tween::at(target));
-        if height.target() != target {
-            if reduce_motion {
-                height.jump(target);
-            } else {
-                height.set(target, MENU_RESIZE_MS, GLIDE, now);
-            }
-        }
-        height.value(now)
     }
 
     /// Updates the animated values for this frame from the model.
@@ -275,21 +263,11 @@ impl MenuView {
             motion.switch_stretch = switch.stretch.value(now).clamp(0., 1.);
         }
 
-        // The slider follows a drag exactly, and eases to a clicked or scrolled volume.
         if let Some(sound) = self.rows.iter().find_map(|r| match r {
             Row::Slider(sound) => Some(*sound),
             _ => None,
         }) {
-            let target = self.dragging.unwrap_or(sound.volume).clamp(0., 1.);
-            let volume = self.volume.get_or_insert_with(|| Tween::at(target));
-            if volume.target() != target {
-                if self.dragging.is_some() {
-                    volume.jump(target);
-                } else {
-                    volume.set(target, SLIDER_EASE_MS, GLIDE, now);
-                }
-            }
-            motion.volume = Some(volume.value(now).clamp(0., 1.));
+            motion.volume = self.volume.shown(sound.volume, reduce, now);
         }
 
         // Rows that weren't there before fade in.
@@ -320,16 +298,9 @@ impl MenuView {
         self.switch
             .as_ref()
             .is_some_and(|s| !(s.position.done(now) && s.color.done(now) && s.stretch.done(now)))
-            || self.volume.as_ref().is_some_and(|v| !v.done(now))
+            || self.volume.moving(now)
             || !self.row_fades.is_empty()
             || self.height.as_ref().is_some_and(|h| !h.done(now))
-    }
-
-    /// The menu's size in logical pixels for this model.
-    pub fn size(&self, model: &Model) -> (u32, u32) {
-        let rows = self.rows(model);
-        let height = 2. * MENU_PADDING + rows.iter().map(Row::height).sum::<f64>();
-        (MENU_WIDTH as u32, height.round() as u32)
     }
 
     fn rows(&self, model: &Model) -> Vec<Row> {
@@ -337,6 +308,7 @@ impl MenuView {
             MenuKind::Network => self.network_rows(model.network_details.as_ref()),
             MenuKind::Sound => self.sound_rows(model),
             MenuKind::Battery => battery_rows(model.battery),
+            MenuKind::Control => Vec::new(),
             MenuKind::Notifications => vec![
                 head("Notifications", HeadRight::Nothing, None),
                 Row::Empty("No notifications".into()),
@@ -429,10 +401,7 @@ impl MenuView {
     fn sound_rows(&self, model: &Model) -> Vec<Row> {
         let mut rows = vec![head("Sound", HeadRight::Nothing, None)];
         match model.sound {
-            Some(sound) => rows.push(Row::Slider(Sound {
-                volume: self.dragging.unwrap_or(sound.volume),
-                ..sound
-            })),
+            Some(sound) => rows.push(Row::Slider(sound)),
             None => rows.push(Row::Empty("No sound output".into())),
         }
         if !model.outputs.is_empty() {
@@ -457,14 +426,50 @@ impl MenuView {
         rows
     }
 
+    /// The pointer left while pressed, or the press was cancelled: the knob unstretches.
+    fn unstretch(&mut self) {
+        if let Some(switch) = &mut self.switch
+            && switch.stretch.target() != 0.
+        {
+            switch.stretch.set(0., SWITCH_MS, GLIDE, Instant::now());
+        }
+    }
+}
+
+impl PopupView for MenuView {
+    fn kind(&self) -> MenuKind {
+        self.kind
+    }
+
+    /// The height to draw now, in logical pixels: eases toward `size()` when rows come and go.
+    fn height(&mut self, target: u32, reduce_motion: bool, now: Instant) -> f64 {
+        let target = f64::from(target);
+        let height = self.height.get_or_insert_with(|| Tween::at(target));
+        if height.target() != target {
+            if reduce_motion {
+                height.jump(target);
+            } else {
+                height.set(target, MENU_RESIZE_MS, GLIDE, now);
+            }
+        }
+        height.value(now)
+    }
+
+    /// The menu's size in logical pixels for this model.
+    fn size(&self, model: &Model) -> (u32, u32) {
+        let rows = self.rows(model);
+        let height = 2. * MENU_PADDING + rows.iter().map(Row::height).sum::<f64>();
+        (MENU_WIDTH as u32, height.round() as u32)
+    }
+
     /// Draws and presents a frame.
-    pub fn render(
+    fn render(
         &mut self,
         gpu: &Gpu,
         target: &Target,
         model: &Model,
         scale: f64,
-        before_present: impl FnOnce(bool),
+        before_present: &mut dyn FnMut(bool),
     ) -> anyhow::Result<()> {
         self.canvas.begin(gpu, target, scale)?;
         let now = Instant::now();
@@ -484,7 +489,7 @@ impl MenuView {
             |hit| hover.strength(hit, now),
         );
         self.hits = laid.hits;
-        self.slider = laid.slider;
+        self.volume.place = laid.slider;
         self.canvas.present(
             gpu,
             target,
@@ -496,62 +501,37 @@ impl MenuView {
         )
     }
 
-    pub fn invalidate(&mut self) {
+    fn invalidate(&mut self) {
         self.canvas.invalidate();
     }
 
-    pub fn release_textures(&mut self, gpu: &Gpu) {
+    fn release_textures(&mut self, gpu: &Gpu) {
         self.canvas.release_textures(gpu);
     }
 
-    /// The volume at `x` on the slider.
-    fn slider_value(&self, x: f64) -> Option<f64> {
-        let r = self.slider?;
-        // The knob's center travels from half a knob in to half a knob from the end.
-        let knob = f64::from(r.h);
-        let travel = (f64::from(r.w) - knob).max(1.);
-        Some(((x - f64::from(r.x) - knob / 2.) / travel).clamp(0., 1.))
-    }
-
     /// The pointer moved, in physical pixels. Returns whether to redraw, and what to do.
-    pub fn pointer_at(&mut self, x: f64, y: f64) -> (bool, Option<Action>) {
-        if self.dragging.is_some() {
-            let value = self.slider_value(x);
-            self.dragging = value;
-            return (true, value.map(Action::SetVolume));
+    fn pointer_at(&mut self, x: f64, y: f64) -> (bool, Option<Action>) {
+        if let Some(value) = self.volume.drag(x) {
+            return (true, Some(Action::SetVolume(value)));
         }
         let hit = Hit::find(&self.hits, x, y).filter(|h| match h {
             MenuHit::Row(i) => self.rows.get(*i).is_some_and(|r| r.action().is_some()),
+            MenuHit::Mute => true,
             MenuHit::Slider => false,
         });
         (self.hover.set(hit), None)
     }
 
-    pub fn pointer_left(&mut self) -> bool {
+    fn pointer_left(&mut self) -> bool {
         self.unstretch();
         self.hover.left()
     }
 
     /// The primary button went down.
-    pub fn press(&mut self, x: f64, y: f64) -> (bool, Option<Action>) {
-        if Hit::find(&self.hits, x, y) == Some(MenuHit::Slider)
-            && let Some(r) = self.slider
-        {
-            // The speaker at the capsule's start mutes; anywhere else sets the volume.
-            if x < f64::from(r.x + r.h) {
-                return (false, Some(Action::ToggleMute));
-            }
-            self.dragging = self.slider_value(x);
-            // The click eases there; dragging from then on follows the pointer exactly.
-            if let (Some(v), Some(volume)) = (self.dragging, &mut self.volume) {
-                let ms = if self.reduce_motion {
-                    0
-                } else {
-                    SLIDER_EASE_MS
-                };
-                volume.set(v, ms, GLIDE, Instant::now());
-            }
-            return (true, self.dragging.map(Action::SetVolume));
+    fn press(&mut self, x: f64, y: f64) -> (bool, Option<Action>) {
+        if Hit::find(&self.hits, x, y) == Some(MenuHit::Slider) {
+            let value = self.volume.press(x, self.reduce_motion);
+            return (true, value.map(Action::SetVolume));
         }
         let pressed = self.hover.press();
         if let Some(MenuHit::Row(i)) = pressed
@@ -573,21 +553,15 @@ impl MenuView {
         (pressed.is_some(), None)
     }
 
-    /// The pointer left while pressed, or the press was cancelled: the knob unstretches.
-    fn unstretch(&mut self) {
-        if let Some(switch) = &mut self.switch
-            && switch.stretch.target() != 0.
-        {
-            switch.stretch.set(0., SWITCH_MS, GLIDE, Instant::now());
-        }
-    }
-
     /// The primary button came up.
-    pub fn release(&mut self) -> (bool, Option<Action>) {
-        if self.dragging.take().is_some() {
+    fn release(&mut self) -> (bool, Option<Action>) {
+        if self.volume.release() {
             return (true, None);
         }
         let (redraw, clicked) = self.hover.release();
+        if clicked == Some(MenuHit::Mute) {
+            return (redraw, Some(Action::ToggleMute));
+        }
         let Some(MenuHit::Row(i)) = clicked else {
             self.unstretch();
             return (redraw, None);
@@ -640,7 +614,7 @@ impl MenuView {
     }
 
     /// A key was pressed (the menu has keyboard focus while open).
-    pub fn key(&mut self, key: Key) -> (bool, Option<Action>) {
+    fn key(&mut self, key: Key) -> (bool, Option<Action>) {
         match (key, self.password.as_mut()) {
             (Key::Escape, Some(_)) => {
                 self.password = None;
@@ -678,7 +652,7 @@ impl MenuView {
     }
 
     /// Joining a network failed. A secured network asks for its password again.
-    pub fn join_failed(&mut self, ssid: String, model: &Model) {
+    fn join_failed(&mut self, ssid: String, model: &Model) {
         if self.joining.as_deref() == Some(ssid.as_str()) {
             self.joining = None;
         }
@@ -699,7 +673,7 @@ impl MenuView {
     }
 
     /// The model changed: a network being joined may be connected now.
-    pub fn model_changed(&mut self, model: &Model) {
+    fn model_changed(&mut self, model: &Model) {
         if let (Some(ssid), Some(details)) = (&self.joining, &model.network_details)
             && details
                 .networks
@@ -807,7 +781,7 @@ pub fn preview(
 struct MenuLayout {
     placed: Vec<Placed>,
     hits: Vec<Hit<MenuHit>>,
-    slider: Option<Rect>,
+    slider: Option<slider::Place>,
 }
 
 fn layout(
@@ -827,7 +801,6 @@ fn layout(
     let width = p(MENU_WIDTH);
     let (x0, x1) = (p(MENU_INSET), p(MENU_WIDTH - MENU_INSET));
     let margin = paint::glow_margin(scale);
-    let shadow = paint::shadow_margin(scale);
 
     let background = look.background;
     placed.push(Placed {
@@ -856,10 +829,7 @@ fn layout(
             placed.push(Placed { piece, x, y, alpha });
         };
     // Vertically centers text (on its digits, like the bar) in a band.
-    let text_y = |s: Size, top: i32, h: i32| match s.digits {
-        Some((dt, dh)) => top + (h - dh) / 2 - dt,
-        None => top + (h - s.height) / 2,
-    };
+    let text_y = |s: Size, top: i32, h: i32| s.centered(top, h);
     let text = |text: &str, size: f64, color: Color, medium: bool, max: Option<f64>| Piece::Text {
         text: text.into(),
         size,
@@ -1031,66 +1001,26 @@ fn layout(
                 });
             }
             Row::Slider(sound) => {
-                let (cw, ch) = (x1 - x0, p(SLIDER_HEIGHT));
-                let cy = top + (h - ch) / 2;
-                let rect = Rect {
-                    x: x0,
-                    y: cy,
-                    w: cw,
-                    h: ch,
-                };
-                slider = Some(rect);
+                let place = slider::draw(
+                    &mut placed,
+                    &mut size_of,
+                    palette,
+                    scale,
+                    (x0, x1),
+                    (top, h),
+                    sound_icon(Some(*sound)),
+                    motion.volume,
+                    glow(MenuHit::Mute),
+                );
+                hits.push(Hit {
+                    target: MenuHit::Mute,
+                    rect: place.icon,
+                });
                 hits.push(Hit {
                     target: MenuHit::Slider,
-                    rect,
+                    rect: place.line,
                 });
-                let radius = SLIDER_HEIGHT / 2.;
-                placed.push(Placed {
-                    piece: Piece::Shape {
-                        width: f64::from(cw) / scale,
-                        height: SLIDER_HEIGHT,
-                        radius,
-                        color: palette.track,
-                        shadow: false,
-                    },
-                    x: x0,
-                    y: cy,
-                    alpha: 1.,
-                });
-                // The fill always covers the knob, and ends at the knob's far edge.
-                let volume = motion.volume.unwrap_or(sound.volume).clamp(0., 1.);
-                let fill_px = ch + ((f64::from(cw - ch)) * volume).round() as i32;
-                placed.push(Placed {
-                    piece: Piece::Shape {
-                        width: f64::from(fill_px) / scale,
-                        height: SLIDER_HEIGHT,
-                        radius,
-                        color: palette.fill,
-                        shadow: false,
-                    },
-                    x: x0,
-                    y: cy,
-                    alpha: 1.,
-                });
-                placed.push(Placed {
-                    piece: Piece::Shape {
-                        width: SLIDER_HEIGHT,
-                        height: SLIDER_HEIGHT,
-                        radius,
-                        color: palette.fill,
-                        shadow: true,
-                    },
-                    x: x0 + fill_px - ch - shadow,
-                    y: cy - shadow,
-                    alpha: 1.,
-                });
-                let speaker = icon(sound_icon(Some(*sound)), palette.on_fill);
-                placed.push(Placed {
-                    piece: speaker,
-                    x: x0 + (ch - icon_px) / 2,
-                    y: cy + (ch - icon_px) / 2,
-                    alpha: 1.,
-                });
+                slider = Some(place);
             }
             Row::Password { len } => {
                 let (fw, fh) = (x1 - x0, p(FIELD_HEIGHT));
@@ -1248,7 +1178,7 @@ mod tests {
             |_| 0.,
         );
         view.hits = laid.hits.clone();
-        view.slider = laid.slider;
+        view.volume.place = laid.slider;
         laid
     }
 
@@ -1459,7 +1389,8 @@ mod tests {
         let m = model();
         let mut view = MenuView::new(MenuKind::Sound);
         let laid = laid(&mut view, &m);
-        let r = laid.slider.unwrap();
+        let place = laid.slider.unwrap();
+        let r = place.line;
         let y = f64::from(r.y + r.h / 2);
         // At the far right: 100%.
         let (_, action) = view.press(f64::from(r.x + r.w - 1), y);
@@ -1468,12 +1399,14 @@ mod tests {
         assert!(matches!(action, Some(Action::SetVolume(v)) if (v - 0.5).abs() < 0.01));
         assert_eq!(view.release(), (true, None));
         // The speaker at the start mutes.
-        let (_, action) = view.press(f64::from(r.x + 4), y);
-        assert_eq!(action, Some(Action::ToggleMute));
+        let x = f64::from(place.icon.x + place.icon.w / 2);
+        view.pointer_at(x, y);
+        view.press(x, y);
+        assert_eq!(view.release().1, Some(Action::ToggleMute));
     }
 
     #[test]
-    fn slider_knob_stays_inside_the_capsule() {
+    fn slider_knob_stays_on_the_line() {
         for volume in [0., 0.5, 1.] {
             let mut m = model();
             m.sound = Some(Sound {
@@ -1482,7 +1415,7 @@ mod tests {
             });
             let mut view = MenuView::new(MenuKind::Sound);
             let laid = laid(&mut view, &m);
-            let r = laid.slider.unwrap();
+            let r = laid.slider.unwrap().line;
             let knob = laid
                 .placed
                 .iter()
@@ -1490,7 +1423,7 @@ mod tests {
                 .unwrap();
             let shadow = paint::shadow_margin(1.);
             assert!(knob.x + shadow >= r.x, "{volume}");
-            assert!(knob.x + shadow + r.h <= r.x + r.w, "{volume}");
+            assert!(knob.x + shadow + KNOB_WIDTH as i32 <= r.x + r.w, "{volume}");
         }
     }
 

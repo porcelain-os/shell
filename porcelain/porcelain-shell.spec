@@ -110,6 +110,13 @@ fc-cache -sf >/dev/null 2>&1 || :
   drag the pinned apps) and About. Changes apply at once. It used to open the
   settings file in Text Editor
 
+* Tue Dec 22 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.9.0-1
+- The control center: a new icon left of the bell opens separate pieces of
+  clear glass with Wi-Fi, dark mode, screen brightness, volume, the battery
+  and a way to Settings
+- The volume slider in the Sound menu is the same thin line with a glass knob
+- Clicking an empty spot on the top bar closes an open menu
+
 * Tue Dec 22 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.8.0-1
 - Dark mode switches everything: the shell draws the wallpaper (instead of
   swaybg) and crossfades between the light and dark one, and the settings

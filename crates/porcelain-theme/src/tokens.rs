@@ -34,22 +34,38 @@ pub struct Palette {
     pub glass_tint: crate::Color,
     /// Glass with Reduce transparency turned on: a solid color instead of the tint.
     pub solid: crate::Color,
+    /// Clear glass, for the control center's floating pieces: a thinner tint, so more of the
+    /// background's color comes through.
+    pub clear_tint: crate::Color,
+    /// The light along the edge of clear glass, as if lit from the top left: bright at the top left
+    /// corner, almost gone along the middle, a little brighter again at the bottom right.
+    pub edge_start: crate::Color,
+    /// The light along the edge of clear glass, as if lit from the top left: bright at the top left
+    /// corner, almost gone along the middle, a little brighter again at the bottom right.
+    pub edge_middle: crate::Color,
+    /// The light along the edge of clear glass, as if lit from the top left: bright at the top left
+    /// corner, almost gone along the middle, a little brighter again at the bottom right.
+    pub edge_end: crate::Color,
     /// Thin separator lines.
     pub line: crate::Color,
-    /// The empty part of a slider, a switch that is off, the password field.
+    /// A switch that is off, the password field.
     pub track: crate::Color,
-    /// A slider's filled part and knob, a switch's knob.
-    pub fill: crate::Color,
-    /// An icon drawn on a fill (the speaker on the volume slider).
-    pub on_fill: crate::Color,
+    /// A thin slider's line, where it isn't filled.
+    pub thin_track: crate::Color,
+    /// A thin slider's filled part.
+    pub thin_fill: crate::Color,
+    /// A thin slider's glass knob.
+    pub glass_knob: crate::Color,
+    /// The round button behind a control center icon that is off. On, it is the accent.
+    pub well: crate::Color,
+    /// An icon drawn on the accent (a control center button that is on).
+    pub on_accent: crate::Color,
     /// A switch's knob.
     pub knob: crate::Color,
     /// A switch's knob while the switch is on: dark in dark mode, against the light track.
     pub knob_on: crate::Color,
-    /// The volume slider knob's soft shadow.
+    /// A slider knob's soft shadow.
     pub knob_shadow: crate::Color,
-    /// A hairline around the volume slider's knob, so a white knob stays visible on white.
-    pub knob_edge: crate::Color,
     /// The top of the desktop's background gradient. The wallpaper covers it.
     pub desktop_top: crate::Color,
     /// The bottom of the desktop's background gradient, and niri's base color behind the wallpaper.
@@ -74,14 +90,20 @@ pub const LIGHT: Palette = Palette {
     glow: crate::Color::hex(0x35577F).with_alpha(0.6),
     glass_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.55),
     solid: crate::Color::hex(0xF7F9FC),
+    clear_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.28),
+    edge_start: crate::Color::hex(0xFFFFFF).with_alpha(0.95),
+    edge_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.12),
+    edge_end: crate::Color::hex(0xFFFFFF).with_alpha(0.6),
     line: crate::Color::hex(0x223149).with_alpha(0.1),
     track: crate::Color::hex(0x223149).with_alpha(0.16),
-    fill: crate::Color::hex(0xFFFFFF),
-    on_fill: crate::Color::hex(0x516078),
+    thin_track: crate::Color::hex(0x223149).with_alpha(0.18),
+    thin_fill: crate::Color::hex(0x223149),
+    glass_knob: crate::Color::hex(0xFFFFFF).with_alpha(0.75),
+    well: crate::Color::hex(0x223149).with_alpha(0.09),
+    on_accent: crate::Color::hex(0xFFFFFF),
     knob: crate::Color::hex(0xFFFFFF),
     knob_on: crate::Color::hex(0xFFFFFF),
     knob_shadow: crate::Color::hex(0x000000).with_alpha(0.18),
-    knob_edge: crate::Color::hex(0x000000).with_alpha(0.08),
     desktop_top: crate::Color::hex(0xFBFCFD),
     desktop_bottom: crate::Color::hex(0xEEF2F8),
     segment_on: crate::Color::hex(0xFFFFFF),
@@ -99,14 +121,20 @@ pub const DARK: Palette = Palette {
     glow: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
     glass_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.08),
     solid: crate::Color::hex(0x2E2F34),
+    clear_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.07),
+    edge_start: crate::Color::hex(0xFFFFFF).with_alpha(0.42),
+    edge_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.04),
+    edge_end: crate::Color::hex(0xFFFFFF).with_alpha(0.2),
     line: crate::Color::hex(0xFFFFFF).with_alpha(0.1),
     track: crate::Color::hex(0xFFFFFF).with_alpha(0.18),
-    fill: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
-    on_fill: crate::Color::hex(0x2E2F34),
+    thin_track: crate::Color::hex(0xFFFFFF).with_alpha(0.2),
+    thin_fill: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
+    glass_knob: crate::Color::hex(0xFFFFFF).with_alpha(0.55),
+    well: crate::Color::hex(0xFFFFFF).with_alpha(0.1),
+    on_accent: crate::Color::hex(0x1C1D22),
     knob: crate::Color::hex(0xFFFFFF),
     knob_on: crate::Color::hex(0x1C1D22),
     knob_shadow: crate::Color::hex(0x000000).with_alpha(0.18),
-    knob_edge: crate::Color::hex(0x000000).with_alpha(0.08),
     desktop_top: crate::Color::hex(0x1C1D22),
     desktop_bottom: crate::Color::hex(0x08080A),
     segment_on: crate::Color::hex(0xFFFFFF).with_alpha(0.18),
@@ -124,14 +152,20 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
         glow: a.glow.mix(b.glow, t),
         glass_tint: a.glass_tint.mix(b.glass_tint, t),
         solid: a.solid.mix(b.solid, t),
+        clear_tint: a.clear_tint.mix(b.clear_tint, t),
+        edge_start: a.edge_start.mix(b.edge_start, t),
+        edge_middle: a.edge_middle.mix(b.edge_middle, t),
+        edge_end: a.edge_end.mix(b.edge_end, t),
         line: a.line.mix(b.line, t),
         track: a.track.mix(b.track, t),
-        fill: a.fill.mix(b.fill, t),
-        on_fill: a.on_fill.mix(b.on_fill, t),
+        thin_track: a.thin_track.mix(b.thin_track, t),
+        thin_fill: a.thin_fill.mix(b.thin_fill, t),
+        glass_knob: a.glass_knob.mix(b.glass_knob, t),
+        well: a.well.mix(b.well, t),
+        on_accent: a.on_accent.mix(b.on_accent, t),
         knob: a.knob.mix(b.knob, t),
         knob_on: a.knob_on.mix(b.knob_on, t),
         knob_shadow: a.knob_shadow.mix(b.knob_shadow, t),
-        knob_edge: a.knob_edge.mix(b.knob_edge, t),
         desktop_top: a.desktop_top.mix(b.desktop_top, t),
         desktop_bottom: a.desktop_bottom.mix(b.desktop_bottom, t),
         segment_on: a.segment_on.mix(b.segment_on, t),
@@ -155,12 +189,21 @@ pub mod glass {
     pub const SATURATION: f64 = 1.8;
     /// Fine grain over the blur, so the glass doesn't band.
     pub const NOISE: f64 = 0.02;
+    /// The light along clear glass's edge: how wide it is, the angle it runs at (150 degrees is from
+    /// the top left down to the bottom right), and how far in from both ends the faint middle starts.
+    pub const EDGE_WIDTH: f64 = 1.0;
+    /// The light along clear glass's edge: how wide it is, the angle it runs at (150 degrees is from
+    /// the top left down to the bottom right), and how far in from both ends the faint middle starts.
+    pub const EDGE_ANGLE: usize = 150;
+    /// The light along clear glass's edge: how wide it is, the angle it runs at (150 degrees is from
+    /// the top left down to the bottom right), and how far in from both ends the faint middle starts.
+    pub const EDGE_MIDDLE: f64 = 0.38;
 }
 
 pub mod radius {
     //! Corner radii, from the deck. Maximized windows keep their corners.
 
-    /// Windows, the dock, the widget panel.
+    /// Windows, the dock, the widget panel, the control center's pieces.
     pub const WINDOW: f64 = 16.0;
     /// Menus, popups and widget cards.
     pub const MENU: f64 = 12.0;
@@ -399,21 +442,6 @@ pub mod menu {
     pub const SWITCH_TIME_MS: u32 = 220;
     /// The switch slides both ways in this time; its knob stretches this much while pressed.
     pub const SWITCH_STRETCH: f64 = 4.0;
-    /// The volume slider (Apple-style: a capsule that fills, its knob as tall as the capsule).
-    pub const SLIDER_HEIGHT: f64 = 24.0;
-    /// The slider knob's shadow: how far it spreads, how far down it sits, and how far past the
-    /// knob it can reach.
-    pub const KNOB_SHADOW_BLUR: f64 = 2.0;
-    /// The slider knob's shadow: how far it spreads, how far down it sits, and how far past the
-    /// knob it can reach.
-    pub const KNOB_SHADOW_OFFSET: f64 = 1.0;
-    /// The slider knob's shadow: how far it spreads, how far down it sits, and how far past the
-    /// knob it can reach.
-    pub const KNOB_SHADOW_REACH: f64 = 4.0;
-    /// The width of the knob's hairline edge.
-    pub const KNOB_EDGE_WIDTH: f64 = 0.5;
-    /// A click or scroll on the volume eases the slider in this time.
-    pub const SLIDER_EASE_MS: u32 = 120;
     /// New rows fade in; the menu's height eases.
     pub const ROW_FADE_MS: u32 = 150;
     /// New rows fade in; the menu's height eases.
@@ -424,6 +452,63 @@ pub mod menu {
     pub const FIELD_ROW_HEIGHT: f64 = 42.0;
     /// At most this many Wi-Fi networks are listed.
     pub const MAX_NETWORKS: usize = 8;
+}
+
+pub mod slider {
+    //! The thin slider, for the volume and the screen's brightness: a thin line that fills up to a
+    //! small glass knob.
+
+    /// The line. Its ends are round.
+    pub const TRACK_HEIGHT: f64 = 4.0;
+    /// How tall the area is that can be clicked and dragged.
+    pub const HIT_HEIGHT: f64 = 24.0;
+    /// The glass knob: a small pill with clear glass's edge light.
+    pub const KNOB_WIDTH: f64 = 24.0;
+    /// The glass knob: a small pill with clear glass's edge light.
+    pub const KNOB_HEIGHT: f64 = 18.0;
+    /// The knob's soft shadow: how far it spreads, how far down it sits, and how far past the knob it
+    /// can reach.
+    pub const KNOB_SHADOW_BLUR: f64 = 2.0;
+    /// The knob's soft shadow: how far it spreads, how far down it sits, and how far past the knob it
+    /// can reach.
+    pub const KNOB_SHADOW_OFFSET: f64 = 1.0;
+    /// The knob's soft shadow: how far it spreads, how far down it sits, and how far past the knob it
+    /// can reach.
+    pub const KNOB_SHADOW_REACH: f64 = 4.0;
+    /// A click or scroll eases the slider in this time; dragging follows the mouse exactly.
+    pub const EASE_MS: u32 = 120;
+}
+
+pub mod control_center {
+    //! The control center: separate pieces of clear glass floating under the top bar, with nothing
+    //! behind or around them. It opens from its own icon, left of the bell, with motion.popup-open.
+
+    /// Width of the whole control center; the two tiles share it.
+    pub const WIDTH: f64 = 288.0;
+    /// Space between the pieces.
+    pub const GAP: f64 = 12.0;
+    /// The Wi-Fi and Dark mode tiles.
+    pub const TILE_HEIGHT: f64 = 60.0;
+    /// The Wi-Fi and Dark mode tiles.
+    pub const TILE_PADDING: f64 = 12.0;
+    /// The round button in a tile, and the space between it and the text.
+    pub const BUTTON_SIZE: f64 = 36.0;
+    /// The round button in a tile, and the space between it and the text.
+    pub const BUTTON_GAP: f64 = 8.0;
+    /// How far apart a tile's name and its status are, from the middle of one to the other.
+    pub const LINE_SPACING: f64 = 17.0;
+    /// A button changes color when it's turned on or off.
+    pub const BUTTON_FADE_MS: u32 = 220;
+    /// The brightness and sound pieces.
+    pub const SLIDER_HEIGHT: f64 = 48.0;
+    /// The battery and Settings piece.
+    pub const FOOTER_HEIGHT: f64 = 36.0;
+    /// Space at the left and right end of the slider and footer pieces, and between what's in them.
+    pub const INSET: f64 = 18.0;
+    /// Space at the left and right end of the slider and footer pieces, and between what's in them.
+    pub const ITEM_GAP: f64 = 12.0;
+    /// Room for a slider's percentage, right-aligned.
+    pub const PERCENT_WIDTH: f64 = 28.0;
 }
 
 pub mod dock {

@@ -40,7 +40,8 @@ click() {
   sleep 0.8
 }
 bell() { click 1574 15; }
-sound() { click 1546 15; }
+control() { click 1546 15; }
+sound() { click 1518 15; }
 empty_bar() { click 400 15; }
 search() { click 800 857; }
 super_d() { "$shell" --search; sleep 0.8; }
@@ -80,6 +81,10 @@ check() { # popups open at the end, steps...
 check 1 bell
 check 1 search
 check 1 bell sound
+check 1 control
+check 1 sound control
+check 0 control empty_bar
+check 1 search control
 check 1 bell search
 check 1 search bell
 check 1 bell super_d
