@@ -6,20 +6,23 @@
 //! A number that isn't design (a D-Bus timeout, frame pacing, a buffer size) says so with
 //! `// not a design value` at the end of its line or on the line above. Tests (`#[cfg(test)]`
 //! modules and `tests/`) are not checked.
+//!
+//! The apps' windows (`ui/*.slint`) are checked too: no hex color, and no size or time other than
+//! zero and a hairline's one pixel.
 
 use std::path::{Path, PathBuf};
 
 const MARKER: &str = "not a design value";
 
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "rs") {
+            files(&path, extension, out);
+        } else if path.extension().is_some_and(|e| e == extension) {
             out.push(path);
         }
     }
@@ -103,17 +106,17 @@ fn design_value(code: &str) -> Option<&'static str> {
 #[test]
 fn the_shell_draws_only_with_design_tokens() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut files = Vec::new();
+    let mut rust = Vec::new();
     for entry in std::fs::read_dir(&crates).unwrap().flatten() {
         if entry.file_name() != "porcelain-theme" {
-            rust_files(&entry.path().join("src"), &mut files);
+            files(&entry.path().join("src"), "rs", &mut rust);
         }
     }
-    files.sort();
-    assert!(files.len() > 10, "found too few source files: {files:?}");
+    rust.sort();
+    assert!(rust.len() > 10, "found too few source files: {rust:?}");
 
     let mut found = Vec::new();
-    for file in &files {
+    for file in &rust {
         let text = std::fs::read_to_string(file).unwrap();
         let mut previous = "";
         for (n, line) in text.lines().enumerate() {
@@ -143,6 +146,91 @@ fn the_shell_draws_only_with_design_tokens() {
          tokens) instead, or mark a non-design number with `// {MARKER}`:\n{}",
         found.join("\n")
     );
+}
+
+/// Why a line of a `.slint` file holds a design value, if it does.
+fn slint_design_value(code: &str) -> Option<&'static str> {
+    if let Some(at) = code.find('#')
+        && code[at + 1..].starts_with(|c: char| c.is_ascii_hexdigit())
+    {
+        return Some("a hex color");
+    }
+    let mut rest = code;
+    while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+        let part_of_a_name = rest[..at].ends_with(|c: char| c.is_alphanumeric() || c == '-')
+            && !rest[..at].ends_with(" -");
+        let number_end = rest[at..]
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .map_or(rest.len(), |end| at + end);
+        let number = &rest[at..number_end];
+        let unit: String = rest[number_end..]
+            .chars()
+            .take_while(char::is_ascii_alphabetic)
+            .collect();
+        if !part_of_a_name {
+            let hairline = number == "1" && matches!(unit.as_str(), "px" | "phx");
+            match unit.as_str() {
+                "px" | "phx" | "pt" | "rem" | "cm" | "mm" | "in" if number != "0" && !hairline => {
+                    return Some("a size of its own");
+                }
+                "ms" | "s" if number != "0" => return Some("a time of its own"),
+                _ => {}
+            }
+        }
+        rest = &rest[number_end..];
+    }
+    None
+}
+
+#[test]
+fn the_apps_windows_draw_only_with_design_tokens() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut windows = Vec::new();
+    files(&crates, "slint", &mut windows);
+    assert!(!windows.is_empty(), "found no windows");
+    let mut found = Vec::new();
+    for file in &windows {
+        let text = std::fs::read_to_string(file).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            if let Some(why) = slint_design_value(code(line)) {
+                let path = file.strip_prefix(&crates).unwrap_or(file);
+                found.push(format!(
+                    "{}:{}: {why}: {}",
+                    path.display(),
+                    n + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "Design values written into a window; take them from Tokens (the design tokens):\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn the_check_catches_design_values_in_windows() {
+    for (line, why) in [
+        ("color: #223149;", "a hex color"),
+        ("width: 12px;", "a size of its own"),
+        ("x: -1.5px + 1px;", "a size of its own"),
+        ("duration: 150ms;", "a time of its own"),
+    ] {
+        assert_eq!(slint_design_value(line), Some(why), "{line}");
+    }
+    for line in [
+        "width: 100%;",
+        "border-width: 1px;",
+        "x: 0px;",
+        "scale: 1px / 1phx;",
+        "font-weight: 500;",
+        "y: -1 * root.row;",
+        "height: Tokens.h1px-name;",
+    ] {
+        assert_eq!(slint_design_value(line), None, "{line}");
+    }
 }
 
 #[test]

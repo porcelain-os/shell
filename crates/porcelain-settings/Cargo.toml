@@ -1,17 +1,27 @@
 [package]
 name = "porcelain-settings"
-description = "Porcelain OS settings: opens the settings file and applies it"
+description = "Porcelain OS settings: the Settings window, and the daemon that applies them"
+build = "build.rs"
+default-run = "porcelain-settings"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-rust-version.workspace = true
+# Slint needs a newer Rust than the rest of the shell.
+rust-version = "1.95"
 
 [dependencies]
 porcelain-ui.workspace = true
 anyhow.workspace = true
+cairo-rs.workspace = true
 env_logger.workspace = true
+libc.workspace = true
 log.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+slint.workspace = true
+
+[build-dependencies]
+porcelain-theme.workspace = true
+slint-build.workspace = true

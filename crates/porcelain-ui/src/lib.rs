@@ -2,6 +2,7 @@
 //! the GPU renderer and the pieces drawn with it, the design deck's theme and motion, the
 //! settings, and niri's IPC.
 
+pub mod apps;
 pub mod autohide;
 pub mod canvas;
 pub mod config;

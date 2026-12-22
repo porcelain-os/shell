@@ -1,0 +1,595 @@
+import { Tokens } from "tokens.slint";
+import { Theme, Art } from "theme.slint";
+import { Icon, AppIcon, Label, Small, Middle, Card, Line, Row, Heading, Explained, Press, Switch, Segments, Page } from "parts.slint";
+import { Dropdown, Pick, Choice } from "dropdown.slint";
+
+export struct Screen {
+    // The name niri knows it by, and the one people see.
+    id: string,
+    name: string,
+    resolutions: [Choice],
+    resolution: int,
+    rates: [Choice],
+    rate: int,
+    sizes: [string],
+    size: int,
+}
+
+export struct App {
+    id: string,
+    name: string,
+}
+
+export struct Fact {
+    name: string,
+    value: string,
+}
+
+// What the pages show, and what they ask for. The Rust side owns all of it.
+export global Settings {
+    callback set-dark(on: bool);
+    callback set-solid(on: bool);
+    callback set-reduce-motion(on: bool);
+
+    in property <[Screen]> screens;
+    callback set-size(screen: string, index: int);
+
+    in property <[App]> dock;
+    in property <[Choice]> more-apps;
+    callback move-app(from: int, to: int);
+    callback remove-app(index: int);
+    // The row that takes the keyboard next: where the keyboard moved an app, or next to one it
+    // removed. -1 for none.
+    in-out property <int> next-row: -1;
+
+    in property <string> version;
+    in property <[Fact]> facts;
+    pure callback logo(size: length, scale: float) -> image;
+    in property <image> light-wallpaper;
+    in property <image> dark-wallpaper;
+}
+
+// A small picture of the desktop in light or dark mode.
+component Preview inherits Press {
+    in property <string> name;
+    in property <bool> dark;
+    in property <bool> on;
+    in property <image> wallpaper;
+    private property <color> ink: root.dark ? Tokens.dark-text : Tokens.light-text;
+    accessible-role: radio-button;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.clicked();
+    }
+    VerticalLayout {
+        spacing: Tokens.settings-heading-gap;
+        Rectangle {
+            height: Tokens.settings-preview-height;
+            border-radius: Tokens.radius-menu;
+            border-width: 1px;
+            border-color: root.on ? Theme.accent : Theme.line;
+            Rectangle {
+                x: Tokens.settings-preview-ring;
+                y: Tokens.settings-preview-ring;
+                width: parent.width - 2 * Tokens.settings-preview-ring;
+                height: parent.height - 2 * Tokens.settings-preview-ring;
+                border-radius: Tokens.radius-menu - Tokens.settings-preview-ring;
+                clip: true;
+                background: root.dark
+                    ? @linear-gradient(180deg, Tokens.dark-desktop-top 0%, Tokens.dark-desktop-bottom 100%)
+                    : @linear-gradient(180deg, Tokens.light-desktop-top 0%, Tokens.light-desktop-bottom 100%);
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    image-fit: cover;
+                    source: root.wallpaper;
+                    opacity: self.source.width > 0 ? 1 : 0;
+                    animate opacity {
+                        duration: Tokens.menu-row-fade-ms;
+                    }
+                }
+                Rectangle {
+                    y: 0px;
+                    height: Tokens.settings-preview-bar;
+                    background: root.dark ? Tokens.dark-glass-tint : Tokens.light-glass-tint;
+                }
+                Rectangle {
+                    y: Tokens.settings-preview-window-top;
+                    width: parent.width * Tokens.settings-preview-window-width;
+                    height: Tokens.settings-preview-window-height;
+                    border-radius: Tokens.settings-preview-window-radius;
+                    background: root.dark ? Tokens.dark-solid : Tokens.light-solid;
+                    for line[i] in [
+                        { length: Tokens.settings-preview-line-first, strength: Tokens.settings-preview-heading-strength },
+                        { length: Tokens.settings-preview-line-second, strength: Tokens.settings-preview-text-strength },
+                        { length: Tokens.settings-preview-line-third, strength: Tokens.settings-preview-text-strength },
+                    ]: Rectangle {
+                        x: Tokens.settings-preview-line-inset;
+                        y: Tokens.settings-preview-line-top + i * Tokens.settings-preview-line-step;
+                        width: line.length;
+                        height: Tokens.settings-preview-line-height;
+                        border-radius: self.height / 2;
+                        background: root.ink.with-alpha(line.strength);
+                    }
+                }
+                Rectangle {
+                    y: parent.height - self.height - Tokens.settings-preview-dock-bottom;
+                    width: Tokens.settings-preview-dock-width;
+                    height: Tokens.settings-preview-dock-height;
+                    border-radius: Tokens.settings-preview-dock-radius;
+                    background: root.dark ? Tokens.dark-preview-dock : Tokens.light-preview-dock;
+                }
+            }
+        }
+        HorizontalLayout {
+            height: Tokens.settings-heading-height;
+            alignment: center;
+            spacing: Tokens.settings-small-icon-gap;
+            if root.on: Middle {
+                Icon {
+                    name: "check";
+                    size: Tokens.settings-small-icon;
+                    ink: Theme.text;
+                    lit: root.has-focus;
+                }
+            }
+            Label {
+                text: root.name;
+                strong: root.on;
+                quiet: !root.on && !root.lit;
+            }
+        }
+    }
+}
+
+export component AppearancePage inherits VerticalLayout {
+    spacing: Tokens.settings-section-gap;
+    pictures := HorizontalLayout {
+        // The two are equally wide, whatever their names.
+        private property <length> half: (self.width - Tokens.settings-preview-gap) / 2;
+        spacing: Tokens.settings-preview-gap;
+        Preview {
+            width: pictures.half;
+            name: "Light";
+            on: !Theme.dark;
+            wallpaper: Settings.light-wallpaper;
+            clicked => {
+                Settings.set-dark(false);
+            }
+        }
+        Preview {
+            width: pictures.half;
+            name: "Dark";
+            dark: true;
+            on: Theme.dark;
+            wallpaper: Settings.dark-wallpaper;
+            clicked => {
+                Settings.set-dark(true);
+            }
+        }
+    }
+    Card {
+        Row {
+            height: Tokens.settings-tall-row-height;
+            Explained {
+                name: "Reduce transparency";
+                explanation: transparency.explanation;
+            }
+            Middle {
+                transparency := Switch {
+                    name: "Reduce transparency";
+                    explanation: "Solid windows and menus instead of glass";
+                    on: Theme.solid;
+                    toggled(on) => {
+                        Settings.set-solid(on);
+                    }
+                }
+            }
+        }
+        Line { }
+        Row {
+            height: Tokens.settings-tall-row-height;
+            Explained {
+                name: "Reduce motion";
+                explanation: motion.explanation;
+            }
+            Middle {
+                motion := Switch {
+                    name: "Reduce motion";
+                    explanation: "Short fades instead of slides";
+                    on: Theme.reduce-motion;
+                    toggled(on) => {
+                        Settings.set-reduce-motion(on);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component DisplaysPage inherits VerticalLayout {
+    spacing: Tokens.settings-section-gap;
+    if Settings.screens.length == 0: Small {
+        text: "No displays found";
+    }
+    for screen in Settings.screens: VerticalLayout {
+        spacing: Tokens.settings-heading-gap;
+        Heading {
+            text: screen.name;
+        }
+        Card {
+            Row {
+                Label {
+                    text: "Resolution";
+                    horizontal-stretch: 1;
+                }
+                Pick {
+                    owner: "resolution:" + screen.id;
+                    name: "Resolution";
+                    choices: screen.resolutions;
+                    current: screen.resolution;
+                }
+            }
+            Line { }
+            Row {
+                Label {
+                    text: "Refresh rate";
+                    horizontal-stretch: 1;
+                }
+                Pick {
+                    owner: "rate:" + screen.id;
+                    name: "Refresh rate";
+                    choices: screen.rates;
+                    current: screen.rate;
+                }
+            }
+            Line { }
+            Row {
+                height: Tokens.settings-tall-row-height;
+                Explained {
+                    name: "Size";
+                    explanation: "How big text and windows are";
+                }
+                Middle {
+                    Segments {
+                        name: "Size";
+                        choices: screen.sizes;
+                        current: screen.size;
+                        picked(index) => {
+                            Settings.set-size(screen.id, index);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component DockPage inherits VerticalLayout {
+    private property <length> row-height: Tokens.settings-row-height + 1px;
+    // The row being dragged, how far, and where it would land.
+    private property <int> dragged: -1;
+    private property <length> drag;
+    private property <int> target: clamp(round((root.dragged * root.row-height + root.drag) / root.row-height), 0, Settings.dock.length - 1);
+    spacing: Tokens.settings-heading-gap;
+    Heading {
+        text: "Apps in the dock";
+    }
+    Card {
+        list := Rectangle {
+            height: Settings.dock.length * root.row-height;
+            for app[i] in Settings.dock: item := Press {
+                private property <length> shift: root.dragged < 0 || i == root.dragged ? 0px
+                    : i > root.dragged && i <= root.target ? -1 * root.row-height
+                    : i < root.dragged && i >= root.target ? root.row-height : 0px;
+                animate shift {
+                    duration: root.dragged < 0 ? 0ms : Theme.move-time;
+                    easing: Tokens.motion-glide;
+                }
+                x: 0px;
+                y: i * root.row-height + (i == root.dragged ? root.drag : self.shift);
+                z: i == root.dragged ? 1 : 0;
+                width: 100%;
+                height: root.row-height;
+                accessible-role: list-item;
+                accessible-label: app.name;
+                accessible-description: "Alt and the arrow keys move it, Delete removes it";
+                accessible-item-index: i;
+                private property <bool> next: Settings.next-row == i;
+                function take-next() {
+                    if self.next {
+                        self.take-focus();
+                        Settings.next-row = -1;
+                    }
+                }
+                init => {
+                    self.take-next();
+                }
+                changed next => {
+                    self.take-next();
+                }
+                key(event) => {
+                    if event.modifiers.alt && event.text == Key.UpArrow && i > 0 {
+                        Settings.next-row = i - 1;
+                        Settings.move-app(i, i - 1);
+                        return accept;
+                    }
+                    if event.modifiers.alt && event.text == Key.DownArrow && i < Settings.dock.length - 1 {
+                        Settings.next-row = i + 1;
+                        Settings.move-app(i, i + 1);
+                        return accept;
+                    }
+                    if event.text == Key.Delete || event.text == Key.Backspace {
+                        if i == Settings.dock.length - 1 {
+                            Settings.next-row = i - 1;
+                        }
+                        Settings.remove-app(i);
+                        return accept;
+                    }
+                    return reject;
+                }
+                VerticalLayout {
+                    Row {
+                        Middle {
+                            handle := Press {
+                                width: Tokens.settings-small-icon;
+                                height: Tokens.settings-row-height;
+                                takes-focus: false;
+                                Icon {
+                                    name: "menu";
+                                    size: Tokens.settings-small-icon;
+                                    lit: grip.has-hover || root.dragged == i || item.has-focus;
+                                }
+                                grip := TouchArea {
+                                    // The whole row up to the name can be grabbed.
+                                    x: -1 * Tokens.settings-card-inset;
+                                    width: Tokens.settings-card-inset + parent.width + 2 * Tokens.settings-item-gap + Tokens.dock-tile-icon;
+                                    moved => {
+                                        if self.pressed {
+                                            root.dragged = i;
+                                            root.drag = self.mouse-y - self.pressed-y + root.drag;
+                                        }
+                                    }
+                                    pointer-event(event) => {
+                                        if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) && root.dragged >= 0 {
+                                            let from = root.dragged;
+                                            let to = root.target;
+                                            root.dragged = -1;
+                                            root.drag = 0px;
+                                            if event.kind == PointerEventKind.up && from != to {
+                                                Settings.move-app(from, to);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Middle {
+                            AppIcon {
+                                app: app.id;
+                                size: Tokens.dock-tile-icon;
+                            }
+                        }
+                        Label {
+                            text: app.name;
+                            horizontal-stretch: 1;
+                        }
+                        Middle {
+                            remove := Press {
+                                width: Tokens.settings-small-icon;
+                                height: Tokens.settings-row-height;
+                                takes-focus: false;
+                                accessible-role: button;
+                                accessible-label: "Remove " + app.name + " from the dock";
+                                accessible-action-default => {
+                                    Settings.remove-app(i);
+                                }
+                                clicked => {
+                                    Settings.remove-app(i);
+                                }
+                                Icon {
+                                    name: "x";
+                                    size: Tokens.settings-small-icon;
+                                    ink: remove.lit ? Theme.text : Theme.secondary-text;
+                                    lit: remove.lit;
+                                    pressed: remove.pressed;
+                                }
+                            }
+                        }
+                    }
+                    Line { }
+                }
+            }
+        }
+        add := Press {
+            private property <bool> mine: Dropdown.open && Dropdown.owner == "add-app";
+            changed mine => {
+                if !self.mine {
+                    self.take-focus();
+                }
+            }
+            height: Tokens.settings-row-height;
+            accessible-role: button;
+            accessible-label: "Add an app";
+            accessible-expandable: true;
+            accessible-expanded: self.mine;
+            accessible-action-default => {
+                self.clicked();
+            }
+            clicked => {
+                if Settings.more-apps.length > 0 {
+                    Dropdown.show("add-app", "Add an app", Settings.more-apps, -1,
+                        self.absolute-position.x + Tokens.settings-dropdown-width + Tokens.settings-card-inset - Tokens.settings-dropdown-inset,
+                        self.absolute-position.y + self.height - Tokens.settings-dropdown-padding);
+                }
+            }
+            Row {
+                Middle {
+                    Icon {
+                        name: "plus";
+                        ink: add.lit ? Theme.text : Theme.secondary-text;
+                        lit: add.lit;
+                        pressed: add.pressed;
+                    }
+                }
+                Label {
+                    text: "Add an app";
+                    quiet: !add.lit;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+    }
+    Small {
+        height: Tokens.settings-heading-height;
+        text: "Drag to change the order.";
+    }
+}
+
+export component AboutPage inherits VerticalLayout {
+    callback credits;
+    spacing: Tokens.settings-section-gap;
+    VerticalLayout {
+        spacing: Tokens.settings-logo-gap;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: Settings.logo(Tokens.settings-logo, 1px / 1phx);
+                width: Tokens.settings-logo;
+                height: Tokens.settings-logo;
+                colorize: Theme.text;
+            }
+        }
+        Text {
+            text: "Porcelain OS";
+            font-size: Tokens.font-large;
+            font-weight: 500;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        if Settings.version != "": Small {
+            text: "Version " + Settings.version;
+            horizontal-alignment: center;
+        }
+    }
+    Card {
+        for fact in Settings.facts: VerticalLayout {
+            Row {
+                height: Tokens.settings-fact-row-height;
+                accessible-role: text;
+                accessible-label: fact.name;
+                accessible-value: fact.value;
+                Label {
+                    text: fact.name;
+                    accessible-role: none;
+                }
+                Label {
+                    text: fact.value;
+                    quiet: true;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: right;
+                    accessible-role: none;
+                }
+            }
+            Line { }
+        }
+        more := Press {
+            height: Tokens.settings-fact-row-height;
+            accessible-role: button;
+            accessible-label: "Credits";
+            accessible-action-default => {
+                root.credits();
+            }
+            clicked => {
+                root.credits();
+            }
+            Row {
+                height: parent.height;
+                Label {
+                    text: "Credits";
+                    horizontal-stretch: 1;
+                }
+                Middle {
+                    Icon {
+                        name: "chevron-right";
+                        size: Tokens.settings-small-icon;
+                        ink: more.lit ? Theme.text : Theme.secondary-text;
+                        lit: more.lit;
+                        pressed: more.pressed;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component CreditsPage inherits VerticalLayout {
+    callback back;
+    init => {
+        head.take-focus();
+    }
+    spacing: Tokens.settings-heading-gap;
+    HorizontalLayout {
+        alignment: start;
+        head := Press {
+            height: Tokens.settings-heading-height;
+            accessible-role: button;
+            accessible-label: "Back to About";
+            accessible-action-default => {
+                root.back();
+            }
+            clicked => {
+                root.back();
+            }
+            key(event) => {
+                if event.text == Key.Escape {
+                    root.back();
+                    return accept;
+                }
+                return reject;
+            }
+            HorizontalLayout {
+                spacing: Tokens.settings-small-icon-gap;
+                Middle {
+                    Icon {
+                        name: "chevron-left";
+                        size: Tokens.settings-small-icon;
+                        ink: head.lit ? Theme.text : Theme.secondary-text;
+                        lit: head.lit;
+                        pressed: head.pressed;
+                    }
+                }
+                Label {
+                    text: "Credits";
+                    strong: true;
+                }
+            }
+        }
+    }
+    Card {
+        // The one place that names what Porcelain is built on.
+        for credit[i] in [
+            { name: "Fedora Linux", value: "The system Porcelain is built on" },
+            { name: "niri", value: "The window system ours grew from" },
+            { name: "Slint", value: "Draws Porcelain's apps" },
+            { name: "Feather", value: "Icons" },
+            { name: "Lucide", value: "The wired network icon" },
+            { name: "Red Hat Display and Mono", value: "Fonts" },
+        ]: VerticalLayout {
+            if i > 0: Line { }
+            Row {
+                height: Tokens.settings-fact-row-height;
+                Label {
+                    text: credit.name;
+                }
+                Small {
+                    text: credit.value;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+    }
+}

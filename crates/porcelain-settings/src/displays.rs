@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 /// The parts of niri's `Output` the settings use.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Output {
+    /// The display's own name, like "U2720Q".
+    #[serde(default)]
+    pub model: String,
     pub modes: Vec<Mode>,
     pub current_mode: Option<usize>,
     pub logical: Option<Logical>,
@@ -30,7 +33,7 @@ pub struct Logical {
 }
 
 impl Mode {
-    fn hz(&self) -> f64 {
+    pub fn hz(&self) -> f64 {
         f64::from(self.refresh_rate) / 1000.
     }
 
@@ -45,13 +48,13 @@ impl Mode {
 }
 
 impl Output {
-    fn current(&self) -> Option<Mode> {
+    pub fn current(&self) -> Option<Mode> {
         self.current_mode.and_then(|i| self.modes.get(i).copied())
     }
 
     /// The mode to use for a resolution and an optional refresh rate: the closest rate, or the
     /// highest one if there's no rate.
-    fn find(&self, (width, height): (u16, u16), hz: Option<f64>) -> Option<Mode> {
+    pub fn find(&self, (width, height): (u16, u16), hz: Option<f64>) -> Option<Mode> {
         let mut candidates: Vec<Mode> = self
             .modes
             .iter()
@@ -123,7 +126,7 @@ impl Change {
 }
 
 /// The smallest and largest scale accepted, as niri's own limits.
-const SCALE_RANGE: (f64, f64) = (0.5, 4.);
+pub const SCALE_RANGE: (f64, f64) = (0.5, 4.);
 
 /// What to change on `output` so it matches `display`. Values the display can't do are
 /// skipped (with a warning), so a typo never leaves the screen black.
@@ -171,6 +174,7 @@ mod tests {
             is_preferred,
         };
         Output {
+            model: String::new(),
             modes: vec![
                 mode(2560, 1600, 60000, true),
                 mode(1920, 1080, 60000, false),

@@ -1,0 +1,208 @@
+import { Tokens } from "tokens.slint";
+import { Theme, Art } from "theme.slint";
+import { Icon, AppIcon, Label, Middle, Press } from "parts.slint";
+
+export struct Choice {
+    text: string,
+    // An app whose picture goes in front of the text; empty for none.
+    app: string,
+}
+
+// The one drop-down list of the window: whoever opens it says where it goes and what it holds.
+export global Dropdown {
+    in-out property <bool> open;
+    in-out property <string> owner;
+    in-out property <string> name;
+    in-out property <[Choice]> choices;
+    in-out property <int> current;
+    in-out property <int> selected;
+    in-out property <length> right;
+    in-out property <length> top;
+    callback picked(owner: string, index: int);
+
+    public function show(owner: string, name: string, choices: [Choice], current: int, right: length, top: length) {
+        self.owner = owner;
+        self.name = name;
+        self.choices = choices;
+        self.current = current;
+        self.selected = max(current, 0);
+        self.right = right;
+        self.top = top;
+        self.open = true;
+    }
+}
+
+// A value with an arrow, at the end of a row: opens the drop-down list under its row.
+export component Pick inherits Press {
+    in property <string> owner;
+    in property <string> name;
+    in property <[Choice]> choices;
+    in property <int> current;
+    in property <string> value: root.choices[root.current].text;
+    private property <bool> mine: Dropdown.open && Dropdown.owner == root.owner;
+    changed mine => {
+        if !self.mine {
+            self.take-focus();
+        }
+    }
+    horizontal-stretch: 0;
+    accessible-role: combobox;
+    accessible-label: root.name;
+    accessible-value: root.value;
+    accessible-expandable: true;
+    accessible-expanded: root.mine;
+    accessible-action-default => {
+        root.clicked();
+    }
+    accessible-action-expand => {
+        root.clicked();
+    }
+    clicked => {
+        Dropdown.show(root.owner, root.name, root.choices, root.current,
+            self.absolute-position.x + self.width + Tokens.settings-dropdown-inset,
+            self.absolute-position.y + self.height - Tokens.settings-dropdown-padding);
+    }
+    HorizontalLayout {
+        spacing: Tokens.settings-small-icon-gap;
+        Label {
+            text: root.value;
+            color: root.lit || root.mine ? Theme.text : Theme.secondary-text;
+        }
+        Middle {
+            Icon {
+                name: "chevron-down";
+                size: Tokens.settings-small-icon;
+                ink: root.lit || root.mine ? Theme.text : Theme.secondary-text;
+                lit: root.lit;
+                pressed: root.pressed;
+            }
+        }
+    }
+}
+
+// Draws the open list over the whole window. A click outside it, or Esc, closes it.
+export component DropdownLayer inherits Rectangle {
+    private property <length> row-height: Tokens.menu-row-height;
+    private property <int> rows: min(Dropdown.choices.length, Tokens.settings-dropdown-max-rows);
+    private property <length> list-height: root.rows * root.row-height + 2 * Tokens.settings-dropdown-padding;
+    private property <bool> open: Dropdown.open;
+    private property <float> shown: root.open ? 1 : 0;
+    animate shown {
+        duration: root.open ? Tokens.motion-popup-open-ms : Tokens.motion-popup-close-ms;
+        easing: Tokens.motion-glide;
+    }
+    visible: root.shown > 0;
+
+    function show-selected() {
+        flick.content-y = clamp(flick.content-y,
+            root.row-height + root.row-height * (root.rows - 1) - root.row-height * (Dropdown.selected + 1),
+            -1 * root.row-height * Dropdown.selected);
+    }
+    function pick(index: int) {
+        Dropdown.open = false;
+        Dropdown.picked(Dropdown.owner, index);
+    }
+    changed open => {
+        if self.open {
+            flick.content-y = 0px;
+            show-selected();
+            keys.focus();
+        }
+    }
+
+    if root.open: TouchArea {
+        clicked => {
+            Dropdown.open = false;
+        }
+        scroll-event(_) => {
+            return accept;
+        }
+    }
+    keys := FocusScope {
+        enabled: root.open;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape || event.text == Key.Tab || event.text == Key.Backtab {
+                Dropdown.open = false;
+            } else if event.text == Key.UpArrow {
+                Dropdown.selected = max(Dropdown.selected - 1, 0);
+                show-selected();
+            } else if event.text == Key.DownArrow {
+                Dropdown.selected = min(Dropdown.selected + 1, Dropdown.choices.length - 1);
+                show-selected();
+            } else if event.text == Key.Return || event.text == " " {
+                pick(Dropdown.selected);
+            }
+            return accept;
+        }
+    }
+    panel := Rectangle {
+        // It grows a little while it fades in.
+        private property <float> size: root.open ? Theme.popup-from-scale + (1 - Theme.popup-from-scale) * root.shown : 1;
+        width: Tokens.settings-dropdown-width;
+        height: root.list-height;
+        x: Dropdown.right - self.width;
+        y: max(0px, min(Dropdown.top, root.height - self.height - Tokens.settings-dropdown-inset));
+        opacity: root.shown;
+        transform-scale: self.size;
+        transform-origin: { x: self.width, y: 0px };
+        background: Theme.solid-color;
+        border-radius: Tokens.radius-menu;
+        clip: true;
+        accessible-role: list;
+        accessible-label: Dropdown.name;
+        flick := Flickable {
+            y: Tokens.settings-dropdown-padding;
+            height: root.rows * root.row-height;
+            content-height: Dropdown.choices.length * root.row-height;
+            interactive: false;
+            for choice[i] in Dropdown.choices: item := TouchArea {
+                y: i * root.row-height;
+                width: 100%;
+                height: root.row-height;
+                private property <bool> chosen: i == Dropdown.current;
+                private property <bool> lit: i == Dropdown.selected;
+                accessible-role: list-item;
+                accessible-label: choice.text;
+                accessible-item-index: i;
+                accessible-item-selectable: true;
+                accessible-item-selected: self.chosen;
+                accessible-action-default => {
+                    root.pick(i);
+                }
+                changed has-hover => {
+                    if self.has-hover {
+                        Dropdown.selected = i;
+                    }
+                }
+                clicked => {
+                    root.pick(i);
+                }
+                HorizontalLayout {
+                    padding-left: Tokens.settings-dropdown-inset;
+                    padding-right: Tokens.settings-dropdown-inset;
+                    spacing: Tokens.settings-item-gap;
+                    if choice.app != "": Middle {
+                        AppIcon {
+                            app: choice.app;
+                            size: Tokens.bar-icon-size;
+                        }
+                    }
+                    Label {
+                        text: choice.text;
+                        strong: item.chosen;
+                        color: item.chosen || item.lit ? Theme.text : Theme.secondary-text;
+                        horizontal-stretch: 1;
+                    }
+                    if item.chosen: Middle {
+                        Icon {
+                            name: "check";
+                            size: Tokens.settings-small-icon;
+                            ink: Theme.text;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

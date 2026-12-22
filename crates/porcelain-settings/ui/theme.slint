@@ -1,0 +1,46 @@
+// What the window draws with, in the current appearance. Every value is a design token
+// (tokens.slint, written by build.rs): nothing here or in the other files is a number of its own.
+import { Tokens } from "tokens.slint";
+
+export global Theme {
+    in property <bool> dark;
+    in property <bool> solid;
+    in property <bool> reduce-motion;
+
+    // How far light has faded to dark, and glass to solid: 0 to 1. The window animates them.
+    in-out property <float> dark-amount;
+    in-out property <float> solid-amount;
+    // Off until the window shows its first picture, which doesn't fade in from light.
+    in property <bool> fades;
+
+    out property <color> text: Tokens.dark-text.mix(Tokens.light-text, dark-amount);
+    out property <color> secondary-text: Tokens.dark-secondary-text.mix(Tokens.light-secondary-text, dark-amount);
+    out property <color> accent: Tokens.dark-accent.mix(Tokens.light-accent, dark-amount);
+    out property <color> glow: Tokens.dark-glow.mix(Tokens.light-glow, dark-amount);
+    out property <color> glass: Tokens.dark-glass-tint.mix(Tokens.light-glass-tint, dark-amount);
+    out property <color> solid-color: Tokens.dark-solid.mix(Tokens.light-solid, dark-amount);
+    out property <color> line: Tokens.dark-line.mix(Tokens.light-line, dark-amount);
+    out property <color> track: Tokens.dark-track.mix(Tokens.light-track, dark-amount);
+    out property <color> segment-on: Tokens.dark-segment-on.mix(Tokens.light-segment-on, dark-amount);
+    out property <color> knob: Tokens.dark-knob.mix(Tokens.light-knob, dark-amount);
+    out property <color> knob-on: Tokens.dark-knob-on.mix(Tokens.light-knob-on, dark-amount);
+    out property <color> background: solid-color.mix(glass, solid-amount);
+
+    // Things that move: with Reduce motion they are a short plain fade instead.
+    out property <duration> switch-time: reduce-motion ? Tokens.motion-reduced-fade-ms : Tokens.menu-switch-time-ms;
+    out property <duration> move-time: reduce-motion ? 0ms : Tokens.menu-resize-ms;
+    out property <float> popup-from-scale: reduce-motion ? 1 : Tokens.motion-popup-from-scale;
+}
+
+// Pictures drawn by the shell's own code, sharp at any scale: Feather icons, their hover glow,
+// and apps' icons.
+export global Art {
+    pure callback icon(name: string, size: length, scale: float) -> image;
+    pure callback glow(name: string, size: length, scale: float) -> image;
+    pure callback shape-glow(width: length, height: length, radius: length, scale: float) -> image;
+    pure callback app(id: string, size: length, scale: float) -> image;
+    // Whether an app's picture is one of Porcelain's own icons, drawn in the text color.
+    pure callback app-is-icon(id: string) -> bool;
+    // How far a glow reaches past its shape.
+    pure callback glow-reach(scale: float) -> float;
+}

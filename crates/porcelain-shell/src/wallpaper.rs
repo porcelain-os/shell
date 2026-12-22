@@ -30,8 +30,8 @@ use crate::shell::{Ignore, Shell};
 pub const NAMESPACE: &str = "porcelain-wallpaper";
 
 /// The wallpapers the OS image installs.
-const LIGHT: &str = "/usr/share/backgrounds/porcelain/porcelain-light.png";
-const DARK: &str = "/usr/share/backgrounds/porcelain/porcelain-dark.png";
+const LIGHT: &str = porcelain_ui::config::LIGHT_WALLPAPER;
+const DARK: &str = porcelain_ui::config::DARK_WALLPAPER;
 
 /// A decoded wallpaper: 4 bytes a pixel (blue, green, red, unused), rows without padding.
 struct Picture {

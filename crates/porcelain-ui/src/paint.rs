@@ -149,7 +149,7 @@ pub enum Icon {
     /// Dark mode.
     Moon,
     Speaker,
-    /// Brightness.
+    /// Brightness, and Settings' Appearance page.
     Sun,
     /// The control center.
     ToggleRight,
@@ -169,6 +169,17 @@ pub enum Icon {
     Search,
     /// An app without an icon.
     Square,
+    /// Settings' pages: Displays, Dock and About (Appearance is the sun).
+    Monitor,
+    Sidebar,
+    Info,
+    /// The handle that drags a row.
+    Menu,
+    Plus,
+    X,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
 }
 
 /// Draws an icon into a square image `ICON_SIZE` logical pixels wide.
@@ -636,6 +647,36 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.line(21., 21., 16.65, 16.65);
         }
         Icon::Square => p.rect(3., 3., 18., 18., 2.),
+        Icon::Monitor => {
+            p.rect(2., 3., 20., 14., 2.);
+            p.line(8., 21., 16., 21.);
+            p.line(12., 17., 12., 21.);
+        }
+        Icon::Sidebar => {
+            p.rect(3., 3., 18., 18., 2.);
+            p.line(9., 3., 9., 21.);
+        }
+        Icon::Info => {
+            p.circle(12., 12., 10.);
+            p.line(12., 16., 12., 12.);
+            p.dot(12., 8.);
+        }
+        Icon::Menu => {
+            p.line(3., 12., 21., 12.);
+            p.line(3., 6., 21., 6.);
+            p.line(3., 18., 21., 18.);
+        }
+        Icon::Plus => {
+            p.line(12., 5., 12., 19.);
+            p.line(5., 12., 19., 12.);
+        }
+        Icon::X => {
+            p.line(18., 6., 6., 18.);
+            p.line(6., 6., 18., 18.);
+        }
+        Icon::ChevronDown => p.polyline(&[(6., 9.), (12., 15.), (18., 9.)]),
+        Icon::ChevronLeft => p.polyline(&[(15., 18.), (9., 12.), (15., 6.)]),
+        Icon::ChevronRight => p.polyline(&[(9., 18.), (15., 12.), (9., 6.)]),
         Icon::Check => p.polyline(&[(20., 6.), (9., 17.), (4., 12.)]),
         Icon::Lock => {
             p.rect(3., 11., 18., 11., 2.);
