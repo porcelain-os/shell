@@ -24,23 +24,72 @@ const PART: u32 = 75;
 struct Drawn {
     start: Cell<Option<Instant>>,
     times: RefCell<Vec<Duration>>,
+    /// Some renderers don't say when they draw.
+    silent: Cell<bool>,
+    /// When the last step ended, and how long each step had to wait since the one before. A step
+    /// can't start while the window is being drawn, so the longest wait is the slowest picture.
+    ended: Cell<Option<Instant>>,
+    waits: RefCell<Vec<Duration>>,
+    worked: Cell<Duration>,
 }
 
 impl Drawn {
     /// Says how the pictures since the last time went.
     fn say(&self, what: &str) {
-        let mut times = self.times.take();
-        times.sort();
-        let slowest = times.last().copied().unwrap_or_default();
-        let middle = times.get(times.len() / 2).copied().unwrap_or_default();
-        let each = PART * TICK.as_millis() as u32;
-        let count = times.len();
-        println!("{what}: {count} pictures in {each} ms, {middle:.1?} each, slowest {slowest:.1?}");
+        let (count, middle, slowest) = middle_and_slowest(self.times.take());
+        let (steps, wait, longest) = middle_and_slowest(self.waits.take());
+        print!("{what}: ");
+        if !self.silent.get() {
+            print!("{count} pictures, {middle:.1?} each, slowest {slowest:.1?}; ");
+        }
+        print!("{steps} steps, {wait:.1?} apart, longest wait {longest:.1?}");
+        if let Some(worked) = worked() {
+            let used = worked.saturating_sub(self.worked.get());
+            print!("; processor {used:.0?}");
+        }
+        println!();
+    }
+
+    /// Starts counting again.
+    fn clear(&self) {
+        self.times.take();
+        self.waits.take();
+        self.worked.set(worked().unwrap_or_default());
+    }
+}
+
+fn middle_and_slowest(mut times: Vec<Duration>) -> (usize, Duration, Duration) {
+    times.sort();
+    let slowest = times.last().copied().unwrap_or_default();
+    let middle = times.get(times.len() / 2).copied().unwrap_or_default();
+    (times.len(), middle, slowest)
+}
+
+/// How long the processor has worked for the window so far. Only Linux says.
+fn worked() -> Option<Duration> {
+    let said = std::fs::read_to_string("/proc/self/schedstat").ok()?;
+    let nanoseconds = said.split_whitespace().next()?.parse().ok()?;
+    Some(Duration::from_nanos(nanoseconds))
+}
+
+/// Says how much memory the gallery uses now, and used at most. Only Linux says.
+fn say_memory(when: &str) {
+    let Ok(said) = std::fs::read_to_string("/proc/self/status") else {
+        return;
+    };
+    let megabytes = |name: &str| {
+        let line = said.lines().find_map(|line| line.strip_prefix(name))?;
+        let kilobytes: u64 = line.split_whitespace().next()?.parse().ok()?;
+        Some(kilobytes / 1024)
+    };
+    if let (Some(now), Some(most)) = (megabytes("VmRSS:"), megabytes("VmHWM:")) {
+        println!("memory {when}: {now} MB, at most {most} MB");
     }
 }
 
 /// Goes through every section in light and dark, with the mouse moving, then rests.
 pub fn run(gallery: &Gallery, to: &Path) -> Result<(), PlatformError> {
+    std::fs::create_dir_all(to).expect("the folder can be made");
     let drawn = Rc::new(Drawn::default());
     let told = gallery.window().set_rendering_notifier({
         let drawn = drawn.clone();
@@ -55,7 +104,10 @@ pub fn run(gallery: &Gallery, to: &Path) -> Result<(), PlatformError> {
         }
     });
     if told.is_err() {
-        println!("this renderer doesn't say when it draws");
+        println!(
+            "this renderer doesn't say when it draws: the longest wait is the slowest picture"
+        );
+        drawn.silent.set(true);
     }
     let (clock, to) = (Timer::default(), PathBuf::from(to));
     let tick = Cell::new(0u32);
@@ -64,6 +116,9 @@ pub fn run(gallery: &Gallery, to: &Path) -> Result<(), PlatformError> {
         let Some(window) = window.upgrade() else {
             return;
         };
+        if let Some(ended) = drawn.ended.take() {
+            drawn.waits.borrow_mut().push(ended.elapsed());
+        }
         let now = tick.replace(tick.get() + 1);
         let (part, at) = ((now / PART) as i32, now % PART);
         let dark = part >= SECTIONS;
@@ -72,17 +127,23 @@ pub fn run(gallery: &Gallery, to: &Path) -> Result<(), PlatformError> {
         if part == 2 * SECTIONS {
             // The mouse is still now, and the last section has nothing that moves.
             match at {
-                0 => {}
-                25 => drop(drawn.times.take()),
+                25 => drawn.clear(),
                 a if a == PART - 1 => {
                     drawn.say("at rest");
+                    say_memory("at the end, with the pictures it left");
                     slint::quit_event_loop().expect("the window can close");
                 }
                 _ => {}
             }
+            drawn.ended.set(Some(Instant::now()));
             return;
         }
         if at == 0 {
+            if part == 0 {
+                let size = window.window().size();
+                let scale = window.window().scale_factor();
+                println!("{} x {} at {scale}", size.width, size.height);
+            }
             window.global::<Theme>().set_dark(dark);
             window.invoke_look_changed();
             window.set_page(page);
@@ -107,12 +168,16 @@ pub fn run(gallery: &Gallery, to: &Path) -> Result<(), PlatformError> {
         }
         if at == PART - 1 {
             drawn.say(&format!("{mode} {page}"));
+            if now + 1 == PART {
+                say_memory("after the first section");
+            }
             match window.window().take_snapshot() {
                 Ok(picture) => save(&picture, &to.join(format!("{mode}{page}.png"))),
                 Err(error) => println!("no picture: {error}"),
             }
-            drawn.times.take();
+            drawn.clear();
         }
+        drawn.ended.set(Some(Instant::now()));
     });
     gallery.run()
 }

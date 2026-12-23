@@ -5,7 +5,7 @@
 use porcelain_kit::glass;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 
 pub type Picture = SharedPixelBuffer<Rgba8Pixel>;
@@ -21,12 +21,20 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    /// Looks for the wallpapers in `PORCELAIN_WALLPAPERS`, then inside the Mac app.
+    /// Looks for the wallpapers in `PORCELAIN_WALLPAPERS`, then inside the Mac app, then where
+    /// Porcelain keeps its own.
     pub fn find() -> Option<Self> {
         let named = std::env::var_os("PORCELAIN_WALLPAPERS").map(PathBuf::from);
         let folder = named.or_else(|| {
             let app = std::env::current_exe().ok()?;
-            Some(app.parent()?.parent()?.join("Resources/wallpapers"))
+            let beside = app.parent()?.parent()?.join("Resources/wallpapers");
+            // Porcelain's own.
+            let installed = Path::new("/usr/share/backgrounds/porcelain");
+            Some(if beside.exists() {
+                beside
+            } else {
+                installed.into()
+            })
         })?;
         let load = |name| Pixmap::load_png(folder.join(name)).ok();
         let mut light = load("porcelain-light.png")?;
