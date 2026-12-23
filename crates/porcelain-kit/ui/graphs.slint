@@ -1,7 +1,7 @@
 // Amounts to look at.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
-import { Crisp, Words, Small } from "base.slint";
+import { Crisp, Words, Small, Line } from "base.slint";
 
 // How full something is, as a ring.
 export component Meter inherits Rectangle {
@@ -74,10 +74,9 @@ export component Graph inherits Rectangle {
     plot := Rectangle {
         y: Tokens.control-text-height;
         height: root.tall;
-        for part in [0, 0.5, 1]: Rectangle {
+        for part in [0, 0.5, 1]: Line {
             y: round((root.tall - 1px) * part / 1px) * 1px;
-            height: 1px;
-            background: Colors.line;
+            inset: 0px;
         }
         Crisp {
             source: Art.graph(root.values, root.width, root.tall, true, 1px / 1phx);

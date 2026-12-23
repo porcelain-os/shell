@@ -70,22 +70,28 @@ export component Edge inherits Rectangle {
     in property <color> middle: Colors.rim-middle;
     in property <color> end: Colors.rim-end;
     private property <length> pad: max(1, round(1px / 1phx)) * 1phx;
+    // On whole screen pixels, where the slab's face ends up too. At sizes like 125% the line would
+    // lose a pixel on one side.
+    private property <length> left: round(root.absolute-position.x / 1phx) * 1phx - root.absolute-position.x;
+    private property <length> top: round(root.absolute-position.y / 1phx) * 1phx - root.absolute-position.y;
+    private property <length> wide: round((root.absolute-position.x + root.width) / 1phx) * 1phx - root.absolute-position.x - root.left;
+    private property <length> high: round((root.absolute-position.y + root.height) / 1phx) * 1phx - root.absolute-position.y - root.top;
     // A tall one comes in four strips, so nothing is drawn over its empty middle.
     private property <bool> tall: root.height > 2 * min(root.radius, root.width / 2) + 12px; // not a design value
     if !root.tall: Image {
-        x: -1 * root.pad;
-        y: -1 * root.pad;
-        width: root.width + 2 * root.pad;
-        height: root.height + 2 * root.pad;
-        source: Art.edge(0, root.width, root.height, root.radius, root.outside, root.line, root.start, root.middle, root.end, 1px / 1phx);
+        x: root.left - root.pad;
+        y: root.top - root.pad;
+        width: root.wide + 2 * root.pad;
+        height: root.high + 2 * root.pad;
+        source: Art.edge(0, root.wide, root.high, root.radius, root.outside, root.line, root.start, root.middle, root.end, 1px / 1phx);
         image-fit: fill;
     }
     for strip in root.tall ? [1, 2, 3, 4] : []: Image {
-        x: strip == 4 ? root.width + root.pad - self.width : -1 * root.pad;
-        y: strip == 1 ? -1 * root.pad : strip == 2 ? root.height + root.pad - self.height : (root.height - self.height) / 2;
+        x: root.left + (strip == 4 ? root.wide + root.pad - self.width : -1 * root.pad);
+        y: root.top + (strip == 1 ? -1 * root.pad : strip == 2 ? root.high + root.pad - self.height : (root.high - self.height) / 2);
         width: self.source.width * 1phx;
         height: self.source.height * 1phx;
-        source: Art.edge(strip, root.width, root.height, root.radius, root.outside, root.line, root.start, root.middle, root.end, 1px / 1phx);
+        source: Art.edge(strip, root.wide, root.high, root.radius, root.outside, root.line, root.start, root.middle, root.end, 1px / 1phx);
     }
 }
 
@@ -185,7 +191,11 @@ export component Line inherits Rectangle {
 export component UprightLine inherits Rectangle {
     width: 1px;
     horizontal-stretch: 0;
-    background: Colors.line;
+    Rectangle {
+        x: round(root.absolute-position.x / 1phx) * 1phx - root.absolute-position.x;
+        width: max(1, floor(1px / 1phx)) * 1phx;
+        background: Colors.line;
+    }
 }
 
 // ---- Words

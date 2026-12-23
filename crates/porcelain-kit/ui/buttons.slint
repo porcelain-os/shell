@@ -1,7 +1,7 @@
 // Things to press.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
-import { Glow, Ring, Slab, Icon, Words, Small, Press, Middle, Tip, Crisp, Groove } from "base.slint";
+import { Glow, Ring, Slab, Icon, Words, Small, Press, Middle, Tip, Crisp, Groove, UprightLine } from "base.slint";
 import { Dots } from "loading.slint";
 import { MenuItem, Menus } from "menus.slint";
 
@@ -194,10 +194,8 @@ export component Joined inherits Rectangle {
         clicked => {
             root.clicked(i);
         }
-        if i > 0: Rectangle {
+        if i > 0: UprightLine {
             x: 0px;
-            width: 1px;
-            background: Colors.line;
         }
         Rectangle {
             x: Tokens.scroll-inset;
@@ -298,10 +296,8 @@ export component Stepper inherits Rectangle {
             horizontal-alignment: center;
             overflow: clip;
         }
-        Rectangle {
+        UprightLine {
             x: 0px;
-            width: 1px;
-            background: Colors.line;
         }
     }
     more := Press {
@@ -313,10 +309,8 @@ export component Stepper inherits Rectangle {
         clicked => {
             root.go(root.value + root.step, 1);
         }
-        Rectangle {
+        UprightLine {
             x: 0px;
-            width: 1px;
-            background: Colors.line;
         }
         Ring {
             width: 100%;
@@ -409,10 +403,8 @@ export component Split inherits Rectangle {
         clicked => {
             root.ticket = Menus.show(root.items, root.absolute-position.x + root.width, root.absolute-position.y + root.height + Tokens.menu-gap, root.absolute-position.y - Tokens.menu-gap, true);
         }
-        Rectangle {
+        UprightLine {
             x: 0px;
-            width: 1px;
-            background: Colors.line;
         }
         Ring {
             width: 100%;

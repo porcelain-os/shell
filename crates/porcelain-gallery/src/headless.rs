@@ -210,3 +210,64 @@ pub fn run(steps: &str, to: &Path) -> Result<(), PlatformError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Art, Theme};
+
+    /// Screens at 125% put most slabs between two pixels. The line around them must still be there
+    /// on every side.
+    #[test]
+    fn edges_are_whole_at_every_scale() {
+        const ACROSS: usize = 13;
+        const COUNT: usize = 104;
+        let (apart, wide, low, tall) = (43.1_f32, 28.7_f32, 21.3_f32, 33.9_f32);
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: Rc::default(),
+        }))
+        .expect("no other platform yet");
+        let edges = crate::Edges::new().unwrap();
+        porcelain_kit::connect!(&edges);
+        edges.set_count(COUNT as i32);
+        edges.set_across(ACROSS as i32);
+        edges.set_apart(apart);
+        edges.set_wide(wide);
+        edges.set_low(low);
+        edges.set_tall(tall);
+        edges.set_round_corner(8.);
+        edges.show().unwrap();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let side = (apart * ACROSS as f32 * scale).ceil() as usize;
+            window.dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: scale,
+            });
+            window.set_size(PhysicalSize::new(side as u32, side as u32));
+            let mut pixels = vec![PremultipliedRgbaColor::default(); side * side];
+            window.request_redraw();
+            assert!(window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, side);
+            }));
+            for i in 0..COUNT {
+                let high = if i % 2 == 1 { tall } else { low };
+                let on = |v: f32| (v * scale).round() as usize;
+                let x = ((i % ACROSS) as f32 + 0.2) * apart;
+                let y = ((i / ACROSS) as f32 + 0.2) * apart;
+                let (left, right) = (on(x), on(x + wide));
+                let (top, bottom) = (on(y), on(y + high));
+                let (middle_x, middle_y) = (left.midpoint(right), top.midpoint(bottom));
+                for (name, x, y) in [
+                    ("left", left - 1, middle_y),
+                    ("right", right, middle_y),
+                    ("top", middle_x, top - 1),
+                    ("bottom", middle_x, bottom),
+                ] {
+                    let dark = pixels[y * side + x].red;
+                    assert!(dark < 64, "at {scale}, slab {i}: its {name} edge is gone");
+                }
+            }
+        }
+    }
+}

@@ -584,12 +584,9 @@ export component Table inherits Rectangle {
             }
         }
     }
-    Rectangle {
-        x: Tokens.space-small;
+    Line {
         y: Tokens.list-row-height;
-        width: root.width - 2 * Tokens.space-small;
-        height: 1px;
-        background: Colors.line;
+        inset: Tokens.space-small;
     }
     for row[i] in root.rows: touch := TouchArea {
         x: Tokens.space-small;

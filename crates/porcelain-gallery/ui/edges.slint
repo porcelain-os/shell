@@ -1,0 +1,26 @@
+// Only for a test (headless.rs): the edges of slabs at all kinds of places between pixels.
+import { Edge } from "@porcelain";
+
+export component Edges inherits Window {
+    background: white;
+    in property <int> count;
+    // How far apart, how large, and how round. Odd ones are tall, so they come in strips.
+    in property <length> apart;
+    in property <int> across;
+    in property <length> wide;
+    in property <length> low;
+    in property <length> tall;
+    in property <length> round-corner;
+    for i in root.count: Edge {
+        x: (mod(i, root.across) + 0.2) * root.apart;
+        y: (floor(i / root.across) + 0.2) * root.apart;
+        width: root.wide;
+        height: mod(i, 2) == 1 ? root.tall : root.low;
+        radius: root.round-corner;
+        outside: 1px;
+        line: black;
+        start: transparent;
+        middle: transparent;
+        end: transparent;
+    }
+}
