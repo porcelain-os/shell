@@ -139,11 +139,6 @@ pub fn run(gallery: &Gallery, to: &Path) -> Result<(), PlatformError> {
             return;
         }
         if at == 0 {
-            if part == 0 {
-                let size = window.window().size();
-                let scale = window.window().scale_factor();
-                println!("{} x {} at {scale}", size.width, size.height);
-            }
             window.global::<Theme>().set_dark(dark);
             window.invoke_look_changed();
             window.set_page(page);
@@ -169,6 +164,9 @@ pub fn run(gallery: &Gallery, to: &Path) -> Result<(), PlatformError> {
         if at == PART - 1 {
             drawn.say(&format!("{mode} {page}"));
             if now + 1 == PART {
+                let size = window.window().size();
+                let scale = window.window().scale_factor();
+                println!("{} x {} pixels, at {scale}", size.width, size.height);
                 say_memory("after the first section");
             }
             match window.window().take_snapshot() {
