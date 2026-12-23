@@ -1,0 +1,584 @@
+// Telling and asking.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme } from "theme.slint";
+import { OverGlass, Groove, Icon, Words, Small, Large, Press, Middle, Tips } from "base.slint";
+import { Button, Link } from "buttons.slint";
+import { Field } from "fields.slint";
+import { Progress } from "loading.slint";
+import { Opening } from "menus.slint";
+import { PageDots } from "choices.slint";
+
+export struct DialogButton {
+    text: string,
+    main: bool,
+    red: bool,
+}
+
+export struct Question {
+    icon: string,
+    title: string,
+    text: string,
+    // With a hint, the question has a field in it.
+    hint: string,
+    buttons: [DialogButton],
+}
+
+// The window's one question that can't wait. Ask, keep the ticket, and find the answer under it.
+export global Dialogs {
+    in-out property <bool> open;
+    in-out property <Question> question;
+    in-out property <string> words;
+    in-out property <int> ticket;
+    in-out property <int> answered-ticket;
+    in-out property <int> answer: -1;
+    // `button` is the place of the one that was pressed, or -1 for Esc.
+    callback answered(ticket: int, button: int, words: string);
+    public function ask(question: Question, words: string) -> int {
+        root.question = question;
+        root.words = words;
+        root.ticket += 1;
+        Tips.open = false;
+        Theme.look();
+        root.open = true;
+        return root.ticket;
+    }
+    public function reply(button: int) {
+        root.open = false;
+        root.answer = button;
+        root.answered-ticket = root.ticket;
+        root.answered(root.ticket, button, root.words);
+    }
+}
+
+// One short line about what just happened, with a way to undo it. One at a time.
+export global Toasts {
+    in-out property <bool> open;
+    in-out property <string> text;
+    in-out property <string> action;
+    in-out property <int> ticket;
+    callback acted(ticket: int);
+    public function say(text: string, action: string) -> int {
+        root.text = text;
+        root.action = action;
+        root.ticket += 1;
+        Theme.look();
+        root.open = true;
+        return root.ticket;
+    }
+}
+
+// What shows for a moment when a volume or brightness key is pressed.
+export global Overlays {
+    in-out property <bool> open;
+    in-out property <string> icon;
+    in-out property <float> value;
+    in-out property <int> count;
+    public function show(icon: string, value: float) {
+        root.icon = icon;
+        root.value = value;
+        root.count += 1;
+        if !root.open {
+            Theme.look();
+        }
+        root.open = true;
+    }
+}
+
+export component MessageLayer inherits Rectangle {
+    private property <Question> question: Dialogs.question;
+
+    // ---- A line about what just happened
+    Opening {
+        open: Toasts.open;
+        width: ceil(toast.preferred-width / 1px) * 1px;
+        height: Tokens.notice-toast-height;
+        y: root.height - self.height - Tokens.notice-toast-bottom + self.away;
+        accessible-role: AccessibleRole.text;
+        accessible-label: Toasts.text;
+        OverGlass {
+            width: 100%;
+            height: 100%;
+            radius: Tokens.radius-control;
+        }
+        over := TouchArea { }
+        toast := HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 15px;
+            Words {
+                text: Toasts.text;
+                overflow: clip;
+            }
+            if Toasts.action != "": Middle {
+                Link {
+                    text: Toasts.action;
+                    clicked => {
+                        Toasts.open = false;
+                        Toasts.acted(Toasts.ticket);
+                    }
+                }
+            }
+        }
+        private property <int> ticket: Toasts.ticket;
+        changed ticket => {
+            wait.restart();
+        }
+        wait := Timer {
+            interval: Tokens.notice-toast-stay;
+            running: Toasts.open && !over.has-hover;
+            triggered => {
+                Toasts.open = false;
+            }
+        }
+    }
+
+    // ---- The volume and brightness keys
+    Opening {
+        open: Overlays.open;
+        width: Tokens.notice-volume-width;
+        height: Tokens.notice-volume-height;
+        y: root.height - self.height - Tokens.notice-volume-bottom + self.away;
+        OverGlass {
+            width: 100%;
+            height: 100%;
+            radius: Tokens.radius-control;
+        }
+        Icon {
+            x: 18px;
+            y: (parent.height - self.height) / 2;
+            name: Overlays.icon;
+        }
+        Progress {
+            x: 18px + Tokens.bar-icon-size + 12px;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - self.x - 18px;
+            value: Overlays.value;
+        }
+        private property <int> count: Overlays.count;
+        changed count => {
+            stay.restart();
+        }
+        stay := Timer {
+            interval: Tokens.notice-volume-stay;
+            running: Overlays.open;
+            triggered => {
+                Overlays.open = false;
+            }
+        }
+    }
+
+    // ---- A question
+    private property <bool> asking: Dialogs.open;
+    changed asking => {
+        if root.asking {
+            if root.question.hint != "" {
+                field.take-focus();
+                field.choose-all();
+            } else {
+                keys.focus();
+            }
+        }
+    }
+    function press-main() {
+        if root.question.buttons[root.question.buttons.length - 1].main {
+            Dialogs.reply(root.question.buttons.length - 1);
+        }
+    }
+    if root.asking: TouchArea {
+        scroll-event(_) => {
+            return accept;
+        }
+    }
+    keys := FocusScope {
+        enabled: root.asking;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                Dialogs.reply(-1);
+            } else if event.text == Key.Return {
+                root.press-main();
+            } else if event.text == Key.Tab || event.text == Key.Backtab {
+                return reject;
+            }
+            return accept;
+        }
+        Opening {
+            open: root.asking;
+            width: min(Tokens.dialog-width, root.width - 24px);
+            height: dialog.preferred-height;
+            from: 12px;
+            y: root.height * 0.42 - self.height / 2 + self.away;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: root.question.title;
+            OverGlass {
+                width: 100%;
+                height: 100%;
+                radius: Tokens.radius-dialog;
+            }
+            dialog := VerticalLayout {
+                padding: Tokens.dialog-padding;
+                spacing: Tokens.dialog-gap;
+                if root.question.icon != "": HorizontalLayout {
+                    alignment: start;
+                    Icon {
+                        name: root.question.icon;
+                        size: Tokens.dock-tile-icon;
+                        ink: Colors.menu-secondary-text;
+                    }
+                }
+                Large {
+                    text: root.question.title;
+                    wrap: word-wrap;
+                    overflow: clip;
+                }
+                if root.question.text != "": Words {
+                    text: root.question.text;
+                    color: Colors.menu-secondary-text;
+                    wrap: word-wrap;
+                    overflow: clip;
+                }
+                Rectangle {
+                    visible: root.question.hint != "";
+                    height: self.visible ? Tokens.menu-field-height : 0px;
+                    field := Field {
+                        width: 100%;
+                        enabled: root.asking && root.question.hint != "";
+                        hint: root.question.hint;
+                        text <=> Dialogs.words;
+                        accepted => {
+                            root.press-main();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-top: Tokens.dialog-buttons-gap;
+                    alignment: end;
+                    spacing: Tokens.dialog-gap;
+                    for button[i] in root.question.buttons: Button {
+                        text: button.text;
+                        main: button.main;
+                        red: button.red;
+                        clicked => {
+                            Dialogs.reply(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// News while doing something else. The shell stacks them; an app sends them to it.
+export component Notice inherits Rectangle {
+    in property <string> icon: "bell";
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    callback closed;
+    callback acted;
+    private property <bool> here;
+    private property <bool> leaving;
+    private property <length> away: root.here && !root.leaving ? 0px : root.width + 24px;
+    animate away {
+        duration: Theme.move;
+        easing: Tokens.motion-glide;
+    }
+    width: Tokens.notice-width;
+    height: ceil(row.preferred-height / 1px) * 1px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.title + ". " + root.text;
+    init => {
+        root.here = true;
+    }
+    function go() {
+        root.leaving = true;
+    }
+    Timer {
+        interval: Tokens.notice-stay;
+        running: !root.leaving && !over.has-hover;
+        triggered => {
+            root.go();
+        }
+    }
+    Timer {
+        interval: Tokens.motion-window-movement-time;
+        running: root.leaving;
+        triggered => {
+            self.running = false;
+            root.closed();
+        }
+    }
+    Rectangle {
+        x: root.away;
+        width: 100%;
+        height: 100%;
+        OverGlass {
+            width: 100%;
+            height: 100%;
+        }
+        over := TouchArea { }
+        row := HorizontalLayout {
+            padding: 12px;
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: start;
+                Icon {
+                    name: root.icon;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                Words {
+                    text: root.title;
+                    strong: true;
+                    height: 18px;
+                }
+                Small {
+                    text: root.text;
+                    color: Colors.menu-secondary-text;
+                    wrap: word-wrap;
+                    overflow: clip;
+                }
+                if root.action != "": HorizontalLayout {
+                    padding-top: 6px;
+                    alignment: start;
+                    Button {
+                        text: root.action;
+                        clicked => {
+                            root.acted();
+                            root.go();
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                x := Press {
+                    width: Tokens.button-icon;
+                    height: 18px;
+                    accessible-role: AccessibleRole.button;
+                    accessible-label: "Close";
+                    clicked => {
+                        root.go();
+                    }
+                    Icon {
+                        name: "x";
+                        size: Tokens.button-icon;
+                        lit: x.lit;
+                        pressed: x.pressed;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export enum Kind { info, good, care, bad }
+
+// Something about this window that stays until it is closed.
+export component Banner inherits Rectangle {
+    in property <Kind> kind: Kind.info;
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    in-out property <bool> closed;
+    callback acted;
+    private property <float> shown: root.closed ? 0 : 1;
+    animate shown {
+        duration: Theme.move;
+        easing: Tokens.motion-glide;
+    }
+    height: Tokens.notice-toast-height * root.shown;
+    vertical-stretch: 0;
+    clip: root.shown < 1;
+    opacity: root.shown;
+    visible: root.shown > 0;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.title + " " + root.text;
+    Rectangle {
+        border-radius: min(Tokens.radius-card, self.height / 2);
+        background: Colors.groove;
+        border-width: 1px;
+        border-color: Colors.groove-edge;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        Middle {
+            Icon {
+                name: root.kind == Kind.info ? "info" : root.kind == Kind.good ? "check-circle" : root.kind == Kind.care ? "alert-triangle" : "alert-circle";
+                ink: root.kind == Kind.info ? Colors.secondary-text : root.kind == Kind.good ? Colors.status-green : root.kind == Kind.care ? Colors.status-yellow : Colors.status-red;
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            Words {
+                text: root.title;
+                strong: true;
+                horizontal-stretch: 0;
+                overflow: clip;
+            }
+            Words {
+                text: root.text;
+                quiet: true;
+                horizontal-stretch: 1;
+            }
+        }
+        if root.action != "": Middle {
+            Link {
+                text: root.action;
+                clicked => {
+                    root.acted();
+                }
+            }
+        }
+        Middle {
+            x := Press {
+                width: Tokens.button-icon;
+                height: Tokens.button-icon;
+                accessible-role: AccessibleRole.button;
+                accessible-label: "Close";
+                clicked => {
+                    root.closed = true;
+                }
+                Icon {
+                    name: "x";
+                    size: Tokens.button-icon;
+                    lit: x.lit;
+                    pressed: x.pressed;
+                }
+            }
+        }
+    }
+}
+
+// Nothing here, or it went wrong: a picture, what it is, and what to do about it.
+export component State inherits VerticalLayout {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    in property <bool> red;
+    callback acted;
+    alignment: center;
+    padding: 24px;
+    spacing: 6px;
+    HorizontalLayout {
+        alignment: center;
+        padding-bottom: 6px;
+        Icon {
+            name: root.icon;
+            size: Tokens.dock-tile-icon;
+            ink: root.red ? Colors.status-red : Colors.secondary-text;
+        }
+    }
+    Words {
+        text: root.title;
+        strong: true;
+        horizontal-alignment: center;
+    }
+    Small {
+        text: root.text;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        overflow: clip;
+    }
+    if root.action != "": HorizontalLayout {
+        padding-top: 12px;
+        alignment: center;
+        Button {
+            text: root.action;
+            clicked => {
+                root.acted();
+            }
+        }
+    }
+}
+
+export struct Step {
+    icon: string,
+    title: string,
+    text: string,
+}
+
+// One thing after another, like setting up a new computer.
+export component Steps inherits Rectangle {
+    in property <[Step]> steps;
+    in-out property <int> at;
+    callback finished;
+    height: 210px;
+    // The pages lie next to each other; the one you see fades in as it slides into its place.
+    Rectangle {
+        y: 0px;
+        height: root.height - Tokens.button-height;
+        for step[i] in root.steps: Rectangle {
+            private property <float> off: clamp(i - root.at, -1, 1);
+            animate off {
+                duration: Theme.reduce-motion ? 0ms : Tokens.motion-workspace-switch-time;
+                easing: Tokens.motion-glide;
+            }
+            x: self.off * 48px;
+            width: 100%;
+            height: 100%;
+            opacity: 1 - min(abs(self.off) * 2, 1);
+            visible: abs(self.off) < 0.5;
+            VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: center;
+                    padding-bottom: 6px;
+                    Icon {
+                        name: step.icon;
+                        size: Tokens.dock-tile-icon;
+                        ink: Colors.secondary-text;
+                    }
+                }
+                Large {
+                    text: step.title;
+                    horizontal-alignment: center;
+                }
+                Words {
+                    text: step.text;
+                    quiet: true;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+    if root.at > 0: Button {
+        x: 0px;
+        y: root.height - self.height;
+        text: "Back";
+        clicked => {
+            root.at -= 1;
+        }
+    }
+    PageDots {
+        y: root.height - Tokens.button-height + 3px;
+        count: root.steps.length;
+        current <=> root.at;
+    }
+    Button {
+        x: root.width - self.width;
+        y: root.height - self.height;
+        text: root.at == root.steps.length - 1 ? "Done" : "Next";
+        main: true;
+        clicked => {
+            if root.at == root.steps.length - 1 {
+                root.finished();
+                root.at = 0;
+            } else {
+                root.at += 1;
+            }
+        }
+    }
+}

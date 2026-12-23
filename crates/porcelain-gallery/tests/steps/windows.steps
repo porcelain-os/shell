@@ -1,0 +1,42 @@
+page 6
+wait 200
+press 810 385
+move 810 400
+wait 50
+move 810 440
+wait 300
+shot sorting
+release
+wait 300
+shot sorted
+click 640 756
+wait 300
+click 880 630
+wait 300
+shot tree
+page 9
+wait 200
+click 740 470
+wait 500
+shot tab
+move 416 760
+press 416 760
+move 500 760
+wait 100
+release
+wait 200
+shot divider
+page 11
+wait 200
+move 650 200
+wait 400
+shot graph
+page 1
+wait 200
+click 390 716
+click 680 716
+press 340 716
+wait 60
+shot toggling
+release
+click 985 860

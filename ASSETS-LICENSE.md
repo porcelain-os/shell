@@ -17,6 +17,9 @@ itself, without written permission from Porcelain OS.
 ## Other people's work in this repository
 
 - **Feather icons** (feathericons.com): the paths of the status, menu, dock and Settings icons drawn by
-  `crates/porcelain-ui`. © 2013-2023 Cole Bemis, MIT license: [LICENSES/feather.txt](LICENSES/feather.txt).
-- **Lucide's "ethernet-port" icon** (lucide.dev): the wired network icon. © Lucide Icons and
+  `crates/porcelain-ui`, and most icons in `crates/porcelain-kit/icons`. © 2013-2023 Cole Bemis, MIT license: [LICENSES/feather.txt](LICENSES/feather.txt).
+- **Lucide icons** (lucide.dev): the wired network icon, and the other icons in
+  `crates/porcelain-kit/icons`. © Lucide Icons and
   Contributors, ISC license: [LICENSES/lucide.txt](LICENSES/lucide.txt).
+- **Red Hat Display** (the gallery's copy, `crates/porcelain-gallery/fonts`): © Red Hat, SIL Open Font
+  License 1.1: [OFL.txt](crates/porcelain-gallery/fonts/OFL.txt).

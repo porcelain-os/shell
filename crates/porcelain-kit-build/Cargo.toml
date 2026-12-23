@@ -1,0 +1,12 @@
+[package]
+name = "porcelain-kit-build"
+description = "Compiles an app's Slint files together with Porcelain's design kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.95"
+
+[dependencies]
+porcelain-theme.workspace = true
+slint-build.workspace = true

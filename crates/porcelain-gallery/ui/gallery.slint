@@ -1,0 +1,163 @@
+// The gallery: every element of the kit in one window, in light and dark.
+import {
+    PorcelainWindow, Art, Theme, Tokens, Colors, Words, Picks, Segments, IconButton, Menus, MenuItem, Popover, ListRow, Line, Heading, Notice, Toasts, UprightLine, Icon, Middle,
+} from "@porcelain";
+import { Buttons, Choices, Times, Sliders, Waiting, WithNumber } from "first.slint";
+import { Fields, Lists, MenusPage, Messages } from "second.slint";
+import { Windows, FilesPage, Graphs, Icons, Looks } from "third.slint";
+import { Demo } from "demo.slint";
+import "../fonts/RedHatDisplay-Regular.otf";
+import "../fonts/RedHatDisplay-Medium.otf";
+
+export { Art, Theme, Demo, Toasts }
+export { Day, File, SortItem, TableRow, TreeItem } from "@porcelain";
+
+export component Gallery inherits PorcelainWindow {
+    title: "Porcelain";
+    preferred-width: 1180px;
+    preferred-height: 900px;
+    min-width: 1080px;
+    min-height: 540px;
+
+    in-out property <int> page;
+    // The desktop, blurred, as the window's glass shows it. On Porcelain the real one shows.
+    in property <bool> own-desktop: true;
+    in property <image> glass;
+    in property <bool> has-pictures;
+    // The desktop has to be drawn again.
+    callback look-changed;
+    changed width => {
+        root.look-changed();
+    }
+    changed height => {
+        root.look-changed();
+    }
+
+    private property <length> inset: root.own-desktop ? 18px : 0px;
+
+    if root.own-desktop: Rectangle {
+        background: @linear-gradient(180deg, Colors.desktop-top, Colors.desktop-bottom);
+        if root.has-pictures: Image {
+            width: 100%;
+            height: 100%;
+            source: Theme.dark ? Demo.dark-picture : Demo.light-picture;
+            image-fit: cover;
+        }
+    }
+    Rectangle {
+        x: root.inset;
+        y: root.inset;
+        width: root.width - 2 * root.inset;
+        height: root.height - 2 * root.inset;
+        border-radius: root.own-desktop ? Tokens.radius-window : 0px;
+        clip: true;
+        if root.own-desktop && root.has-pictures && !Theme.solid: Image {
+            x: -1 * root.inset;
+            y: -1 * root.inset;
+            width: root.width;
+            height: root.height;
+            source: root.glass;
+            image-fit: fill;
+        }
+        Rectangle {
+            background: Theme.glass;
+        }
+        HorizontalLayout {
+            VerticalLayout {
+                width: 192px;
+                padding: 12px;
+                padding-top: 18px;
+                spacing: 18px;
+                Words {
+                    height: 28px;
+                    text: "  Porcelain";
+                    strong: true;
+                    font-size: Tokens.font-large;
+                }
+                mode := Segments {
+                    name: "Light or dark";
+                    choices: [{ icon: "sun", text: "Light" }, { icon: "moon", text: "Dark" }];
+                    each: 82px;
+                    current: Theme.dark ? 1 : 0;
+                    picked(i) => {
+                        Theme.dark = i == 1;
+                        root.look-changed();
+                    }
+                }
+                Picks {
+                    name: "Elements";
+                    current <=> root.page;
+                    items: [
+                        { icon: "square", text: "Buttons" }, { icon: "toggle-right", text: "Choices" }, { icon: "calendar", text: "Dates and time" }, { icon: "sliders", text: "Sliders" },
+                        { icon: "loader", text: "Loading" }, { icon: "edit-3", text: "Text fields" }, { icon: "list", text: "Lists" }, { icon: "menu", text: "Menus" },
+                        { icon: "message-square", text: "Messages" }, { icon: "layout", text: "Windows" }, { icon: "folder", text: "Files and media" }, { icon: "cpu", text: "Graphs" },
+                        { icon: "star", text: "Icons" }, { icon: "type", text: "Text and colors" },
+                    ];
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    comfort := IconButton {
+                        private property <int> ticket;
+                        private property <int> news: self.ticket > 0 && Menus.answer.ticket == self.ticket ? Menus.answer.count : 0;
+                        icon: "more-horizontal";
+                        name: "Comfort";
+                        clicked => {
+                            self.ticket = Menus.show([{ text: "Reduce transparency", tick: Theme.solid }, { text: "Reduce motion", tick: Theme.reduce-motion }],
+                                self.absolute-position.x, self.absolute-position.y + self.height + 6px, self.absolute-position.y - 6px, false);
+                        }
+                        changed news => {
+                            if self.news > 0 {
+                                if Menus.answer.index == 0 {
+                                    Theme.solid = !Theme.solid;
+                                } else {
+                                    Theme.reduce-motion = !Theme.reduce-motion;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            UprightLine { }
+            Rectangle {
+                horizontal-stretch: 1;
+                if root.page == 0: Buttons { width: 100%; height: 100%; }
+                if root.page == 1: Choices { width: 100%; height: 100%; }
+                if root.page == 2: Times { width: 100%; height: 100%; }
+                if root.page == 3: Sliders { width: 100%; height: 100%; }
+                if root.page == 4: Waiting { width: 100%; height: 100%; }
+                if root.page == 5: Fields { width: 100%; height: 100%; }
+                if root.page == 6: Lists { width: 100%; height: 100%; }
+                if root.page == 7: MenusPage { width: 100%; height: 100%; sound(x, y, up) => { sound-menu.show(x, y, up); } }
+                if root.page == 8: Messages { width: 100%; height: 100%; }
+                if root.page == 9: Windows { width: 100%; height: 100%; }
+                if root.page == 10: FilesPage { width: 100%; height: 100%; }
+                if root.page == 11: Graphs { width: 100%; height: 100%; }
+                if root.page == 12: Icons { width: 100%; height: 100%; }
+                if root.page == 13: Looks { width: 100%; height: 100%; }
+            }
+        }
+    }
+    for news[i] in Demo.news: Notice {
+        x: root.width - self.width - 24px;
+        y: 24px + i * 84px;
+        icon: news.icon;
+        title: news.title;
+        text: news.text;
+        action: news.action;
+        closed => {
+            Demo.told(news.id);
+        }
+    }
+    sound-menu := Popover {
+        private property <int> out;
+        ListRow { height: 33px; text: "Sound"; strong: true; }
+        HorizontalLayout { padding-left: 18px; padding-right: 18px; padding-bottom: 6px; WithNumber { icon: "volume-2"; name: "Volume"; value: 0.62; horizontal-stretch: 1; } }
+        Rectangle { height: Tokens.menu-separator-height; Line { width: 100%; inset: 12px; } }
+        HorizontalLayout { padding-left: 18px; Heading { text: "Output"; } }
+        ListRow { height: 33px; icon: "speaker"; text: "Speakers"; presses: true; clicked => { sound-menu.out = 0; } Icon { name: "check"; ink: Colors.accent; opacity: sound-menu.out == 0 ? 1 : 0; } }
+        ListRow { height: 33px; icon: "headphones"; text: "Headphones"; presses: true; clicked => { sound-menu.out = 1; } Icon { name: "check"; ink: Colors.accent; opacity: sound-menu.out == 1 ? 1 : 0; } }
+    }
+}

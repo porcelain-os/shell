@@ -1,0 +1,257 @@
+// Amounts to look at.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme, Art } from "theme.slint";
+import { Crisp, Words, Small } from "base.slint";
+
+// How full something is, as a ring.
+export component Meter inherits Rectangle {
+    in property <string> name;
+    // 0 to 1.
+    in property <float> value;
+    width: 84px;
+    height: 84px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.progress-indicator;
+    accessible-label: root.name;
+    accessible-value: round(root.value * 100) + "%";
+    private property <float> at: root.value;
+    animate at {
+        duration: Theme.reduce-motion ? 0ms : Tokens.loading-done-time;
+        easing: Tokens.motion-glide;
+    }
+    private property <length> size: Tokens.graph-ring + Tokens.graph-ring-stroke;
+    Crisp {
+        width: root.size;
+        height: root.size;
+        source: Art.arc(root.size, Tokens.graph-ring-stroke, 1, 1px / 1phx);
+        tint: Colors.groove;
+    }
+    Crisp {
+        width: root.size;
+        height: root.size;
+        source: Art.arc(root.size, Tokens.graph-ring-stroke, root.at, 1px / 1phx);
+        tint: Colors.ink;
+    }
+    VerticalLayout {
+        alignment: center;
+        Words {
+            text: round(root.at * 100) + "%";
+            strong: true;
+            horizontal-alignment: center;
+        }
+        if root.name != "": Small {
+            text: root.name;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export struct Moment {
+    value: float,
+    text: string,
+    when: string,
+}
+
+// A line over time. Rest the mouse on it to read a moment.
+export component Graph inherits Rectangle {
+    in property <string> name;
+    // From 0 to 1, evenly spread.
+    in property <[float]> values;
+    // What to say about one of them, like "62%" and "3 min ago".
+    pure callback say(index: int) -> string;
+    pure callback say-when(index: int) -> string;
+    height: Tokens.graph-height + 24px;
+    min-width: 120px;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.image;
+    accessible-label: root.name;
+    private property <length> tall: Tokens.graph-height;
+    private property <length> half: Tokens.graph-stroke / 2;
+    private property <int> at: round(clamp(touch.mouse-x / root.width, 0, 1) * (root.values.length - 1));
+    private property <length> dot-x: root.half + root.at / max(root.values.length - 1, 1) * (root.width - 2 * root.half);
+    private property <length> dot-y: root.half + (1 - root.values[root.at]) * (root.tall - 2 * root.half);
+    plot := Rectangle {
+        y: 18px;
+        height: root.tall;
+        for part in [0, 0.5, 1]: Rectangle {
+            y: round((root.tall - 1px) * part / 1px) * 1px;
+            height: 1px;
+            background: Colors.line;
+        }
+        Crisp {
+            source: Art.graph(root.values, root.width, root.tall, true, 1px / 1phx);
+            tint: Colors.ink;
+            opacity: Tokens.graph-under;
+        }
+        Crisp {
+            source: Art.graph(root.values, root.width, root.tall, false, 1px / 1phx);
+            tint: Colors.ink;
+        }
+        touch := TouchArea { }
+        Rectangle {
+            opacity: touch.has-hover ? 1 : 0;
+            animate opacity {
+                duration: touch.has-hover ? Tokens.motion-hover-in : Tokens.motion-hover-out;
+                easing: Tokens.motion-glide;
+            }
+            Rectangle {
+                x: root.dot-x;
+                width: 1px;
+                background: Colors.secondary-text;
+            }
+            Rectangle {
+                x: root.dot-x - self.width / 2;
+                y: root.dot-y - self.height / 2;
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: Colors.solid;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Colors.accent;
+                }
+            }
+        }
+    }
+    if touch.has-hover: words := HorizontalLayout {
+        x: clamp(root.dot-x - self.preferred-width / 2, 0px, root.width - self.preferred-width);
+        y: -2px;
+        height: 18px;
+        width: self.preferred-width;
+        spacing: 4px;
+        Small {
+            text: root.say(root.at);
+            strong: true;
+            quiet: false;
+            overflow: clip;
+        }
+        Small {
+            text: root.say-when(root.at);
+            overflow: clip;
+        }
+    }
+}
+
+export struct Bar {
+    name: string,
+    value: float,
+    // Shown when the mouse rests on it.
+    text: string,
+}
+
+// A few amounts next to each other.
+export component Bars inherits HorizontalLayout {
+    in property <[Bar]> bars;
+    in property <float> top: 1;
+    spacing: 6px;
+    vertical-stretch: 0;
+    for bar in root.bars: touch := TouchArea {
+        height: Tokens.graph-height + 2 * 24px;
+        horizontal-stretch: 1;
+        accessible-role: AccessibleRole.image;
+        accessible-label: bar.name + ": " + bar.text;
+        VerticalLayout {
+            alignment: end;
+            spacing: 6px;
+            Small {
+                text: bar.text;
+                quiet: false;
+                horizontal-alignment: center;
+                opacity: touch.has-hover ? 1 : 0;
+                animate opacity {
+                    duration: Tokens.motion-hover-out;
+                }
+            }
+            Rectangle {
+                height: Tokens.graph-height * bar.value / root.top;
+                Rectangle {
+                    width: min(parent.width, Tokens.graph-bar-width);
+                    border-top-left-radius: 4px;
+                    border-top-right-radius: 4px;
+                    background: Colors.ink;
+                }
+            }
+            Small {
+                text: bar.name;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+// What fills a disk: parts of a whole, with their names under it. Up to four; put the rest
+// together as one.
+export component Parts inherits VerticalLayout {
+    in property <[Bar]> parts;
+    in property <float> whole;
+    // Of the whole, what is left.
+    in property <float> free;
+    in property <string> free-text;
+    private property <[float]> strength: [0.88, 0.62, 0.40, 0.24];
+    spacing: 12px;
+    vertical-stretch: 0;
+    bar := Rectangle {
+        height: Tokens.graph-parts-height;
+        border-radius: self.height / 2;
+        clip: true;
+        HorizontalLayout {
+            // With a place of its own it doesn't ask for more width than the bar has.
+            x: 0px;
+            width: bar.width;
+            spacing: 2px;
+            for part[i] in root.parts: Rectangle {
+                width: max(3px, (bar.width - root.parts.length * 2px) * part.value / root.whole);
+                background: Colors.accent.with-alpha(root.strength[i] * Colors.accent.alpha / 255);
+                accessible-role: AccessibleRole.image;
+                accessible-label: part.name + ": " + part.text;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Colors.groove;
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 18px;
+        for part[i] in root.parts: HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 8px;
+                Rectangle {
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Colors.accent.with-alpha(root.strength[i] * Colors.accent.alpha / 255);
+                }
+            }
+            Small {
+                text: part.name;
+                quiet: false;
+            }
+            Small {
+                text: part.text;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 8px;
+                Rectangle {
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Colors.groove;
+                }
+            }
+            Small {
+                text: "Free";
+                quiet: false;
+            }
+            Small {
+                text: root.free-text;
+            }
+        }
+    }
+}

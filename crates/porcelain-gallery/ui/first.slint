@@ -1,0 +1,364 @@
+// Buttons, choices, dates, sliders and loading.
+import {
+    Tokens, Colors, Theme, Button, WorkButton, Bud, IconButton, Joined, Split, Tile, MenuButton, Toggle, Segments, Check, Radio, Dropdown,
+    Stepper, Chip, Picture, ColorDot, ListRow, Shortcut, Calendar, DateField, TimeField, Slider, PageDots, Small, Words, Icon, Middle, Dots,
+    Loader, Loading, Progress, Incoming, Placeholder, Dialogs, Toasts,
+} from "@porcelain";
+import { Cell, Look, Page } from "pieces.slint";
+import { Demo } from "demo.slint";
+
+component Working inherits WorkButton {
+    clicked => { self.working = true; }
+    Timer {
+        interval: 2200ms;
+        running: root.working;
+        triggered => { root.working = false; }
+    }
+}
+
+export component Buttons inherits Page {
+    title: "Buttons";
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell {
+                name: "Button";
+                Middle { Button { text: "Cancel"; } }
+                Middle { Button { text: "Save"; main: true; } }
+            }
+            Cell {
+                name: "With an icon";
+                Middle { Button { text: "New folder"; icon: "folder-plus"; } }
+                Middle { Button { text: "Share"; icon: "share"; main: true; } }
+            }
+            Cell {
+                name: "Can't be used now";
+                Middle { Button { text: "Cancel"; enabled: false; } }
+                Middle { Button { text: "Save"; main: true; enabled: false; } }
+            }
+        }
+        Row {
+            Cell {
+                name: "Opens a menu";
+                Middle {
+                    sort := MenuButton {
+                        private property <int> by;
+                        text: "Sort by";
+                        items: [{ text: "Name", tick: self.by == 0 }, { text: "Date", tick: self.by == 1 }, { text: "Size", tick: self.by == 2 }];
+                        picked(i, _) => { self.by = i; }
+                    }
+                }
+            }
+            Cell {
+                name: "Can't be undone";
+                Middle {
+                    Button {
+                        text: "Delete forever";
+                        red: true;
+                        clicked => {
+                            Dialogs.ask({ title: "Delete 3 files forever?", text: "You can't bring them back.", buttons: [{ text: "Cancel" }, { text: "Delete forever", red: true }] }, "");
+                        }
+                    }
+                }
+            }
+            Cell {
+                name: "Working: click it";
+                Middle { Working { text: "Install"; main: true; } }
+                Middle { Working { text: "Try again"; } }
+            }
+        }
+        Row {
+            Cell {
+                name: "More: click it";
+                look: Look.column;
+                Middle {
+                    HorizontalLayout {
+                        padding-left: 24px;
+                        alignment: start;
+                        Bud {
+                            name: "New";
+                            items: [{ icon: "folder", name: "Folder" }, { icon: "file-text", name: "Text file" }, { icon: "image", name: "Picture" }];
+                        }
+                    }
+                }
+            }
+            Cell {
+                name: "Icon buttons";
+                Middle { IconButton { icon: "arrow-left"; name: "Back"; } }
+                Middle { IconButton { icon: "arrow-right"; name: "Forward"; } }
+                Middle { IconButton { icon: "copy"; name: "Copy"; } }
+                Middle { IconButton { icon: "trash-2"; name: "Move to Trash"; } }
+                Middle { IconButton { icon: "more-horizontal"; name: "More"; } }
+            }
+            Cell {
+                name: "Joined";
+                Middle { Joined { items: [{ icon: "chevron-left", name: "Back" }, { icon: "chevron-right", name: "Forward" }]; } }
+                Middle { Joined { items: [{ icon: "align-left", name: "Left" }, { icon: "align-center", name: "Center" }, { icon: "align-right", name: "Right" }]; } }
+            }
+        }
+        Row {
+            Cell {
+                name: "Stay on";
+                Middle {
+                    Joined {
+                        private property <bool> b: true;
+                        private property <bool> i;
+                        private property <bool> u;
+                        stay: true;
+                        items: [{ icon: "bold", name: "Bold", on: self.b }, { icon: "italic", name: "Italic", on: self.i }, { icon: "underline", name: "Underline", on: self.u }];
+                        clicked(at) => {
+                            if at == 0 { self.b = !self.b; } else if at == 1 { self.i = !self.i; } else { self.u = !self.u; }
+                        }
+                    }
+                }
+            }
+            Cell {
+                name: "More ways behind the arrow";
+                Middle {
+                    Split {
+                        text: "Save";
+                        main: true;
+                        items: [{ text: "Save as", key: "Ctrl Shift S" }, { text: "Save a copy" }];
+                        clicked => { Toasts.say("Saved", ""); }
+                    }
+                }
+            }
+            Cell {
+                name: "Control center";
+                gap: 24px;
+                Middle { Tile { icon: "wifi"; text: "Wi-Fi"; under: self.on ? "Home" : "Off"; on: true; } }
+                Middle { Tile { icon: "moon"; text: "Dark mode"; under: self.on ? "On" : "Off"; } }
+            }
+        }
+    }
+}
+
+component Pane inherits Rectangle {
+    x: 24px;
+    y: 15px;
+    width: 54px;
+    height: 36px;
+    border-radius: Tokens.radius-tile;
+}
+
+export component Choices inherits Page {
+    title: "Choices";
+    private property <int> often;
+    private property <int> look;
+    private property <int> label;
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell {
+                name: "Switch";
+                Middle { Toggle { name: "On"; on: true; } }
+                Middle { Toggle { name: "Off"; } }
+                Middle { Toggle { name: "Can't be used"; on: true; enabled: false; } }
+            }
+            Cell {
+                name: "One of a few";
+                Middle { Segments { name: "View"; choices: [{ text: "Day" }, { text: "Week" }, { text: "Month" }]; current: 1; each: 57px; } }
+            }
+            Cell {
+                name: "With icons";
+                Middle { Segments { name: "Text"; choices: [{ icon: "align-left", name: "Left" }, { icon: "align-center", name: "Center" }, { icon: "align-right", name: "Right" }]; } }
+            }
+        }
+        Row {
+            Cell {
+                name: "Tick boxes";
+                gap: 36px;
+                VerticalLayout {
+                    alignment: center;
+                    all := Check {
+                        text: "All photos";
+                        some: true;
+                        toggled(on) => { first.on = on; second.on = on; }
+                    }
+                    HorizontalLayout { padding-left: 27px; first := Check { text: "Holiday"; on: true; toggled => { all.on = first.on && second.on; all.some = first.on != second.on; } } }
+                    HorizontalLayout { padding-left: 27px; second := Check { text: "Family"; toggled => { all.on = first.on && second.on; all.some = first.on != second.on; } } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Check { text: "Not now"; enabled: false; }
+                    Check { text: "Not now"; on: true; enabled: false; }
+                }
+            }
+            Cell {
+                name: "Round choices";
+                VerticalLayout {
+                    alignment: center;
+                    Radio { text: "Every day"; value: 0; chosen <=> root.often; }
+                    Radio { text: "Every week"; value: 1; chosen <=> root.often; }
+                    Radio { text: "Never"; value: 2; chosen <=> root.often; }
+                }
+            }
+            Cell {
+                name: "One of many";
+                Middle { Dropdown { name: "Language"; choices: ["English", "Čeština", "Deutsch", "Español", "Français", "Italiano", "Polski", "Slovenčina"]; } }
+            }
+        }
+        Row {
+            Cell {
+                name: "Number";
+                Middle { Stepper { name: "copies"; value: 2; to: 9; } }
+                Middle { Stepper { name: "zoom"; value: 100; from: 50; to: 300; step: 25; unit: "%"; } }
+            }
+            Cell {
+                name: "Narrow it down";
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    HorizontalLayout { alignment: center; spacing: 6px; Chip { text: "Photos"; on: true; } Chip { text: "Videos"; } Chip { text: "Screenshots"; } }
+                    HorizontalLayout { alignment: start; Chip { text: "Favorites"; } }
+                }
+            }
+            Cell {
+                name: "Chosen by picture";
+                gap: 18px;
+                Middle { Picture { text: "Light"; source: Demo.light-picture; on: root.look == 0; clicked => { root.look = 0; } Pane { background: #FFFFFFA6; } } }
+                Middle { Picture { text: "Dark"; source: Demo.dark-picture; on: root.look == 1; clicked => { root.look = 1; } Pane { background: #FFFFFF29; } } }
+            }
+        }
+        Row {
+            Cell {
+                name: "Color labels";
+                Middle { ColorDot { name: "Porcelain"; value: Colors.accent; on: root.label == 0; clicked => { root.label = 0; } } }
+                Middle { ColorDot { name: "Red"; value: Colors.status-red; on: root.label == 1; clicked => { root.label = 1; } } }
+                Middle { ColorDot { name: "Yellow"; value: Colors.status-yellow; on: root.label == 2; clicked => { root.label = 2; } } }
+                Middle { ColorDot { name: "Green"; value: Colors.status-green; on: root.label == 3; clicked => { root.label = 3; } } }
+            }
+            Cell {
+                name: "Shortcut: click, then press keys";
+                look: Look.flush;
+                Middle { ListRow { height: 42px; text: "Take a screenshot"; Shortcut { name: "Take a screenshot"; keys: ["Super", "Shift", "S"]; } } }
+            }
+            Rectangle { }
+        }
+    }
+}
+
+export component Times inherits Page {
+    title: "Dates and time";
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell { name: "Calendar"; Middle { Calendar { chosen: Demo.today; today: Demo.today; } } }
+            Cell { name: "Date: click it"; look: Look.column; Middle { DateField { day: Demo.today; today: Demo.today; } } }
+            Cell { name: "Time: type it or use the arrows"; Middle { TimeField { hours: 8; minutes: 30; } } }
+        }
+    }
+}
+
+component WithNumber inherits HorizontalLayout {
+    in property <string> icon;
+    in property <string> name;
+    in-out property <float> value;
+    spacing: 12px;
+    Middle { Icon { name: root.icon; } }
+    Slider { name: root.name; value <=> root.value; horizontal-stretch: 1; }
+    Small { width: 34px; text: round(root.value * 100) + "%"; horizontal-alignment: right; overflow: clip; }
+}
+export { WithNumber }
+
+export component Sliders inherits Page {
+    title: "Sliders";
+    private property <[string]> sizes: ["Small", "Normal", "Large", "Larger", "Largest"];
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell {
+                name: "Slider";
+                look: Look.column;
+                VerticalLayout { alignment: center; spacing: 12px; WithNumber { icon: "volume-2"; name: "Volume"; value: 0.62; } WithNumber { icon: "sun"; name: "Brightness"; value: 0.3; } }
+            }
+            Cell {
+                name: "With stops";
+                look: Look.column;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    size := Slider { name: "Text size"; stops: 5; value: 0.25; }
+                    HorizontalLayout { Words { text: "Text size"; horizontal-stretch: 1; } Small { text: root.sizes[round(size.value * 4)]; } }
+                }
+            }
+            Cell {
+                name: "Can't be used now";
+                look: Look.column;
+                Middle { HorizontalLayout { spacing: 12px; Middle { Icon { name: "volume-x"; opacity: Tokens.control-disabled; } } Slider { name: "Volume"; value: 0.5; enabled: false; horizontal-stretch: 1; } } }
+            }
+        }
+        Row {
+            Cell {
+                name: "Pages and desktops";
+                gap: 48px;
+                Middle { PageDots { count: 4; current: 1; } }
+                Middle { PageDots { count: 3; grow: true; } }
+            }
+            Rectangle { }
+            Rectangle { }
+        }
+    }
+}
+
+component Filling inherits VerticalLayout {
+    in-out property <float> value: 0.35;
+    in-out property <bool> going;
+    alignment: center;
+    spacing: 15px;
+    HorizontalLayout {
+        spacing: 12px;
+        Middle { horizontal-stretch: 1; @children }
+        Small { width: 34px; text: round(root.value * 100) + "%"; horizontal-alignment: right; overflow: clip; }
+    }
+    HorizontalLayout { alignment: center; Button { text: "Start"; clicked => { root.value = 0; root.going = true; } } }
+    Timer {
+        interval: 240ms;
+        running: root.going;
+        triggered => { root.value = min(root.value + 0.055, 1); if root.value >= 1 { root.going = false; } }
+    }
+}
+
+export component Waiting inherits Page {
+    title: "Loading";
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell { name: "Next to words"; gap: 9px; Middle { Dots { } } Words { text: "Looking for networks"; } }
+            Cell { name: "Round"; Middle { Loader { } } }
+            Cell { name: "Splitting"; Middle { Loader { kind: Loading.splitting; } } }
+        }
+        Row {
+            Cell { name: "Wave"; Middle { Loader { kind: Loading.wave; } } }
+            Cell { name: "Gathering"; Middle { Loader { kind: Loading.gathering; } } }
+            Cell {
+                name: "Finishing: click it";
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    HorizontalLayout { alignment: center; last := Loader { kind: Loading.splitting; } }
+                    Words { text: last.done ? "Copied" : "Copying 12 photos"; quiet: true; horizontal-alignment: center; }
+                    HorizontalLayout { alignment: center; Button { text: "Finish"; clicked => { last.done = true; } } }
+                    Timer { interval: 2200ms; running: last.done; triggered => { last.done = false; } }
+                }
+            }
+        }
+        Row {
+            Cell { name: "Time not known"; look: Look.column; Middle { Progress { busy: true; } } }
+            Cell { name: "Progress"; look: Look.column; one := Filling { Progress { value: one.value; } } }
+            Cell { name: "Coming in"; look: Look.column; two := Filling { Incoming { value: two.value; } } }
+        }
+        Row {
+            Cell { name: "Before a list is there"; look: Look.column; Placeholder { } }
+            Rectangle { }
+            Rectangle { }
+        }
+        Row {
+            Cell {
+                name: "A whole window";
+                colspan: 3;
+                VerticalLayout { padding: 24px; spacing: 18px; HorizontalLayout { alignment: center; Loader { size: Tokens.loading-window-size; } } Words { text: "Opening your pictures"; quiet: true; horizontal-alignment: center; } }
+            }
+        }
+    }
+}

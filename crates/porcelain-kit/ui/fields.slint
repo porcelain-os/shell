@@ -1,0 +1,517 @@
+// Things to type in.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme } from "theme.slint";
+import { Ring, Icon, Words, Small, Press, Middle } from "base.slint";
+import { Suggestions } from "menus.slint";
+import { Button, Joined } from "buttons.slint";
+
+// Where typed words sit: a clear pane with a faint line, and a ring while you type.
+component Pane inherits Rectangle {
+    in property <bool> typing;
+    in property <bool> wrong;
+    in property <length> radius: Tokens.radius-control;
+    Ring {
+        width: 100%;
+        height: 100%;
+        radius: root.radius;
+        shown: root.typing || root.wrong;
+        ink: root.wrong ? Colors.status-red.with-alpha(0.45) : Colors.ring;
+    }
+    Rectangle {
+        border-radius: min(root.radius, self.height / 2);
+        background: Colors.field;
+        border-width: 1px;
+        border-color: Colors.field-edge;
+    }
+}
+
+// A small picture button inside a field.
+component FieldButton inherits Press {
+    in property <string> icon;
+    in property <string> name;
+    width: Tokens.button-icon;
+    takes-focus: false;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.name;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Icon {
+        name: root.icon;
+        size: Tokens.button-icon;
+        lit: root.lit;
+        pressed: root.pressed;
+    }
+}
+
+// Words, a search or a password.
+export component Field inherits Rectangle {
+    in property <string> hint;
+    in property <string> icon;
+    in-out property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> secret;
+    // An x that empties it.
+    in property <bool> clears;
+    in property <bool> wrong;
+    // At the end of the field, like "2 of 5".
+    in property <string> note;
+    out property <bool> typing: input.has-focus;
+    callback edited(text: string);
+    callback accepted(text: string);
+    callback key(event: KeyEvent) -> EventResult;
+    key(_) => {
+        return reject;
+    }
+    public function take-focus() {
+        input.focus();
+    }
+    public function choose-all() {
+        input.select-all();
+    }
+    private property <bool> shows;
+    private property <float> strength: root.enabled ? 1 : Tokens.control-disabled;
+    height: Tokens.menu-field-height;
+    min-width: 90px;
+    vertical-stretch: 0;
+    forward-focus: input;
+    Pane {
+        width: 100%;
+        height: 100%;
+        typing: input.has-focus;
+        wrong: root.wrong;
+        opacity: root.strength;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: Tokens.dock-search-icon-gap;
+        if root.icon != "": Middle {
+            Icon {
+                name: root.icon;
+                size: Tokens.button-icon;
+                ink: Colors.secondary-text;
+                opacity: root.strength;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            if input.text == "" && input.preedit-text == "": Words {
+                width: 100%;
+                height: 100%;
+                text: root.hint;
+                quiet: true;
+                opacity: root.strength;
+            }
+            input := TextInput {
+                width: 100%;
+                height: 100%;
+                text <=> root.text;
+                enabled: root.enabled;
+                input-type: root.secret && !root.shows ? InputType.password : InputType.text;
+                color: Colors.text;
+                font-size: Tokens.font-interface;
+                selection-background-color: Colors.selection;
+                selection-foreground-color: Colors.text;
+                text-cursor-width: 1px;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-role: AccessibleRole.text-input;
+                accessible-label: root.hint;
+                accessible-value: self.text;
+                edited => {
+                    root.edited(self.text);
+                }
+                accepted => {
+                    root.accepted(self.text);
+                }
+                key-pressed(event) => {
+                    return root.key(event);
+                }
+            }
+        }
+        if root.note != "": Small {
+            text: root.note;
+            overflow: clip;
+            horizontal-stretch: 0;
+        }
+        if root.clears && root.text != "": FieldButton {
+            icon: "x";
+            name: "Clear";
+            clicked => {
+                root.text = "";
+                root.edited("");
+                input.focus();
+            }
+        }
+        if root.secret: FieldButton {
+            icon: root.shows ? "eye-off" : "eye";
+            name: root.shows ? "Hide password" : "Show password";
+            clicked => {
+                root.shows = !root.shows;
+                input.focus();
+            }
+        }
+    }
+}
+
+// Longer text, over several lines.
+export component Area inherits Rectangle {
+    in property <string> name;
+    in-out property <string> text;
+    callback edited(text: string);
+    min-height: 84px;
+    forward-focus: input;
+    Pane {
+        width: 100%;
+        height: 100%;
+        radius: Tokens.radius-row;
+        typing: input.has-focus;
+    }
+    flick := Flickable {
+        x: 12px;
+        y: 9px;
+        width: parent.width - 24px;
+        height: parent.height - 18px;
+        content-height: max(self.height, input.preferred-height);
+        interactive: false;
+        input := TextInput {
+            width: flick.width;
+            height: max(flick.height, self.preferred-height);
+            text <=> root.text;
+            color: Colors.text;
+            font-size: Tokens.font-interface;
+            selection-background-color: Colors.selection;
+            selection-foreground-color: Colors.text;
+            text-cursor-width: 1px;
+            single-line: false;
+            wrap: word-wrap;
+            accessible-role: AccessibleRole.text-input;
+            accessible-label: root.name;
+            accessible-value: self.text;
+            edited => {
+                root.edited(self.text);
+            }
+            cursor-position-changed(at) => {
+                if at.y + flick.content-y < 0px {
+                    flick.content-y = -1 * at.y;
+                } else if at.y + 24px + flick.content-y > flick.height {
+                    flick.content-y = flick.height - at.y - 24px;
+                }
+            }
+        }
+    }
+}
+
+// A field that helps while you type. The app fills `found` when `edited` says what was typed.
+export component Suggest inherits Field {
+    in property <[string]> found;
+    callback picked(text: string);
+    private property <int> at;
+    private property <bool> open: root.typing && root.text != "" && root.found.length > 0 && root.text != root.taken;
+    private property <string> taken;
+    private property <int> picks: Suggestions.mine == root.text ? Suggestions.picks : 0;
+    clears: true;
+    icon: "search";
+    function take(index: int) {
+        root.taken = root.found[index];
+        root.text = root.taken;
+        root.picked(root.taken);
+    }
+    changed open => {
+        if root.open {
+            root.at = 0;
+            Suggestions.chosen = 0;
+            Suggestions.show(root.absolute-position.x, root.absolute-position.y + root.height + Tokens.menu-gap, root.width);
+        } else {
+            Suggestions.open = false;
+        }
+    }
+    changed found => {
+        if root.open {
+            Suggestions.found = root.found;
+            Suggestions.chosen = 0;
+        }
+    }
+    changed picks => {
+        if root.open && root.picks > 0 {
+            root.take(Suggestions.chosen);
+        }
+    }
+    changed text => {
+        Suggestions.mine = root.text;
+        Suggestions.found = root.found;
+    }
+    key(event) => {
+        if !root.open {
+            return reject;
+        }
+        if event.text == Key.DownArrow || event.text == Key.UpArrow {
+            Suggestions.chosen = Math.mod(Suggestions.chosen + (event.text == Key.DownArrow ? 1 : root.found.length - 1), root.found.length);
+            return accept;
+        }
+        if event.text == Key.Return {
+            root.take(Suggestions.chosen);
+            return accept;
+        }
+        if event.text == Key.Escape {
+            root.taken = root.text;
+            return accept;
+        }
+        return reject;
+    }
+}
+
+// A word that became a piece, like a person to send to.
+export component Tag inherits Rectangle {
+    in property <string> text;
+    callback removed;
+    height: Tokens.chip-tag-height;
+    width: ceil(row.preferred-width / 1px) * 1px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: self.height / 2;
+    background: @linear-gradient(150deg, Colors.main-start 0%, Colors.main-end 100%);
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 7px;
+        spacing: 5px;
+        Words {
+            text: root.text;
+            font-size: Tokens.control-text;
+            color: Colors.main-text;
+            overflow: clip;
+        }
+        x := Press {
+            width: Tokens.button-arrow;
+            takes-focus: false;
+            accessible-role: AccessibleRole.button;
+            accessible-label: "Remove " + root.text;
+            clicked => {
+                root.removed();
+            }
+            Icon {
+                name: "x";
+                size: Tokens.button-arrow;
+                ink: Colors.main-text;
+                lit: x.lit;
+                pressed: x.pressed;
+            }
+        }
+    }
+}
+
+// Several words as pieces. Enter or a comma adds one. The app keeps the list.
+export component TagsField inherits Rectangle {
+    in property <string> hint;
+    in property <[string]> tags;
+    callback added(text: string);
+    callback removed(index: int);
+    height: Tokens.menu-field-height + 4px;
+    min-width: 180px;
+    vertical-stretch: 0;
+    forward-focus: input;
+    Pane {
+        width: 100%;
+        height: 100%;
+        typing: input.has-focus;
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 10px;
+        spacing: 5px;
+        for tag[i] in root.tags: Middle {
+            Tag {
+                text: tag;
+                removed => {
+                    root.removed(i);
+                    input.focus();
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 60px;
+            clip: true;
+            if input.text == "": Words {
+                x: 5px;
+                width: parent.width - self.x;
+                height: 100%;
+                text: root.hint;
+                quiet: true;
+            }
+            input := TextInput {
+                x: 5px;
+                width: parent.width - self.x;
+                height: 100%;
+                color: Colors.text;
+                font-size: Tokens.font-interface;
+                selection-background-color: Colors.selection;
+                selection-foreground-color: Colors.text;
+                text-cursor-width: 1px;
+                vertical-alignment: center;
+                accessible-role: AccessibleRole.text-input;
+                accessible-label: root.hint;
+                key-pressed(event) => {
+                    if (event.text == Key.Return || event.text == ",") && self.text != "" {
+                        root.added(self.text);
+                        self.text = "";
+                        return accept;
+                    }
+                    if event.text == Key.Backspace && self.text == "" && root.tags.length > 0 {
+                        root.removed(root.tags.length - 1);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+        }
+    }
+}
+
+// A short code, one box for each number.
+export component Code inherits Rectangle {
+    in property <int> count: 6;
+    out property <string> code;
+    callback done(code: string);
+    private property <[string]> typed: ["", "", "", "", "", "", "", ""];
+    private property <int> at;
+    width: root.count * Tokens.code-width + (root.count - 1) * 6px;
+    height: Tokens.code-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.text-input;
+    accessible-label: "Code";
+    accessible-value: root.code;
+    forward-focus: focus;
+    public function clear() {
+        root.at = 0;
+        root.code = "";
+    }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Backspace && root.at > 0 {
+                root.at -= 1;
+                root.code = root.gather(root.at);
+                return accept;
+            }
+            if event.text.is-float() && root.at < root.count {
+                root.typed[root.at] = event.text;
+                root.at += 1;
+                root.code = root.gather(root.at);
+                if root.at == root.count {
+                    root.done(root.code);
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    pure function gather(count: int) -> string {
+        return (count > 0 ? root.typed[0] : "") + (count > 1 ? root.typed[1] : "") + (count > 2 ? root.typed[2] : "") + (count > 3 ? root.typed[3] : "")
+            + (count > 4 ? root.typed[4] : "") + (count > 5 ? root.typed[5] : "") + (count > 6 ? root.typed[6] : "") + (count > 7 ? root.typed[7] : "");
+    }
+    for i in root.count: Pane {
+        x: i * (Tokens.code-width + 6px);
+        width: Tokens.code-width;
+        height: Tokens.code-height;
+        radius: Tokens.radius-row;
+        typing: focus.has-focus && i == min(root.at, root.count - 1);
+        Words {
+            width: 100%;
+            height: 100%;
+            text: i < root.at ? root.typed[i] : "";
+            strong: true;
+            font-size: Tokens.control-code-text;
+            horizontal-alignment: center;
+        }
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            focus.focus();
+        }
+    }
+}
+
+// Finding and replacing words. The app marks them in its text and says how many there are.
+export component Finder inherits VerticalLayout {
+    in-out property <string> text;
+    in-out property <string> with;
+    in property <int> found;
+    // Which of them is shown, counted from 0.
+    in property <int> at;
+    callback searched(text: string);
+    callback stepped(way: int);
+    callback replaced(all: bool);
+    public function take-focus() {
+        find.take-focus();
+        find.choose-all();
+    }
+    spacing: 9px;
+    alignment: start;
+    HorizontalLayout {
+        spacing: 12px;
+        find := Field {
+            horizontal-stretch: 1;
+            hint: "Find";
+            icon: "search";
+            text <=> root.text;
+            note: root.text == "" ? "" : root.found == 0 ? "None" : (root.at + 1) + " of " + root.found;
+            edited(text) => {
+                root.searched(text);
+            }
+            accepted => {
+                root.stepped(1);
+            }
+        }
+        Joined {
+            items: [{ icon: "chevron-up", name: "Last one" }, { icon: "chevron-down", name: "Next one" }];
+            clicked(i) => {
+                root.stepped(i == 0 ? -1 : 1);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Field {
+            horizontal-stretch: 1;
+            hint: "Replace with";
+            text <=> root.with;
+            accepted => {
+                root.replaced(false);
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Button {
+                text: "Replace";
+                enabled: root.found > 0;
+                clicked => {
+                    root.replaced(false);
+                }
+            }
+            Button {
+                text: "All";
+                enabled: root.found > 0;
+                clicked => {
+                    root.replaced(true);
+                }
+            }
+        }
+    }
+}

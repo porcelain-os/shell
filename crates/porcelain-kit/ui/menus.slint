@@ -1,0 +1,585 @@
+// Menus, drop-down lists, name labels and calendars that open over the window. PorcelainWindow
+// draws them, so they are never cut off by what opened them.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme } from "theme.slint";
+import { OverGlass, Icon, Words, Small, Middle, Heading, Line, Tips } from "base.slint";
+
+// An entry in a menu inside a menu.
+export struct SubItem {
+    icon: string,
+    text: string,
+    key: string,
+    tick: bool,
+    off: bool,
+}
+
+// An entry in a menu. `heading` makes it a name over a group, `line` a line between groups.
+export struct MenuItem {
+    icon: string,
+    text: string,
+    key: string,
+    tick: bool,
+    off: bool,
+    heading: bool,
+    line: bool,
+    items: [SubItem],
+}
+
+export struct Answer {
+    ticket: int,
+    count: int,
+    index: int,
+    inside: int,
+}
+
+// The window's one open menu. Whoever opens it gets a ticket, and finds the answer under it.
+export global Menus {
+    in-out property <bool> open;
+    in-out property <int> ticket;
+    in-out property <Answer> answer;
+    in-out property <[MenuItem]> items;
+    in-out property <[string]> choices;
+    in-out property <int> current: -1;
+    // The left end, or the right one with `to-left`; the top, and the bottom if it opens upward.
+    in-out property <length> at-x;
+    in-out property <length> at-y;
+    in-out property <length> up;
+    in-out property <bool> to-left;
+
+    public function show(items: [MenuItem], x: length, y: length, up: length, to-left: bool) -> int {
+        root.choices = [];
+        root.items = items;
+        root.current = -1;
+        root.place(x, y, up, to-left);
+        return root.ticket;
+    }
+    // A drop-down list: `right` is where it ends.
+    public function choose(choices: [string], current: int, right: length, y: length, up: length) -> int {
+        root.items = [];
+        root.choices = choices;
+        root.current = current;
+        root.place(right, y, up, true);
+        return root.ticket;
+    }
+    function place(x: length, y: length, up: length, to-left: bool) {
+        root.at-x = x;
+        root.at-y = y;
+        root.up = up;
+        root.to-left = to-left;
+        root.ticket += 1;
+        Tips.open = false;
+        Theme.look();
+        root.open = true;
+    }
+    public function pick(index: int, inside: int) {
+        root.open = false;
+        root.answer = { ticket: root.ticket, count: root.answer.count + 1, index: index, inside: inside };
+    }
+}
+
+export global Suggestions {
+    in-out property <bool> open;
+    in-out property <string> mine;
+    in-out property <[string]> found;
+    in-out property <int> chosen;
+    in-out property <int> picks;
+    in-out property <length> at-x;
+    in-out property <length> at-y;
+    in-out property <length> wide;
+    public function show(x: length, y: length, width: length) {
+        root.at-x = x;
+        root.at-y = y;
+        root.wide = width;
+        Theme.look();
+        root.open = true;
+    }
+}
+
+// Fades in while it moves a little into its place, and out again.
+export component Opening inherits Rectangle {
+    in property <bool> open;
+    in property <length> from: 6px;
+    out property <float> shown: root.open ? 1 : 0;
+    animate shown {
+        duration: root.open ? Theme.open : Theme.close;
+        easing: Tokens.motion-glide;
+    }
+    out property <length> away: Theme.reduce-motion || !root.open ? 0px : (1 - root.shown) * root.from;
+    opacity: root.shown;
+    visible: root.shown > 0;
+}
+
+component MenuRow inherits Rectangle {
+    in property <MenuItem> item;
+    in property <bool> ticks;
+    in property <bool> lit;
+    in property <bool> pressed;
+    height: root.item.line ? Tokens.menu-separator-height : root.item.heading ? Tokens.settings-heading-height : Tokens.list-row-height;
+    opacity: root.item.off ? Tokens.control-disabled : 1;
+    if root.item.line: Line {
+        width: 100%;
+        inset: Tokens.menu-separator-inset;
+    }
+    if root.item.heading: Heading {
+        x: Tokens.menu-inset;
+        width: parent.width - 2 * self.x;
+        text: root.item.text;
+        color: Colors.menu-secondary-text;
+    }
+    // Always here, because only then does the menu get as wide as its words.
+    HorizontalLayout {
+        visible: !root.item.line && !root.item.heading;
+        padding-left: Tokens.menu-inset;
+        padding-right: Tokens.menu-inset;
+        spacing: Tokens.menu-row-icon-gap;
+        if root.item.icon != "": Middle {
+            Icon {
+                name: root.item.icon;
+                lit: root.lit;
+                pressed: root.pressed;
+            }
+        }
+        Words {
+            text: root.item.text;
+            lit: root.lit;
+            horizontal-stretch: 1;
+            overflow: clip;
+        }
+        if root.item.key != "": Small {
+            text: root.item.key;
+            color: Colors.menu-secondary-text;
+            overflow: clip;
+        }
+        if root.item.items.length > 0: Middle {
+            Icon {
+                name: "chevron-right";
+                size: Tokens.button-icon;
+                ink: Colors.menu-secondary-text;
+            }
+        }
+        if root.ticks: Middle {
+            Icon {
+                name: "check";
+                ink: Colors.accent;
+                opacity: root.item.tick ? 1 : 0;
+            }
+        }
+    }
+}
+
+// What opens over everything: the menu, its inner menu, a drop-down list, suggestions, a label.
+export component MenuLayer inherits Rectangle {
+    private property <bool> listing: Menus.choices.length > 0;
+    private property <length> room: 6px;
+    // The row with the light on it, in the menu and in the inner one.
+    private property <int> at: -1;
+    private property <int> inner-at: -1;
+    private property <int> inner: -1;
+    private property <[SubItem]> inner-items;
+    private property <length> inner-y;
+    private property <int> soon: -1;
+
+    function close() {
+        Menus.open = false;
+    }
+    // The next row that can be chosen.
+    pure function can(index: int) -> bool {
+        return index >= 0 && index < Menus.items.length && !Menus.items[index].line && !Menus.items[index].heading && !Menus.items[index].off;
+    }
+    pure function next(from: int, way: int) -> int {
+        return root.can(from + way) ? from + way : root.can(from + 2 * way) ? from + 2 * way : root.can(from + 3 * way) ? from + 3 * way : from;
+    }
+    function run(index: int) {
+        if Menus.items[index].items.length > 0 {
+            root.open-inner(index);
+        } else {
+            Menus.pick(index, -1);
+        }
+    }
+    function open-inner(index: int) {
+        if root.inner != index {
+            root.inner = index;
+            root.inner-at = -1;
+            root.inner-items = Menus.items[index].items;
+        }
+    }
+    function show-current() {
+        list.content-y = clamp(list.content-y,
+            list.height - Tokens.list-row-height * (root.at + 1),
+            -1 * Tokens.list-row-height * root.at);
+    }
+
+    private property <bool> open: Menus.open;
+    changed open => {
+        if root.open {
+            root.inner = -1;
+            root.soon = -1;
+            root.at = root.listing ? max(Menus.current, 0) : -1;
+            list.content-y = 0px;
+            if root.listing {
+                root.show-current();
+            }
+            keys.focus();
+        } else {
+            root.inner = -1;
+            keys.clear-focus();
+        }
+    }
+
+    if root.open: TouchArea {
+        // A click outside closes it; so does scrolling.
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.close();
+            }
+        }
+        scroll-event(_) => {
+            root.close();
+            return accept;
+        }
+    }
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.open;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape || event.text == Key.Tab || event.text == Key.Backtab {
+                if root.inner >= 0 && event.text == Key.Escape {
+                    root.inner = -1;
+                } else {
+                    root.close();
+                }
+            } else if root.listing {
+                if event.text == Key.UpArrow {
+                    root.at = max(root.at - 1, 0);
+                    root.show-current();
+                } else if event.text == Key.DownArrow {
+                    root.at = min(root.at + 1, Menus.choices.length - 1);
+                    root.show-current();
+                } else if event.text == Key.Return || event.text == " " {
+                    Menus.pick(root.at, -1);
+                }
+            } else if root.inner >= 0 {
+                if event.text == Key.UpArrow {
+                    root.inner-at = max(root.inner-at - 1, 0);
+                } else if event.text == Key.DownArrow {
+                    root.inner-at = min(root.inner-at + 1, root.inner-items.length - 1);
+                } else if event.text == Key.LeftArrow {
+                    root.inner = -1;
+                } else if (event.text == Key.Return || event.text == " ") && root.inner-at >= 0 {
+                    Menus.pick(root.inner, root.inner-at);
+                }
+            } else if event.text == Key.UpArrow {
+                root.at = root.next(root.at < 0 ? Menus.items.length : root.at, -1);
+            } else if event.text == Key.DownArrow {
+                root.at = root.next(root.at, 1);
+            } else if event.text == Key.RightArrow && root.at >= 0 && Menus.items[root.at].items.length > 0 {
+                root.open-inner(root.at);
+                root.inner-at = 0;
+            } else if (event.text == Key.Return || event.text == " ") && root.at >= 0 {
+                root.run(root.at);
+            }
+            return accept;
+        }
+    }
+    // Resting on a row opens its inner menu, or closes the one that is open.
+    Timer {
+        interval: root.inner >= 0 ? 220ms : 120ms;
+        running: root.open && root.soon >= 0;
+        triggered => {
+            if Menus.items[root.soon].items.length > 0 {
+                root.open-inner(root.soon);
+            } else {
+                root.inner = -1;
+            }
+            root.soon = -1;
+        }
+    }
+
+    // ---- The menu
+    menu := Opening {
+        open: root.open && !root.listing;
+        width: max(180px, ceil(rows.preferred-width / 1px) * 1px);
+        height: rows.preferred-height;
+        private property <bool> upward: Menus.at-y + self.height > root.height - root.room;
+        x: clamp(Menus.to-left ? Menus.at-x - self.width : Menus.at-x, root.room, root.width - self.width - root.room);
+        y: (self.upward ? max(root.room, Menus.up - self.height) + self.away : Menus.at-y - self.away);
+        OverGlass {
+            width: 100%;
+            height: 100%;
+        }
+        TouchArea { }
+        rows := VerticalLayout {
+            padding-top: Tokens.menu-padding;
+            padding-bottom: Tokens.menu-padding;
+            private property <bool> ticks: Menus.items.length > 0 && root.has-tick();
+            accessible-role: AccessibleRole.list;
+            for item[i] in Menus.items: row := MenuRow {
+                item: item;
+                ticks: rows.ticks;
+                lit: i == root.at || i == root.inner;
+                pressed: touch.pressed;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: item.text;
+                accessible-action-default => {
+                    root.run(i);
+                }
+                touch := TouchArea {
+                    enabled: !item.off && !item.line && !item.heading;
+                    clicked => {
+                        root.run(i);
+                    }
+                    changed has-hover => {
+                        if self.has-hover {
+                            root.at = i;
+                            root.soon = i;
+                        } else if root.at == i && root.inner < 0 {
+                            root.at = -1;
+                        }
+                    }
+                    // Where its inner menu goes.
+                    changed pressed => {
+                        root.inner-y = row.absolute-position.y - root.absolute-position.y;
+                    }
+                }
+                private property <bool> opens: i == root.inner;
+                changed opens => {
+                    if self.opens {
+                        root.inner-y = row.absolute-position.y - root.absolute-position.y;
+                    }
+                }
+            }
+        }
+    }
+    pure function has-tick() -> bool {
+        return Menus.items[0].tick || Menus.items[1].tick || Menus.items[2].tick || Menus.items[3].tick || Menus.items[4].tick || Menus.items[5].tick || Menus.items[6].tick || Menus.items[7].tick || Menus.items[8].tick || Menus.items[9].tick || Menus.items[10].tick || Menus.items[11].tick;
+    }
+
+    // ---- The menu in the menu
+    Opening {
+        open: root.open && root.inner >= 0;
+        width: max(180px, ceil(inner-rows.preferred-width / 1px) * 1px);
+        height: inner-rows.preferred-height;
+        private property <bool> flips: menu.x + menu.width - 6px + self.width > root.width - root.room;
+        x: self.flips ? menu.x + 6px - self.width : menu.x + menu.width - 6px;
+        y: min(root.inner-y - 6px, root.height - self.height - root.room) - self.away;
+        OverGlass {
+            width: 100%;
+            height: 100%;
+        }
+        TouchArea { }
+        inner-rows := VerticalLayout {
+            padding-top: Tokens.menu-padding;
+            padding-bottom: Tokens.menu-padding;
+            accessible-role: AccessibleRole.list;
+            for item[i] in root.inner-items: MenuRow {
+                item: { icon: item.icon, text: item.text, key: item.key, tick: item.tick, off: item.off };
+                ticks: false;
+                lit: i == root.inner-at;
+                pressed: inner-touch.pressed;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: item.text;
+                accessible-action-default => {
+                    Menus.pick(root.inner, i);
+                }
+                inner-touch := TouchArea {
+                    enabled: !item.off;
+                    clicked => {
+                        Menus.pick(root.inner, i);
+                    }
+                    changed has-hover => {
+                        if self.has-hover {
+                            root.inner-at = i;
+                            root.soon = -1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- The drop-down list
+    Opening {
+        open: root.open && root.listing;
+        private property <int> seen: min(Menus.choices.length, Tokens.settings-dropdown-max-rows);
+        width: Tokens.settings-dropdown-width;
+        height: self.seen * Tokens.list-row-height + 2 * Tokens.menu-padding;
+        private property <bool> upward: Menus.at-y + self.height > root.height - root.room;
+        x: clamp(Menus.at-x - self.width, root.room, root.width - self.width - root.room);
+        y: (self.upward ? max(root.room, Menus.up - self.height) + self.away : Menus.at-y - self.away);
+        OverGlass {
+            width: 100%;
+            height: 100%;
+        }
+        TouchArea { }
+        list := Flickable {
+            y: Tokens.menu-padding;
+            height: parent.height - 2 * self.y;
+            content-height: Menus.choices.length * Tokens.list-row-height;
+            for choice[i] in Menus.choices: TouchArea {
+                y: i * Tokens.list-row-height;
+                width: 100%;
+                height: Tokens.list-row-height;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: choice;
+                accessible-item-index: i;
+                accessible-item-selectable: true;
+                accessible-item-selected: i == Menus.current;
+                accessible-action-default => {
+                    Menus.pick(i, -1);
+                }
+                clicked => {
+                    Menus.pick(i, -1);
+                }
+                changed has-hover => {
+                    if self.has-hover {
+                        root.at = i;
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: Tokens.settings-dropdown-inset;
+                    padding-right: Tokens.settings-dropdown-inset;
+                    spacing: Tokens.menu-row-icon-gap;
+                    Words {
+                        text: choice;
+                        lit: i == root.at;
+                        horizontal-stretch: 1;
+                    }
+                    if i == Menus.current: Middle {
+                        Icon {
+                            name: "check";
+                            ink: Colors.accent;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- What a field suggests
+    Opening {
+        open: Suggestions.open && Suggestions.found.length > 0;
+        x: Suggestions.at-x;
+        y: Suggestions.at-y - self.away;
+        width: Suggestions.wide;
+        height: Suggestions.found.length * Tokens.list-row-height + 2 * Tokens.menu-padding;
+        OverGlass {
+            width: 100%;
+            height: 100%;
+        }
+        for found[i] in Suggestions.found: TouchArea {
+            y: Tokens.menu-padding + i * Tokens.list-row-height;
+            height: Tokens.list-row-height;
+            clicked => {
+                Suggestions.chosen = i;
+                Suggestions.picks += 1;
+            }
+            changed has-hover => {
+                if self.has-hover {
+                    Suggestions.chosen = i;
+                }
+            }
+            Words {
+                x: Tokens.menu-inset;
+                width: parent.width - 2 * self.x;
+                height: 100%;
+                text: found;
+                lit: i == Suggestions.chosen;
+                strong: i == Suggestions.chosen;
+            }
+        }
+    }
+
+    // ---- The name label
+    Opening {
+        open: Tips.open;
+        width: ceil(tip.preferred-width / 1px) * 1px + 2 * Tokens.dock-label-padding;
+        height: Tokens.dock-label-height;
+        private property <bool> above: Tips.top > root.height / 2;
+        x: clamp(Tips.middle - self.width / 2, root.room, root.width - self.width - root.room);
+        y: self.above ? Tips.top - self.height - 6px : Tips.bottom + 6px;
+        OverGlass {
+            width: 100%;
+            height: 100%;
+            radius: Tokens.radius-control;
+        }
+        tip := Small {
+            x: Tokens.dock-label-padding;
+            width: self.preferred-width;
+            height: 100%;
+            text: Tips.text;
+            quiet: false;
+            overflow: clip;
+        }
+    }
+}
+
+// A menu with anything in it, like a slider or a calendar. Put it last in the window, and open it
+// under a button with `show(x, y, up)`.
+export component Popover inherits Rectangle {
+    in-out property <bool> open;
+    in property <length> inside-width: Tokens.menu-width;
+    callback closed;
+    private property <length> at-x;
+    private property <length> at-y;
+    private property <length> up;
+    public function show(x: length, y: length, up: length) {
+        root.at-x = x - root.absolute-position.x;
+        root.at-y = y - root.absolute-position.y;
+        root.up = up - root.absolute-position.y;
+        Tips.open = false;
+        Theme.look();
+        root.open = true;
+        keys.focus();
+    }
+    public function close() {
+        root.open = false;
+        root.closed();
+    }
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    if root.open: TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.close();
+            }
+        }
+        scroll-event(_) => {
+            root.close();
+            return accept;
+        }
+    }
+    keys := FocusScope {
+        enabled: root.open;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
+        panel := Opening {
+            open: root.open;
+            width: root.inside-width;
+            height: content.preferred-height;
+            private property <bool> upward: root.at-y + self.height > root.height - 6px;
+            x: clamp(root.at-x, 6px, root.width - self.width - 6px);
+            y: self.upward ? max(6px, root.up - self.height) + self.away : root.at-y - self.away;
+            OverGlass {
+                width: 100%;
+                height: 100%;
+            }
+            TouchArea { }
+            content := VerticalLayout {
+                padding-top: Tokens.menu-padding;
+                padding-bottom: Tokens.menu-padding;
+                @children
+            }
+        }
+    }
+}

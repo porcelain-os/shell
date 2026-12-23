@@ -1,0 +1,24 @@
+[package]
+name = "porcelain-gallery"
+description = "Every element of Porcelain's design kit in one window, to look at and try"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.95"
+publish = false
+build = "build.rs"
+
+[dependencies]
+porcelain-kit.workspace = true
+chrono.workspace = true
+slint = { workspace = true, features = ["backend-winit", "renderer-software"] }
+tiny-skia = { workspace = true, features = ["png-format"] }
+
+[build-dependencies]
+porcelain-kit-build.workspace = true
+
+# On a Mac the graphics chip draws the window: there the processor would have to draw all of a
+# sharp screen again for every small change.
+[target.'cfg(target_os = "macos")'.dependencies]
+slint = { workspace = true, features = ["renderer-femtovg"] }

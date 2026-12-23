@@ -1,0 +1,319 @@
+// Fields, lists, menus and messages.
+import {
+    Tokens, Colors, Finder, Field, Button, Area, Suggest, TagsField, Code, Small, Words, Icon, Middle, Joined, Picks, ListRow, Line, Toggle, Badge,
+    Unfold, Sortable, LongList, Avatar, IconButton, WorkButton, Table, Tree, MenuButton, Menus, KeyCap, Banner, Kind, State, Steps, Dialogs, Toasts, Popover, Heading,
+} from "@porcelain";
+import { Cell, Look, Page } from "pieces.slint";
+import { WithNumber } from "first.slint";
+import { Demo } from "demo.slint";
+
+export component Fields inherits Page {
+    title: "Text fields";
+    private property <int> state;
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell { name: "Search"; look: Look.column; Middle { Field { hint: "Search"; icon: "search"; clears: true; } } }
+            Cell { name: "Text"; look: Look.column; Middle { Field { hint: "Name"; text: "Holiday photos"; } } }
+            Cell { name: "Can't be used now"; look: Look.column; Middle { Field { hint: "Name"; enabled: false; } } }
+        }
+        Row {
+            Cell {
+                name: "Password: press Join";
+                look: Look.column;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 3px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        pass := Field {
+                            horizontal-stretch: 1;
+                            hint: "Password";
+                            secret: true;
+                            wrong: root.state == 1;
+                            edited => { root.state = 0; }
+                            accepted => { root.state = self.text.character-count < 8 ? 1 : 2; }
+                        }
+                        Button { text: "Join"; main: true; clicked => { root.state = pass.text.character-count < 8 ? 1 : 2; } }
+                    }
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 6px;
+                        if root.state > 0: Middle { Icon { name: root.state == 1 ? "alert-circle" : "check-circle"; size: 14px; ink: root.state == 1 ? Colors.status-red : Colors.status-green; } }
+                        Small { quiet: false; text: root.state == 0 ? "At least 8 characters" : root.state == 1 ? "Too short. At least 8 characters." : "That works."; horizontal-stretch: 1; }
+                    }
+                }
+            }
+            Cell { name: "Longer text"; look: Look.column; Area { name: "Notes"; text: "Select some of this text to see the selection color."; } }
+            Cell {
+                name: "Helps while you type: try “pr”";
+                look: Look.column;
+                Middle { Suggest { hint: "City"; found: Demo.cities; edited(text) => { Demo.look-up(text); } } }
+            }
+        }
+        Row {
+            Cell { name: "Several at once: Enter adds one"; look: Look.column; Middle { TagsField { hint: "Add a label"; tags: Demo.tags; added(t) => { Demo.add-tag(t); } removed(i) => { Demo.remove-tag(i); } } } }
+            Cell { name: "Code"; Middle { Code { done => { Toasts.say("That's all six", ""); } } } }
+            Rectangle { }
+        }
+        Row {
+            Cell {
+                name: "Find and replace";
+                colspan: 3;
+                look: Look.column;
+                VerticalLayout {
+                    spacing: 15px;
+                    find := Finder {
+                        text: "porcelain";
+                        found: Demo.found;
+                        at: Demo.found-at;
+                        searched(text) => { Demo.find(text); }
+                        stepped(way) => { Demo.find-step(way); }
+                        replaced(all) => { Demo.replace(self.with, all); }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        for bit in Demo.bits: Rectangle {
+                            height: 21px;
+                            border-radius: 4px;
+                            background: bit.mark == 2 ? Colors.ink : bit.mark == 1 ? Colors.selection : transparent;
+                            HorizontalLayout { Words { text: bit.text; color: bit.mark == 2 ? Colors.ink-text : Colors.text; overflow: clip; } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Person inherits Rectangle {
+    in property <string> name;
+    in property <string> under;
+    height: Tokens.settings-tall-row-height;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 12px;
+        Middle { Avatar { name: root.name; } }
+        VerticalLayout { alignment: center; spacing: 3px; horizontal-stretch: 1; Words { text: root.name; } Small { text: root.under; } }
+        Middle { IconButton { icon: "message-square"; name: "Write to " + root.name; } }
+    }
+}
+
+component Getting inherits WorkButton {
+    text: "Get";
+    clicked => { self.working = true; }
+    Timer { interval: 1800ms; running: root.working; triggered => { root.working = false; } }
+}
+
+export component Lists inherits Page {
+    title: "Lists";
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell {
+                name: "Pick one";
+                look: Look.column;
+                Middle { Picks { name: "Places"; current: 1; items: [{ heading: true, text: "Places" }, { icon: "home", text: "Home" }, { icon: "file-text", text: "Documents" }, { icon: "image", text: "Pictures", note: "12" }, { icon: "music", text: "Music" }]; } }
+            }
+            Cell {
+                name: "Rows";
+                look: Look.flush;
+                VerticalLayout {
+                    alignment: start;
+                    ListRow { height: 42px; icon: "wifi"; text: "Wi-Fi"; Toggle { name: "Wi-Fi"; on: true; } }
+                    Line { }
+                    ListRow { height: 42px; icon: "monitor"; text: "Display"; Words { text: "1920 × 1080"; quiet: true; overflow: clip; } }
+                    Line { }
+                    ListRow { height: 42px; icon: "info"; text: "About"; presses: true; clicked => { Toasts.say("About", ""); } Icon { name: "chevron-right"; size: 14px; } }
+                }
+            }
+            Cell {
+                name: "Name and explanation";
+                look: Look.flush;
+                VerticalLayout {
+                    alignment: start;
+                    ListRow { text: "Night light"; under: "Warmer colors in the evening"; Toggle { name: "Night light"; on: true; } }
+                    Line { }
+                    ListRow { text: "Share files"; under: "With computers nearby"; Toggle { name: "Share files"; } }
+                }
+            }
+        }
+        Row {
+            Cell {
+                name: "Opens for more";
+                look: Look.flush;
+                VerticalLayout {
+                    alignment: start;
+                    Unfold {
+                        row-height: 42px;
+                        icon: "sliders";
+                        text: "Advanced";
+                        HorizontalLayout { padding-left: 46px; padding-right: 18px; padding-bottom: 12px; Small { text: "Things most people never need sit here, folded away."; wrap: word-wrap; overflow: clip; } }
+                    }
+                    Line { }
+                    ListRow { height: 42px; icon: "printer"; text: "Printers"; Badge { text: "2"; main: true; } }
+                }
+            }
+            Cell { name: "Drag to sort"; look: Look.flush; VerticalLayout { alignment: start; Sortable { row-height: 42px; items: Demo.order; moved(a, b) => { Demo.reorder(a, b); } } } }
+            Cell {
+                name: "Long list: 10 000 rows";
+                look: Look.flush;
+                long := LongList {
+                    min-height: 156px;
+                    total: 10000;
+                    each-height: 42px;
+                    for slot in long.slots: ListRow {
+                        private property <int> i: long.index(slot);
+                        y: long.place-y(self.i);
+                        width: long.width;
+                        height: 42px;
+                        icon: "file-text";
+                        text: "File " + (self.i + 1) + ".txt";
+                        presses: true;
+                    }
+                }
+            }
+        }
+        Row {
+            Cell {
+                name: "People";
+                look: Look.flush;
+                VerticalLayout {
+                    alignment: start;
+                    Person { name: "Anna Berg"; under: "Here now"; }
+                    Line { }
+                    Person { name: "Tom Novak"; under: "Seen yesterday"; }
+                }
+            }
+            Cell {
+                name: "Get an app";
+                look: Look.flush;
+                VerticalLayout {
+                    alignment: start;
+                    ListRow { icon: "music"; icon-size: 24px; text: "Music"; under: "Your songs, offline"; Getting { } }
+                    Line { }
+                    ListRow { icon: "camera"; icon-size: 24px; text: "Camera"; under: "Photos and video"; Getting { } }
+                }
+            }
+            Cell { name: "Folders in folders"; look: Look.column; Tree { min-height: 150px; items: Demo.tree; turned(i, open) => { Demo.turn(i, open); } } }
+        }
+        Row {
+            Cell {
+                name: "Table: click a heading to sort";
+                colspan: 3;
+                look: Look.flush;
+                VerticalLayout { alignment: start; Table { columns: [{ name: "Name", share: 2 }, { name: "Kind", share: 1 }, { name: "Size", share: 1, end: true }]; shares: 4; rows: Demo.table; sorted(c, down) => { Demo.sort(c, down); } } }
+            }
+        }
+    }
+}
+
+export component MenusPage inherits Page {
+    title: "Menus";
+    callback sound(x: length, y: length, up: length);
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell {
+                name: "Menu";
+                Middle {
+                    MenuButton {
+                        text: "Open";
+                        items: [
+                            { icon: "folder-plus", text: "New folder", key: "Ctrl Shift N" }, { icon: "clipboard", text: "Paste", key: "Ctrl V", off: true }, { line: true },
+                            { icon: "scissors", text: "Cut", key: "Ctrl X" }, { icon: "copy", text: "Copy", key: "Ctrl C" }, { line: true }, { icon: "trash-2", text: "Move to Trash", key: "Del" },
+                        ];
+                    }
+                }
+            }
+            Cell {
+                name: "With a slider and ticks";
+                Middle { Button { text: "Sound"; icon: "volume-2"; clicked => { root.sound(self.absolute-position.x, self.absolute-position.y + self.height + 6px, self.absolute-position.y - 6px); } } }
+            }
+            Cell {
+                name: "A menu in a menu";
+                Middle {
+                    MenuButton {
+                        text: "Photo";
+                        items: [
+                            { icon: "eye", text: "Open" },
+                            { icon: "share", text: "Send to", items: [{ icon: "mail", text: "Mail" }, { icon: "bluetooth", text: "Bluetooth" }, { icon: "printer", text: "Printer" }] },
+                            { icon: "rotate-ccw", text: "Turn", items: [{ text: "Left" }, { text: "Right" }] }, { line: true }, { icon: "trash-2", text: "Move to Trash", key: "Del" },
+                        ];
+                    }
+                }
+            }
+        }
+        Row {
+            Cell {
+                name: "Right-click here";
+                look: Look.column;
+                Rectangle {
+                    Icon { name: "mouse-pointer"; size: 24px; ink: Colors.secondary-text; }
+                    TouchArea {
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                Menus.show([{ icon: "edit-2", text: "Rename" }, { icon: "copy", text: "Copy" }, { icon: "trash-2", text: "Move to Trash" }],
+                                    self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, self.absolute-position.y + self.mouse-y, false);
+                            }
+                        }
+                    }
+                }
+            }
+            Cell { name: "Name label: rest the mouse"; Middle { IconButton { icon: "star"; name: "Favorite"; } } Middle { IconButton { icon: "eye"; name: "Preview"; } } Middle { IconButton { icon: "info"; name: "Details"; } } }
+            Cell { name: "Keys"; gap: 6px; Middle { KeyCap { text: "Ctrl"; } } Middle { KeyCap { text: "Shift"; } } Middle { KeyCap { text: "N"; } } }
+        }
+    }
+}
+
+export component Messages inherits Page {
+    title: "Messages";
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell {
+                name: "Inside a window";
+                colspan: 3;
+                look: Look.column;
+                VerticalLayout {
+                    spacing: 6px;
+                    Banner { kind: Kind.info; title: "Update ready."; text: "It installs when you restart."; action: "Restart"; acted => { Toasts.say("Only a demo", ""); } }
+                    Banner { kind: Kind.good; title: "Backup finished."; text: "Everything is safe."; }
+                    Banner { kind: Kind.care; title: "Disk almost full."; text: "4 GB left."; }
+                    Banner { kind: Kind.bad; title: "Couldn't save."; text: "The disk was removed."; }
+                }
+            }
+        }
+        Row {
+            Cell { name: "Just happened, with a way back"; Middle { Button { text: "Move to Trash"; icon: "trash-2"; clicked => { Toasts.say("“Beach.jpg” is in the Trash", "Undo"); } } } }
+            Cell { name: "An app asks"; Middle { Button { text: "Show"; clicked => { Dialogs.ask({ icon: "camera", title: "Let “Meetings” use the camera?", text: "You can change this in Settings.", buttons: [{ text: "Don't allow" }, { text: "Allow", main: true }] }, ""); } } } }
+            Cell { name: "Question"; Middle { Button { text: "Show"; clicked => { Dialogs.ask({ title: "Save “Notes.txt”?", text: "If you don't save, your changes are lost.", buttons: [{ text: "Don't save" }, { text: "Cancel" }, { text: "Save", main: true }] }, ""); } } } }
+        }
+        Row {
+            Cell {
+                name: "One step after another";
+                colspan: 3;
+                look: Look.column;
+                Steps {
+                    steps: [{ icon: "globe", title: "Hello", text: "Let's set up your computer. It takes two minutes." }, { icon: "wifi", title: "Get online", text: "Choose your Wi-Fi, or do it later." }, { icon: "star", title: "All set", text: "Have a look around." }];
+                    finished => { Toasts.say("Done", ""); }
+                }
+            }
+        }
+        Row {
+            Cell { name: "Question with a field"; Middle { Button { text: "Show"; clicked => { Dialogs.ask({ title: "New folder", hint: "Name", buttons: [{ text: "Cancel" }, { text: "Create", main: true }] }, "New folder"); } } } }
+            Cell {
+                name: "Notification";
+                Middle { Button { text: "Show"; clicked => { Demo.tell("download", "Update ready", "It installs the next time you restart.", ""); } } }
+                Middle { Button { text: "With a button"; clicked => { Demo.tell("battery", "Battery is low", "10% left, about 15 minutes.", "Save power"); } } }
+            }
+            Rectangle { }
+        }
+        Row {
+            Cell { name: "Nothing here"; look: Look.column; State { icon: "image"; title: "No pictures yet"; text: "Pictures you save show up here."; } }
+            Cell { name: "Something went wrong"; look: Look.column; State { icon: "alert-circle"; red: true; title: "Can't connect to “Office”"; text: "You may be too far from it."; action: "Try again"; } }
+            Rectangle { }
+        }
+    }
+}

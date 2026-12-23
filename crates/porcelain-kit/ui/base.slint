@@ -1,0 +1,373 @@
+// The pieces every element is made of: pictures on whole pixels, glows, slabs of glass, words.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme, Art } from "theme.slint";
+
+// A drawn picture at its own size, on whole screen pixels so thin lines stay sharp.
+export component Crisp inherits Rectangle {
+    in property <image> source;
+    in property <color> tint;
+    in property <length> reach: 0px;
+    private property <length> pixel: 1phx;
+    Image {
+        x: round(root.absolute-position.x / root.pixel) * root.pixel - root.absolute-position.x - root.reach;
+        y: round(root.absolute-position.y / root.pixel) * root.pixel - root.absolute-position.y - root.reach;
+        width: self.source.width * root.pixel;
+        height: self.source.height * root.pixel;
+        source: root.source;
+        colorize: root.tint;
+    }
+}
+
+// The soft light around something with round corners. Never a shape of its own.
+export component Glow inherits Rectangle {
+    in property <bool> lit;
+    in property <bool> pressed;
+    in property <length> radius: Tokens.radius-control;
+    opacity: root.lit ? (root.pressed ? Tokens.icon-glow-strength * Tokens.icon-pressed-glow : Tokens.icon-glow-strength) : 0;
+    animate opacity {
+        duration: root.lit ? Tokens.motion-hover-in : Tokens.motion-hover-out;
+        easing: Tokens.motion-glide;
+    }
+    if root.opacity > 0: Image {
+        x: -1 * Art.glow-reach;
+        y: -1 * Art.glow-reach;
+        width: root.width + 2 * Art.glow-reach;
+        height: root.height + 2 * Art.glow-reach;
+        source: Art.around(root.width, root.height, root.radius, 1px / 1phx);
+        colorize: Colors.glow;
+        image-fit: fill;
+    }
+}
+
+// The ring around what holds the keyboard.
+export component Ring inherits Rectangle {
+    in property <bool> shown;
+    in property <length> radius: Tokens.radius-control;
+    in property <color> ink: Colors.ring;
+    private property <length> wide: Tokens.control-ring-width;
+    opacity: root.shown ? 1 : 0;
+    animate opacity {
+        duration: root.shown ? Tokens.motion-hover-in : Tokens.motion-hover-out;
+        easing: Tokens.motion-glide;
+    }
+    if root.opacity > 0: Rectangle {
+        x: -1 * root.wide;
+        y: -1 * root.wide;
+        width: root.width + 2 * root.wide;
+        height: root.height + 2 * root.wide;
+        border-radius: min(root.radius, root.height / 2, root.width / 2) + root.wide;
+        border-width: root.wide;
+        border-color: root.ink;
+    }
+}
+
+// The edge of a slab: one faint line, and a hairline of light from the top left.
+export component Edge inherits Rectangle {
+    in property <length> radius: Tokens.radius-control;
+    in property <length> outside: Theme.edge-outside;
+    in property <color> line: Colors.slab-edge;
+    in property <color> start: Colors.rim-start;
+    in property <color> middle: Colors.rim-middle;
+    in property <color> end: Colors.rim-end;
+    private property <length> pad: max(1, round(1px / 1phx)) * 1phx;
+    // A tall one comes in four strips, so nothing is drawn over its empty middle.
+    private property <bool> tall: root.height > 2 * min(root.radius, root.width / 2) + 12px;
+    if !root.tall: Image {
+        x: -1 * root.pad;
+        y: -1 * root.pad;
+        width: root.width + 2 * root.pad;
+        height: root.height + 2 * root.pad;
+        source: Art.edge(0, root.width, root.height, root.radius, root.outside, root.line, root.start, root.middle, root.end, 1px / 1phx);
+        image-fit: fill;
+    }
+    for strip in root.tall ? [1, 2, 3, 4] : []: Image {
+        x: strip == 4 ? root.width + root.pad - self.width : -1 * root.pad;
+        y: strip == 1 ? -1 * root.pad : strip == 2 ? root.height + root.pad - self.height : (root.height - self.height) / 2;
+        width: self.source.width * 1phx;
+        height: self.source.height * 1phx;
+        source: Art.edge(strip, root.width, root.height, root.radius, root.outside, root.line, root.start, root.middle, root.end, 1px / 1phx);
+    }
+}
+
+// A hyper-thin slab of glass: what you press. `main` has more porcelain in it.
+export component Slab inherits Rectangle {
+    in property <bool> main;
+    in property <bool> pressed;
+    in property <length> radius: Tokens.radius-control;
+    border-radius: min(root.radius, root.height / 2);
+    background: root.pressed ? (root.main ? Colors.main-pressed : Colors.slab-pressed)
+        : root.main ? @linear-gradient(150deg, Colors.main-start 0%, Colors.main-end 100%)
+        : @linear-gradient(150deg, Colors.slab-start 0%, Colors.slab-end 100%);
+    Edge {
+        width: 100%;
+        height: 100%;
+        radius: root.border-radius;
+        line: root.main ? Colors.main-edge : Colors.slab-edge;
+        start: root.main ? Colors.main-rim-start : Colors.rim-start;
+        middle: root.main ? Colors.main-rim-middle : Colors.rim-middle;
+        end: root.main ? Colors.main-rim-end : Colors.rim-end;
+    }
+}
+
+// What something slides or sits in: a shallow cut in the glass.
+export component Groove inherits Rectangle {
+    in property <length> radius: Tokens.radius-control;
+    border-radius: min(root.radius, root.height / 2);
+    background: Colors.groove;
+    border-width: 1px;
+    border-color: Colors.groove-edge;
+}
+
+// A card: glass on glass. Holds rows.
+export component Card inherits Rectangle {
+    border-radius: Tokens.radius-card;
+    background: @linear-gradient(150deg, Colors.card-start 0%, Colors.card-end 100%);
+    Edge {
+        width: 100%;
+        height: 100%;
+        radius: root.border-radius;
+        line: Colors.card-edge;
+    }
+    @children
+}
+
+// See-through glass over the window's own content, for menus and dialogs. It looks at what is
+// behind it when it opens, and evens out the brightness so words stay readable.
+export component OverGlass inherits Rectangle {
+    in property <length> radius: Tokens.radius-card;
+    private property <length> round-corner: min(root.radius, root.height / 2);
+    Rectangle {
+        border-radius: root.round-corner;
+        background: Colors.solid;
+        drop-shadow-blur: Tokens.menu-glass-shadow-blur;
+        drop-shadow-offset-y: Tokens.menu-glass-shadow-drop;
+        drop-shadow-color: Colors.menu-shadow;
+    }
+    if Theme.sees: Rectangle {
+        border-radius: root.round-corner;
+        clip: true;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: Art.behind(Theme.looks, root.absolute-position.x, root.absolute-position.y, root.width, root.height, 1px / 1phx);
+        }
+        Rectangle {
+            background: Colors.menu-tint;
+        }
+    }
+    Edge {
+        width: 100%;
+        height: 100%;
+        radius: root.round-corner;
+        outside: 1px;
+        line: Theme.sees ? Colors.menu-edge : Colors.line;
+        start: Colors.menu-rim-start;
+        middle: Colors.menu-rim-middle;
+        end: Colors.menu-rim-end;
+    }
+    @children
+}
+
+// A thin line between things.
+export component Line inherits Rectangle {
+    in property <length> inset: Tokens.settings-card-inset;
+    height: 1px;
+    vertical-stretch: 0;
+    Rectangle {
+        x: root.inset;
+        width: root.width - 2 * root.inset;
+        y: round(root.absolute-position.y / 1phx) * 1phx - root.absolute-position.y;
+        height: max(1, floor(1px / 1phx)) * 1phx;
+        background: Colors.line;
+    }
+}
+
+export component UprightLine inherits Rectangle {
+    width: 1px;
+    horizontal-stretch: 0;
+    background: Colors.line;
+}
+
+// ---- Words
+
+export component Words inherits Text {
+    in property <bool> strong;
+    in property <bool> quiet;
+    // The soft glow of something hovered that has no icon.
+    in property <bool> lit;
+    color: root.quiet ? Colors.secondary-text : Colors.text;
+    font-size: Tokens.font-interface;
+    font-weight: root.strong ? Theme.medium : 400;
+    vertical-alignment: center;
+    overflow: elide;
+    private property <float> light: root.lit ? 1 : 0;
+    animate light {
+        duration: root.lit ? Tokens.motion-hover-in : Tokens.motion-hover-out;
+        easing: Tokens.motion-glide;
+    }
+    // Faint copies around the words, near and far, add up to a glow.
+    if root.light > 0: Rectangle {
+        width: 100%;
+        height: 100%;
+        for place in [
+            { x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 },
+            { x: 2, y: 2 }, { x: -2, y: 2 }, { x: 2, y: -2 }, { x: -2, y: -2 },
+            { x: 3, y: 0 }, { x: -3, y: 0 }, { x: 0, y: 3 }, { x: 0, y: -3 },
+        ]: Text {
+            x: place.x * 1px;
+            y: place.y * 1px;
+            width: 100%;
+            height: 100%;
+            text: root.text;
+            color: Colors.glow;
+            opacity: root.light * Tokens.icon-glow-strength * 0.2;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            vertical-alignment: root.vertical-alignment;
+            horizontal-alignment: root.horizontal-alignment;
+            overflow: elide;
+        }
+    }
+}
+
+export component Small inherits Words {
+    font-size: Tokens.font-small;
+    quiet: true;
+}
+
+export component Large inherits Words {
+    font-size: Tokens.font-large;
+    strong: true;
+}
+
+// The name over a group of rows.
+export component Heading inherits Words {
+    height: Tokens.settings-heading-height;
+    font-size: Tokens.font-small;
+    strong: true;
+    quiet: true;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+}
+
+// Keeps something at its own height in the middle of a row.
+export component Middle inherits VerticalLayout {
+    alignment: center;
+}
+
+// ---- Icons
+
+export component Icon inherits Rectangle {
+    in property <string> name;
+    in property <length> size: Tokens.bar-icon-size;
+    in property <color> ink: Colors.text;
+    in property <bool> lit;
+    in property <bool> pressed;
+    width: root.size;
+    height: root.size;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    glow := Crisp {
+        width: 100%;
+        height: 100%;
+        opacity: root.lit ? (root.pressed ? Tokens.icon-glow-strength * Tokens.icon-pressed-glow : Tokens.icon-glow-strength) : 0;
+        animate opacity {
+            duration: root.lit ? Tokens.motion-hover-in : Tokens.motion-hover-out;
+            easing: Tokens.motion-glide;
+        }
+        reach: round(Art.glow-reach / 1phx) * 1phx;
+        source: self.opacity > 0 ? Art.icon-glow(root.name, root.size, 1px / 1phx) : @image-url("");
+        tint: Colors.glow;
+    }
+    Crisp {
+        width: 100%;
+        height: 100%;
+        source: Art.icon(root.name, root.size, 1px / 1phx);
+        tint: root.ink;
+    }
+}
+
+// ---- Pressing
+
+// Something that can be clicked, or reached with Tab and pressed with Space or Enter.
+export component Press inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> takes-focus: true;
+    out property <bool> hovered: touch.has-hover && root.enabled;
+    out property <bool> pressed: touch.pressed && root.enabled;
+    out property <bool> focused: focus.has-focus && Theme.keyboard;
+    out property <bool> lit: root.hovered || root.focused;
+    out property <length> mouse-x: touch.mouse-x;
+    out property <length> mouse-y: touch.mouse-y;
+    callback clicked;
+    callback double-clicked;
+    callback key(event: KeyEvent) -> EventResult;
+    key(_) => {
+        return reject;
+    }
+    public function take-focus() {
+        focus.focus();
+    }
+    forward-focus: focus;
+    focus := FocusScope {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled && root.takes-focus;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return root.key(event);
+        }
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+        double-clicked => {
+            root.double-clicked();
+        }
+    }
+    @children
+}
+
+// The name label over something the mouse rests on. PorcelainWindow draws it.
+export global Tips {
+    in-out property <bool> open;
+    in-out property <string> text;
+    in-out property <length> middle;
+    in-out property <length> top;
+    in-out property <length> bottom;
+    public function show(text: string, middle: length, top: length, bottom: length) {
+        root.text = text;
+        root.middle = middle;
+        root.top = top;
+        root.bottom = bottom;
+        Theme.look();
+        root.open = true;
+    }
+}
+
+// Shows `text` after the mouse has rested on the piece it fills.
+export component Tip inherits Rectangle {
+    in property <string> text;
+    in property <bool> resting;
+    changed resting => {
+        if !root.resting {
+            Tips.open = false;
+        }
+    }
+    Timer {
+        interval: Tokens.dock-label-delay;
+        running: root.resting && root.text != "" && !(Tips.open && Tips.text == root.text);
+        triggered => {
+            Tips.show(root.text, root.absolute-position.x + root.width / 2, root.absolute-position.y, root.absolute-position.y + root.height);
+            self.running = false;
+        }
+    }
+}

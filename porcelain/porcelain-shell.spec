@@ -70,7 +70,8 @@ cat %{SOURCE2} >> .cargo/config.toml
 # profile instead.
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
-cargo build --release --frozen --offline
+# Only what is installed: the gallery stays out.
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}

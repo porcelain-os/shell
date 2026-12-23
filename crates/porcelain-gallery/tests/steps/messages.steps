@@ -1,0 +1,23 @@
+page 8
+wait 100
+click 370 404
+wait 400
+shot toast
+wait 5500
+click 680 404
+wait 500
+shot dialog
+key Escape
+wait 400
+click 370 814
+wait 400
+type Trips
+wait 200
+shot dialog-field
+key Enter
+wait 400
+click 640 814
+wait 700
+click 735 814
+wait 700
+shot notice

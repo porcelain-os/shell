@@ -1,0 +1,740 @@
+// Rows, and everything made of them.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme, Art } from "theme.slint";
+import { Ring, Edge, Slab, Icon, Words, Small, Heading, Line, Press, Middle } from "base.slint";
+
+// A row in a card. What belongs at its end, like a switch, goes inside it. With `presses` the
+// whole row can be clicked.
+export component ListRow inherits Press {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> under;
+    in property <bool> strong;
+    in property <bool> presses;
+    in property <length> icon-size: Tokens.bar-icon-size;
+    in property <length> inset: Tokens.menu-inset;
+    in property <color> ink: Colors.text;
+    enabled: root.presses;
+    height: root.under != "" ? Tokens.settings-tall-row-height : Tokens.settings-row-height;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.text;
+    accessible-description: root.under;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Ring {
+        x: Tokens.settings-dropdown-padding;
+        y: 3px;
+        width: parent.width - 2 * self.x;
+        height: parent.height - 2 * self.y;
+        radius: Tokens.radius-row;
+        shown: root.focused && root.presses;
+    }
+    HorizontalLayout {
+        padding-left: root.inset;
+        padding-right: root.inset;
+        spacing: Tokens.menu-row-icon-gap;
+        if root.icon != "": Middle {
+            Icon {
+                name: root.icon;
+                size: root.icon-size;
+                lit: root.lit && root.presses;
+                pressed: root.pressed;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: Tokens.list-under-gap;
+            Words {
+                text: root.text;
+                strong: root.strong;
+                color: root.ink;
+                lit: root.lit && root.presses;
+            }
+            if root.under != "": Small {
+                text: root.under;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// How many, at the end of a row. `main` asks for attention.
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <bool> main;
+    height: Tokens.list-badge;
+    width: max(Tokens.list-badge, ceil(words.preferred-width / 1px) * 1px + 12px);
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: self.height / 2;
+    background: root.main ? @linear-gradient(150deg, Colors.main-start 0%, Colors.main-end 100%) : Colors.chosen;
+    words := Words {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        strong: true;
+        font-size: Tokens.control-tiny-text;
+        color: root.main ? Colors.main-text : Colors.text;
+        horizontal-alignment: center;
+        overflow: clip;
+    }
+}
+
+export struct Choice {
+    icon: string,
+    text: string,
+    // Shown at the end, like how many.
+    note: string,
+    // Makes this a name over a group instead.
+    heading: bool,
+}
+
+// One from a list, like a sidebar. The chosen row fades in, the last one fades out.
+export component Picks inherits Rectangle {
+    in property <string> name;
+    in property <[Choice]> items;
+    in-out property <int> current;
+    callback picked(index: int);
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.list;
+    accessible-label: root.name;
+    forward-focus: keys;
+    function go(way: int) {
+        if root.current + way >= 0 && root.current + way < root.items.length {
+            if !root.items[root.current + way].heading {
+                root.current += way;
+                root.picked(root.current);
+            } else if root.current + 2 * way >= 0 && root.current + 2 * way < root.items.length {
+                root.current += 2 * way;
+                root.picked(root.current);
+            }
+        }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.UpArrow {
+                root.go(-1);
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.go(1);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    VerticalLayout {
+        alignment: start;
+        spacing: Tokens.settings-sidebar-gap;
+        for item[i] in root.items: Rectangle {
+            height: item.heading ? Tokens.settings-heading-height : Tokens.list-row-height;
+            if item.heading: Heading {
+                x: Tokens.settings-sidebar-inset;
+                width: parent.width - 2 * self.x;
+                text: item.text;
+            }
+            if !item.heading: touch := TouchArea {
+                private property <bool> chosen: i == root.current;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: item.text;
+                accessible-item-index: i;
+                accessible-item-selectable: true;
+                accessible-item-selected: self.chosen;
+                accessible-action-default => {
+                    self.clicked();
+                }
+                clicked => {
+                    if root.current != i {
+                        root.current = i;
+                        root.picked(i);
+                    }
+                    keys.focus();
+                }
+                Ring {
+                    width: 100%;
+                    height: 100%;
+                    radius: Tokens.radius-row;
+                    shown: touch.chosen && keys.has-focus && Theme.keyboard;
+                }
+                Rectangle {
+                    border-radius: Tokens.radius-row;
+                    background: Colors.chosen;
+                    opacity: touch.chosen ? 1 : 0;
+                    animate opacity {
+                        duration: touch.chosen ? Tokens.motion-hover-in : Tokens.motion-hover-out;
+                        easing: Tokens.motion-glide;
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: Tokens.settings-sidebar-inset;
+                    padding-right: Tokens.settings-sidebar-inset;
+                    spacing: Tokens.menu-row-icon-gap;
+                    if item.icon != "": Middle {
+                        Icon {
+                            name: item.icon;
+                            ink: touch.chosen ? Colors.accent : Colors.text;
+                            lit: touch.has-hover;
+                            pressed: touch.pressed;
+                        }
+                    }
+                    Words {
+                        text: item.text;
+                        strong: touch.chosen;
+                        lit: touch.has-hover;
+                        horizontal-stretch: 1;
+                    }
+                    if item.note != "": Middle {
+                        Badge {
+                            text: item.note;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A row that opens to show more under it.
+export component Unfold inherits VerticalLayout {
+    in property <string> icon;
+    in property <string> text;
+    in-out property <bool> open;
+    in property <length> row-height: Tokens.settings-row-height;
+    private property <float> shown: root.open ? 1 : 0;
+    animate shown {
+        duration: Theme.move;
+        easing: Tokens.motion-glide;
+    }
+    ListRow {
+        height: root.row-height;
+        icon: root.icon;
+        text: root.text;
+        presses: true;
+        accessible-expandable: true;
+        accessible-expanded: root.open;
+        clicked => {
+            root.open = !root.open;
+        }
+        Rectangle {
+            width: Tokens.button-icon;
+            height: Tokens.button-icon;
+            Icon {
+                size: Tokens.button-icon;
+                name: "chevron-right";
+                opacity: 1 - root.shown;
+            }
+            Icon {
+                size: Tokens.button-icon;
+                name: "chevron-down";
+                opacity: root.shown;
+            }
+        }
+    }
+    Rectangle {
+        height: root.shown * inside.preferred-height;
+        clip: true;
+        visible: root.shown > 0;
+        inside := VerticalLayout {
+            y: 0px;
+            height: self.preferred-height;
+            @children
+        }
+    }
+}
+
+export struct SortItem {
+    icon: string,
+    text: string,
+}
+
+// Rows to put in order by their handle, or with Alt and the arrows. The app moves the item in its
+// list when `moved` says so.
+export component Sortable inherits Rectangle {
+    in property <[SortItem]> items;
+    in property <length> row-height: Tokens.settings-row-height;
+    callback moved(from: int, to: int);
+    private property <int> dragged: -1;
+    private property <length> by;
+    private property <int> to: clamp(root.dragged + round(root.by / root.row-height), 0, root.items.length - 1);
+    height: root.items.length * root.row-height;
+    vertical-stretch: 0;
+    for item[i] in root.items: row := Rectangle {
+        private property <bool> held: i == root.dragged;
+        // The others make room for the one being dragged.
+        private property <int> shift: root.dragged < 0 || self.held ? 0 : i > root.dragged && i <= root.to ? -1 : i < root.dragged && i >= root.to ? 1 : 0;
+        private property <length> aside: self.shift * root.row-height;
+        animate aside {
+            duration: root.dragged < 0 ? 0ms : Theme.move;
+            easing: Tokens.motion-glide;
+        }
+        x: 0px;
+        y: i * root.row-height + (self.held ? root.by : self.aside);
+        width: 100%;
+        height: root.row-height;
+        z: self.held ? 1 : 0;
+        if row.held: Slab {
+            x: 3px;
+            y: 3px;
+            width: parent.width - 6px;
+            height: parent.height - 6px;
+            radius: Tokens.radius-row;
+        }
+        HorizontalLayout {
+            padding-left: Tokens.menu-inset;
+            padding-right: Tokens.menu-inset;
+            spacing: Tokens.menu-row-icon-gap;
+            if item.icon != "": Middle {
+                Icon {
+                    name: item.icon;
+                }
+            }
+            Words {
+                text: item.text;
+                horizontal-stretch: 1;
+            }
+            Middle {
+                grip := Rectangle {
+                    width: Tokens.button-icon;
+                    height: Tokens.button-icon;
+                    accessible-role: AccessibleRole.button;
+                    accessible-label: "Move " + item.text;
+                    focus := FocusScope {
+                        focus-on-click: false;
+                        key-pressed(event) => {
+                            if event.text == Key.UpArrow && i > 0 {
+                                root.moved(i, i - 1);
+                                return accept;
+                            }
+                            if event.text == Key.DownArrow && i < root.items.length - 1 {
+                                root.moved(i, i + 1);
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    Icon {
+                        name: "menu";
+                        size: Tokens.button-icon;
+                        lit: touch.has-hover || row.held || (focus.has-focus && Theme.keyboard);
+                    }
+                    touch := TouchArea {
+                        x: -9px;
+                        y: -9px;
+                        width: parent.width + 18px;
+                        height: parent.height + 18px;
+                        mouse-cursor: MouseCursor.grab;
+                        moved => {
+                            root.dragged = i;
+                            root.by = clamp(root.by + self.mouse-y - self.pressed-y, -1 * i * root.row-height, (root.items.length - 1 - i) * root.row-height);
+                        }
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                                if root.dragged >= 0 && root.to != root.dragged {
+                                    root.moved(root.dragged, root.to);
+                                }
+                                root.dragged = -1;
+                                root.by = 0px;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ScrollBar inherits Rectangle {
+    in property <length> all;
+    in property <length> seen;
+    in-out property <length> at;
+    private property <length> ends: 6px;
+    private property <length> track: root.height - 2 * root.ends;
+    private property <length> size: max(Tokens.scroll-shortest, root.track * root.seen / max(root.all, 1px));
+    private property <length> far: max(root.all - root.seen, 1px);
+    private property <bool> moving;
+    width: Tokens.scroll-width + 2 * Tokens.scroll-inset;
+    visible: root.all > root.seen + 1px;
+    opacity: root.moving || touch.has-hover || touch.pressed ? 1 : 0;
+    animate opacity {
+        duration: Tokens.motion-hover-out;
+        easing: Tokens.motion-glide;
+    }
+    changed at => {
+        root.moving = true;
+        stay.restart();
+    }
+    stay := Timer {
+        interval: Tokens.scroll-stay;
+        running: root.moving;
+        triggered => {
+            root.moving = false;
+        }
+    }
+    Rectangle {
+        x: Tokens.scroll-inset;
+        y: root.ends + (root.track - root.size) * clamp(-1 * root.at / root.far, 0, 1);
+        width: Tokens.scroll-width;
+        height: root.size;
+        border-radius: self.width / 2;
+        background: Colors.scroll-thumb;
+        touch := TouchArea {
+            x: -1 * Tokens.scroll-inset;
+            width: root.width;
+            moved => {
+                root.at = clamp(root.at - (self.mouse-y - self.pressed-y) * (root.far / max(root.track - root.size, 1px)), -1 * root.far, 0px);
+            }
+        }
+    }
+}
+
+// Anything that scrolls, with our thin scroll bar. It shows while you scroll, then goes.
+export component Scroller inherits Rectangle {
+    in property <length> content-height;
+    in-out property <length> at <=> flick.content-y;
+    out property <length> seen: flick.height;
+    clip: true;
+    public function show(y: length, height: length) {
+        flick.content-y = clamp(flick.content-y, root.height - y - height, -1 * y);
+    }
+    flick := Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: self.width;
+        content-height: max(self.height, root.content-height);
+        interactive: false;
+        @children
+    }
+    ScrollBar {
+        x: root.width - self.width;
+        height: 100%;
+        all: root.content-height;
+        seen: root.height;
+        at <=> flick.content-y;
+    }
+}
+
+// Something with thousands of things. Only the ones you can see exist: make `slots` of them, give
+// each `index(slot)`, and put it at `place-x` and `place-y`. Hide those at `total` and after.
+export component LongList inherits Scroller {
+    in property <int> total;
+    in property <length> each-height: Tokens.list-row-height;
+    // With a width, things sit next to each other and share the room.
+    in property <length> each-width: 0px;
+    in property <length> pad: 0px;
+    out property <int> across: root.each-width > 0px ? max(1, floor((root.width - 2 * root.pad) / root.each-width)) : 1;
+    out property <length> cell-width: (root.width - 2 * root.pad) / root.across;
+    out property <int> slots: min(root.total, (ceil(root.height / root.each-height) + 2) * root.across);
+    private property <int> first-row: max(0, floor((-1 * root.at - root.pad) / root.each-height));
+    private property <int> first: root.first-row * root.across;
+    content-height: ceil(root.total / root.across) * root.each-height + 2 * root.pad;
+    // Each slot keeps its thing for as long as that can be seen, so little changes while scrolling.
+    public pure function index(slot: int) -> int {
+        return root.slots > 0 ? root.first + Math.mod(slot - Math.mod(root.first, root.slots) + root.slots, root.slots) : 0;
+    }
+    public pure function place-x(index: int) -> length {
+        return root.pad + Math.mod(index, root.across) * root.cell-width;
+    }
+    public pure function place-y(index: int) -> length {
+        return root.pad + floor(index / root.across) * root.each-height;
+    }
+    public function reveal(index: int) {
+        root.show(root.place-y(index) - root.pad, root.each-height + 2 * root.pad);
+    }
+}
+
+// A person or an app without a picture: the first letters of its name.
+export component Avatar inherits Rectangle {
+    in property <string> name;
+    in property <length> size: Tokens.list-avatar;
+    width: root.size;
+    height: root.size;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    Slab {
+        width: 100%;
+        height: 100%;
+        main: true;
+    }
+    Words {
+        width: 100%;
+        height: 100%;
+        text: Art.initials(root.name);
+        strong: true;
+        font-size: round(root.size * 0.37 / 1px) * 1px;
+        color: Colors.main-text;
+        horizontal-alignment: center;
+        overflow: clip;
+    }
+}
+
+export struct Fact {
+    name: string,
+    value: string,
+}
+
+// Names and what they are, for a details panel.
+export component Facts inherits VerticalLayout {
+    in property <[Fact]> facts;
+    spacing: 9px;
+    alignment: center;
+    for fact in root.facts: HorizontalLayout {
+        spacing: 18px;
+        Words {
+            text: fact.name;
+            quiet: true;
+            horizontal-stretch: 0;
+            overflow: clip;
+        }
+        Words {
+            text: fact.value;
+            horizontal-alignment: right;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+export struct Column {
+    name: string,
+    // How much of the width it gets, next to the others.
+    share: float,
+    // Numbers sit at the end.
+    end: bool,
+}
+
+export struct TableRow {
+    cells: [string],
+}
+
+// Several facts per row; a click on a heading sorts. The app sorts its list when `sorted` says so.
+export component Table inherits Rectangle {
+    in property <[Column]> columns;
+    in property <[TableRow]> rows;
+    in property <float> shares: 4;
+    in-out property <int> current: -1;
+    in-out property <int> sort-by;
+    in-out property <bool> down;
+    callback sorted(column: int, down: bool);
+    callback picked(index: int);
+    height: 39px + root.rows.length * (Tokens.list-row-height + Tokens.settings-sidebar-gap) - Tokens.settings-sidebar-gap;
+    vertical-stretch: 0;
+    private property <length> inset: 18px;
+    private property <length> gap: 12px;
+    private property <length> share: (root.width - 2 * root.inset - (root.columns.length - 1) * root.gap) / root.shares;
+    accessible-role: AccessibleRole.table;
+    forward-focus: keys;
+    function pick(index: int) {
+        root.current = index;
+        root.picked(index);
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.UpArrow {
+                root.pick(max(root.current - 1, 0));
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.pick(min(root.current + 1, root.rows.length - 1));
+                return accept;
+            }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        x: root.inset;
+        y: 0px;
+        width: root.width - 2 * self.x;
+        height: 33px;
+        spacing: root.gap;
+        for column[i] in root.columns: head := Press {
+            width: column.share * root.share;
+            private property <bool> on: i == root.sort-by;
+            accessible-role: AccessibleRole.button;
+            accessible-label: "Sort by " + column.name;
+            clicked => {
+                root.down = i == root.sort-by ? !root.down : false;
+                root.sort-by = i;
+                root.sorted(i, root.down);
+            }
+            HorizontalLayout {
+                alignment: column.end ? end : start;
+                spacing: 5px;
+                Words {
+                    text: column.name;
+                    strong: true;
+                    font-size: Tokens.font-small;
+                    color: head.on ? Colors.text : Colors.secondary-text;
+                    lit: head.lit;
+                    overflow: clip;
+                }
+                if head.on: Middle {
+                    Icon {
+                        name: root.down ? "chevron-down" : "chevron-up";
+                        size: Tokens.button-arrow;
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        x: 6px;
+        y: 33px;
+        width: root.width - 12px;
+        height: 1px;
+        background: Colors.line;
+    }
+    for row[i] in root.rows: touch := TouchArea {
+        x: 6px;
+        y: 39px + i * (Tokens.list-row-height + Tokens.settings-sidebar-gap);
+        width: root.width - 12px;
+        height: Tokens.list-row-height;
+        private property <bool> chosen: i == root.current;
+        accessible-role: AccessibleRole.list-item;
+        accessible-label: row.cells[0];
+        clicked => {
+            root.pick(i);
+            keys.focus();
+        }
+        Ring {
+            width: 100%;
+            height: 100%;
+            radius: Tokens.radius-row;
+            shown: touch.chosen && keys.has-focus && Theme.keyboard;
+        }
+        Rectangle {
+            border-radius: Tokens.radius-row;
+            background: Colors.chosen;
+            opacity: touch.chosen ? 1 : 0;
+            animate opacity {
+                duration: touch.chosen ? Tokens.motion-hover-in : Tokens.motion-hover-out;
+                easing: Tokens.motion-glide;
+            }
+        }
+        HorizontalLayout {
+            padding-left: root.inset - 6px;
+            padding-right: root.inset - 6px;
+            spacing: root.gap;
+            for cell[c] in row.cells: Words {
+                width: root.columns[c].share * root.share;
+                text: cell;
+                quiet: c > 0;
+                lit: touch.has-hover && c == 0;
+                horizontal-alignment: root.columns[c].end ? right : left;
+            }
+        }
+    }
+}
+
+export struct TreeItem {
+    icon: string,
+    text: string,
+    // How deep it sits: 0 for the first ones.
+    depth: int,
+    folder: bool,
+    open: bool,
+}
+
+// Things inside things. The app gives the rows that can be seen, and adds or removes some when
+// `turned` says that a folder opens or closes. Right opens, Left closes.
+export component Tree inherits LongList {
+    in property <[TreeItem]> items;
+    in-out property <int> current: -1;
+    callback turned(index: int, open: bool);
+    callback picked(index: int);
+    total: root.items.length;
+    each-height: Tokens.list-row-height + Tokens.settings-sidebar-gap;
+    accessible-role: AccessibleRole.list;
+    forward-focus: keys;
+    function pick(index: int) {
+        root.current = index;
+        root.reveal(index);
+        root.picked(index);
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.UpArrow {
+                root.pick(max(root.current - 1, 0));
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.pick(min(root.current + 1, root.items.length - 1));
+                return accept;
+            }
+            if (event.text == Key.RightArrow || event.text == Key.LeftArrow) && root.current >= 0 && root.items[root.current].folder {
+                if root.items[root.current].open != (event.text == Key.RightArrow) {
+                    root.turned(root.current, event.text == Key.RightArrow);
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    for slot in root.slots: touch := TouchArea {
+        private property <int> i: root.index(slot);
+        private property <TreeItem> item: root.items[self.i];
+        private property <bool> chosen: self.i == root.current;
+        private property <length> indent: 6px + self.item.depth * 18px;
+        y: root.place-y(self.i);
+        width: root.width;
+        height: Tokens.list-row-height;
+        visible: self.i < root.total;
+        accessible-role: AccessibleRole.list-item;
+        accessible-label: self.item.text;
+        accessible-expandable: self.item.folder;
+        accessible-expanded: self.item.open;
+        clicked => {
+            keys.focus();
+            if self.item.folder && self.mouse-x < self.indent + 20px {
+                root.turned(self.i, !self.item.open);
+            } else {
+                root.pick(self.i);
+            }
+        }
+        double-clicked => {
+            if self.item.folder && self.mouse-x >= self.indent + 20px {
+                root.turned(self.i, !self.item.open);
+            }
+        }
+        Rectangle {
+            border-radius: Tokens.radius-row;
+            background: Colors.chosen;
+            opacity: touch.chosen ? 1 : 0;
+            animate opacity {
+                duration: touch.chosen ? Tokens.motion-hover-in : Tokens.motion-hover-out;
+                easing: Tokens.motion-glide;
+            }
+        }
+        if touch.item.folder: Icon {
+            x: touch.indent;
+            y: (parent.height - self.height) / 2;
+            name: touch.item.open ? "chevron-down" : "chevron-right";
+            size: Tokens.button-icon;
+            ink: Colors.secondary-text;
+            lit: touch.has-hover && touch.mouse-x < touch.indent + 20px;
+        }
+        Icon {
+            x: touch.indent + Tokens.button-icon + 7px;
+            y: (parent.height - self.height) / 2;
+            name: touch.item.icon != "" ? touch.item.icon : touch.item.folder ? "folder" : "file";
+            ink: touch.chosen ? Colors.accent : Colors.text;
+            lit: touch.has-hover;
+        }
+        Words {
+            x: touch.indent + Tokens.button-icon + Tokens.bar-icon-size + 14px;
+            width: parent.width - self.x - 12px;
+            height: 100%;
+            text: touch.item.text;
+            strong: touch.chosen;
+            lit: touch.has-hover;
+        }
+    }
+}

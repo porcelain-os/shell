@@ -1,0 +1,46 @@
+page 11
+wait 200
+move 650 200
+wait 400
+shot graph
+page 1
+wait 200
+click 382 155
+wait 90
+shot toggling
+wait 400
+click 970 155
+wait 90
+shot segments
+wait 300
+click 990 303
+wait 400
+shot dropdown
+key Down
+key Down
+key Enter
+wait 400
+shot dropped
+click 805 648
+wait 200
+type k
+wait 200
+shot keys
+page 1
+wait 200
+click 790 613
+wait 200
+shot asking
+type k
+wait 200
+shot keys
+page 10
+wait 300
+click 1100 138
+wait 500
+shot filelist
+page 8
+wait 200
+scroll 700 600 2000
+wait 200
+shot end

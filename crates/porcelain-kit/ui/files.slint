@@ -1,0 +1,524 @@
+// Files and media.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme, Art } from "theme.slint";
+import { Glow, Ring, Groove, OverGlass, Crisp, Icon, Words, Small, Press, Middle } from "base.slint";
+import { IconButton, Button } from "buttons.slint";
+import { LongList } from "lists.slint";
+import { Incoming } from "loading.slint";
+import { Slider } from "sliders.slint";
+import { TickDot } from "choices.slint";
+
+export struct File {
+    name: string,
+    // Empty for a plain file or folder.
+    icon: string,
+    folder: bool,
+    // Its size, or how many are in it.
+    note: string,
+    chosen: bool,
+    // A small picture of what is in it, if there is one.
+    picture: image,
+    has-picture: bool,
+}
+
+// Files as pictures or as a list. The app keeps the list and which are chosen: it answers
+// `clicked`, `boxed` (a box was drawn around some) and `dropped` (the chosen ones onto a folder).
+export component Files inherits LongList {
+    in property <[File]> files;
+    in property <bool> as-list;
+    // How many are chosen, for the label while dragging.
+    in property <int> chosen;
+    in-out property <int> current: -1;
+    callback clicked(index: int, more: bool, range: bool);
+    callback opened(index: int);
+    callback boxed(from-x: int, to-x: int, from-y: int, to-y: int, more: bool);
+    callback nothing;
+    callback everything;
+    callback dropped(folder: int);
+    callback menu(index: int, x: length, y: length);
+    total: root.files.length;
+    pad: 12px;
+    each-width: root.as-list ? 0px : Tokens.file-width + 6px;
+    each-height: root.as-list ? Tokens.list-row-height : Tokens.file-height + 6px;
+    accessible-role: AccessibleRole.list;
+    accessible-label: "Files";
+    forward-focus: keys;
+
+    // While one is dragged: where the mouse is, and the folder under it.
+    private property <int> dragged: -1;
+    private property <length> drag-x;
+    private property <length> drag-y;
+    private property <int> target: -1;
+    pure function under(x: length, y: length) -> int {
+        return x < root.pad || x >= root.width - root.pad || y < root.pad ? -1
+            : floor((y - root.pad) / root.each-height) * root.across + floor((x - root.pad) / root.cell-width);
+    }
+    function go(way: int, range: bool) {
+        root.current = clamp(root.current < 0 ? 0 : root.current + way, 0, root.total - 1);
+        root.reveal(root.current);
+        root.clicked(root.current, false, range);
+    }
+
+    keys := FocusScope {
+        y: 0px;
+        width: 100%;
+        height: root.seen;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.UpArrow {
+                root.go(-1 * root.across, event.modifiers.shift);
+            } else if event.text == Key.DownArrow {
+                root.go(root.across, event.modifiers.shift);
+            } else if event.text == Key.LeftArrow && !root.as-list {
+                root.go(-1, event.modifiers.shift);
+            } else if event.text == Key.RightArrow && !root.as-list {
+                root.go(1, event.modifiers.shift);
+            } else if event.text == Key.Return && root.current >= 0 {
+                root.opened(root.current);
+            } else if event.text == Key.Escape {
+                root.nothing();
+            } else if event.text == "a" && event.modifiers.control {
+                root.everything();
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+    }
+    // Behind the files: a press here lets go of all, and a drag draws a box.
+    ground := TouchArea {
+        y: 0px;
+        width: root.width;
+        height: max(root.content-height, root.seen);
+        private property <bool> boxing;
+        private property <length> left: min(self.pressed-x, self.mouse-x);
+        private property <length> top: min(self.pressed-y, self.mouse-y);
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                keys.focus();
+                if !event.modifiers.control && !event.modifiers.meta {
+                    root.nothing();
+                }
+                if event.button == PointerEventButton.right {
+                    root.menu(-1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                self.boxing = false;
+            }
+        }
+        moved => {
+            self.boxing = true;
+            root.boxed(
+                max(0, floor((self.left - root.pad) / root.cell-width)),
+                min(root.across - 1, floor((max(self.pressed-x, self.mouse-x) - root.pad) / root.cell-width)),
+                max(0, floor((self.top - root.pad) / root.each-height)),
+                floor((max(self.pressed-y, self.mouse-y) - root.pad) / root.each-height),
+                false);
+        }
+    }
+    for slot in root.slots: touch := TouchArea {
+        private property <int> i: root.index(slot);
+        private property <File> file: root.files[self.i];
+        private property <string> picture-name: self.file.icon != "" ? self.file.icon : self.file.folder ? "folder" : "file";
+        private property <bool> was-chosen;
+        x: root.place-x(self.i) + (root.as-list ? 0px : 3px);
+        y: root.place-y(self.i) + (root.as-list ? 0px : 3px);
+        width: root.cell-width - (root.as-list ? 0px : 6px);
+        height: root.each-height - (root.as-list ? 0px : 6px);
+        visible: self.i < root.total;
+        accessible-role: AccessibleRole.list-item;
+        accessible-label: self.file.name;
+        accessible-description: self.file.note;
+        accessible-item-index: self.i;
+        accessible-item-selectable: true;
+        accessible-item-selected: self.file.chosen;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                keys.focus();
+                self.was-chosen = self.file.chosen;
+                root.current = self.i;
+                if !self.file.chosen || event.modifiers.control || event.modifiers.meta || event.modifiers.shift {
+                    root.clicked(self.i, event.modifiers.control || event.modifiers.meta, event.modifiers.shift);
+                }
+                if event.button == PointerEventButton.right {
+                    root.menu(self.i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            } else if event.kind == PointerEventKind.up {
+                if root.dragged >= 0 {
+                    if root.target >= 0 {
+                        root.dropped(root.target);
+                    }
+                    root.dragged = -1;
+                    root.target = -1;
+                } else if self.was-chosen && event.button == PointerEventButton.left && !event.modifiers.control && !event.modifiers.meta && !event.modifiers.shift {
+                    root.clicked(self.i, false, false);
+                }
+            } else if event.kind == PointerEventKind.cancel {
+                root.dragged = -1;
+                root.target = -1;
+            }
+        }
+        moved => {
+            if root.dragged >= 0 || abs((self.mouse-x - self.pressed-x) / 1px) + abs((self.mouse-y - self.pressed-y) / 1px) > 5 {
+                root.dragged = self.i;
+                root.drag-x = self.x + self.mouse-x;
+                root.drag-y = self.y + self.mouse-y;
+                root.target = root.under(root.drag-x, root.drag-y);
+                if root.target < 0 || root.target >= root.total || !root.files[root.target].folder || root.files[root.target].chosen {
+                    root.target = -1;
+                }
+            }
+        }
+        double-clicked => {
+            root.opened(self.i);
+        }
+        Glow {
+            width: 100%;
+            height: 100%;
+            radius: Tokens.radius-row;
+            lit: root.target == touch.i && root.target >= 0;
+        }
+        Rectangle {
+            border-radius: Tokens.radius-row;
+            background: touch.file.chosen ? Colors.selection : transparent;
+        }
+        Ring {
+            width: 100%;
+            height: 100%;
+            radius: Tokens.radius-row;
+            shown: touch.i == root.current && keys.has-focus && Theme.keyboard;
+        }
+        if !root.as-list: Rectangle {
+            if !touch.file.has-picture: Icon {
+                x: (parent.width - self.width) / 2;
+                y: 12px;
+                name: touch.picture-name;
+                size: Tokens.file-picture;
+                lit: touch.has-hover;
+                pressed: touch.pressed;
+            }
+            if touch.file.has-picture: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 9px;
+                width: 54px;
+                height: 42px;
+                border-radius: Tokens.radius-tile;
+                clip: true;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: touch.file.picture;
+                    image-fit: cover;
+                }
+            }
+            Small {
+                x: 6px;
+                y: 12px + Tokens.file-picture + 9px;
+                width: parent.width - 12px;
+                height: 18px;
+                text: touch.file.name;
+                quiet: false;
+                lit: touch.has-hover;
+                horizontal-alignment: center;
+            }
+        }
+        if root.as-list: HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: Tokens.menu-row-icon-gap;
+            Middle {
+                Icon {
+                    name: touch.picture-name;
+                    lit: touch.has-hover;
+                    pressed: touch.pressed;
+                }
+            }
+            Words {
+                text: touch.file.name;
+                lit: touch.has-hover;
+                horizontal-stretch: 1;
+            }
+            Small {
+                text: touch.file.note;
+                overflow: clip;
+            }
+        }
+    }
+    if ground.boxing: Rectangle {
+        x: ground.left;
+        y: ground.top;
+        width: abs((ground.mouse-x - ground.pressed-x) / 1px) * 1px;
+        height: abs((ground.mouse-y - ground.pressed-y) / 1px) * 1px;
+        border-radius: Tokens.radius-tile;
+        background: Colors.selection;
+    }
+    if root.dragged >= 0: Rectangle {
+        x: root.drag-x + 12px;
+        y: root.drag-y + 12px;
+        width: ceil(label.preferred-width / 1px) * 1px + 24px;
+        height: Tokens.dock-label-height;
+        border-radius: self.height / 2;
+        background: Colors.solid;
+        border-width: 1px;
+        border-color: Colors.line;
+        label := Small {
+            width: 100%;
+            height: 100%;
+            text: root.chosen > 1 ? root.chosen + " items" : root.files[root.dragged].name;
+            quiet: false;
+            horizontal-alignment: center;
+            overflow: clip;
+        }
+    }
+}
+
+// A place to drop files. It glows when something is held over it.
+export component DropZone inherits Rectangle {
+    in property <string> icon: "upload";
+    in property <string> text;
+    in property <string> action;
+    in property <bool> over;
+    callback acted;
+    min-height: Tokens.file-drop-height;
+    Glow {
+        width: 100%;
+        height: 100%;
+        radius: Tokens.radius-row;
+        lit: root.over;
+    }
+    Crisp {
+        source: Art.dashes(root.width, root.height, Tokens.radius-row, 1px / 1phx);
+        tint: root.over ? Colors.accent : Colors.secondary-text;
+        opacity: root.over ? 1 : 0.5;
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 9px;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                size: Tokens.dock-tile-icon;
+                ink: Colors.secondary-text;
+            }
+        }
+        Words {
+            text: root.text;
+            quiet: true;
+            horizontal-alignment: center;
+        }
+        if root.action != "": HorizontalLayout {
+            alignment: center;
+            Button {
+                text: root.action;
+                clicked => {
+                    root.acted();
+                }
+            }
+        }
+    }
+}
+
+// Something being copied or downloaded, that can be paused or stopped.
+export component Transfer inherits HorizontalLayout {
+    in property <string> icon: "file";
+    in property <string> name;
+    in property <string> under;
+    in property <float> value;
+    in-out property <bool> paused;
+    callback pause-changed(paused: bool);
+    callback stopped;
+    spacing: 12px;
+    Middle {
+        Icon {
+            name: root.icon;
+            size: Tokens.dock-tile-icon;
+            ink: Colors.secondary-text;
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Words {
+            text: root.name;
+        }
+        Incoming {
+            value: root.value;
+            paused: root.paused;
+        }
+        Small {
+            text: root.under;
+        }
+    }
+    Middle {
+        HorizontalLayout {
+            spacing: 0px;
+            IconButton {
+                icon: root.paused ? "play" : "pause";
+                name: root.paused ? "Go on" : "Pause";
+                size: Tokens.button-icon;
+                clicked => {
+                    root.paused = !root.paused;
+                    root.pause-changed(root.paused);
+                }
+            }
+            IconButton {
+                icon: "x";
+                name: "Stop";
+                size: Tokens.button-icon;
+                clicked => {
+                    root.stopped();
+                }
+            }
+        }
+    }
+}
+
+// A photo that can be chosen.
+export component Photo inherits Press {
+    in property <string> name;
+    in property <image> source;
+    in-out property <bool> on;
+    callback toggled(on: bool);
+    min-width: Tokens.file-photo;
+    height: self.width * 0.75;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    clicked => {
+        root.on = !root.on;
+        root.toggled(root.on);
+    }
+    private property <length> give: root.on ? 2px : 0px;
+    animate give {
+        duration: Theme.slide;
+        easing: Tokens.motion-glide;
+    }
+    Ring {
+        width: 100%;
+        height: 100%;
+        radius: Tokens.radius-row;
+        shown: root.focused;
+    }
+    Rectangle {
+        x: root.give;
+        y: root.give;
+        width: parent.width - 2 * root.give;
+        height: parent.height - 2 * root.give;
+        border-radius: Tokens.radius-row;
+        clip: true;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.source;
+            image-fit: cover;
+        }
+        Rectangle {
+            border-radius: Tokens.radius-row;
+            border-width: 1px;
+            border-color: Colors.line;
+        }
+    }
+    TickDot {
+        x: parent.width - self.width - 6px;
+        y: parent.height - self.height - 6px;
+        on: root.on;
+    }
+}
+
+// Music or a video. The app moves `at` while it plays.
+export component Player inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> by;
+    in property <string> icon: "music";
+    // In seconds.
+    in property <float> long: 1;
+    in-out property <float> at;
+    in-out property <bool> playing;
+    callback play-changed(playing: bool);
+    callback jumped(at: float);
+    callback back;
+    callback next;
+    spacing: 15px;
+    Middle {
+        Rectangle {
+            width: 66px;
+            height: 66px;
+            Groove {
+                width: 100%;
+                height: 100%;
+                radius: Tokens.radius-row;
+            }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: root.icon;
+                size: Tokens.dock-tile-icon;
+                ink: Colors.secondary-text;
+            }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        HorizontalLayout {
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Words {
+                    text: root.title;
+                    strong: true;
+                }
+                Small {
+                    text: root.by;
+                }
+            }
+            IconButton {
+                icon: "skip-back";
+                name: "From the start";
+                clicked => {
+                    root.back();
+                }
+            }
+            IconButton {
+                icon: root.playing ? "pause" : "play";
+                name: root.playing ? "Pause" : "Play";
+                size: 20px;
+                clicked => {
+                    root.playing = !root.playing;
+                    root.play-changed(root.playing);
+                }
+            }
+            IconButton {
+                icon: "skip-forward";
+                name: "Next";
+                clicked => {
+                    root.next();
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Small {
+                text: Art.clock(root.at);
+                overflow: clip;
+            }
+            Slider {
+                name: "Position";
+                horizontal-stretch: 1;
+                value: root.at / root.long;
+                changed-to(value) => {
+                    root.at = value * root.long;
+                    root.jumped(root.at);
+                }
+            }
+            Small {
+                text: Art.clock(root.long);
+                overflow: clip;
+            }
+        }
+    }
+}

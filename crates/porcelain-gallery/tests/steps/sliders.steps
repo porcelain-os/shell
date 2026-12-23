@@ -1,0 +1,31 @@
+page 3
+wait 200
+press 414 145
+move 380 145
+wait 100
+move 340 145
+wait 60
+shot sliding
+release
+click 600 265
+wait 100
+page 4
+wait 700
+shot loading1
+wait 233
+shot loading2
+move 900 500
+click 980 446
+wait 700
+shot loading3
+page 12
+wait 300
+click 340 120
+type fol
+wait 300
+shot icons
+page 10
+wait 200
+click 1090 140
+wait 500
+shot filelist

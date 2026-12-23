@@ -1,0 +1,15 @@
+[package]
+name = "porcelain-kit"
+description = "Porcelain's design kit: every element of the interface, ready to use in Slint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# Slint needs a newer Rust than the rest of the shell.
+rust-version = "1.95"
+
+[dependencies]
+porcelain-theme.workspace = true
+kurbo.workspace = true
+slint = { workspace = true, default-features = false, features = ["std", "compat-1-2"] }
+tiny-skia.workspace = true
