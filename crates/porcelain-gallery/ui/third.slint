@@ -135,7 +135,7 @@ export component FilesPage inherits Page {
                     at: 48;
                     back => { self.at = 0; }
                     next => { self.at = 0; }
-                    Timer { interval: 1s; running: player.playing; triggered => { player.at = min(player.at + 1, player.long); if player.at >= player.long { player.playing = false; } } }
+                    Timer { interval: 1s; running: player.playing; triggered => { player.at = min(player.at + 1, player.long); if player.at >= player.long { player.playing = false; } } } // not a design value
                 }
             }
             Cell {

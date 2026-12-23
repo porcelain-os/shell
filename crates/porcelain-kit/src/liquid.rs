@@ -5,7 +5,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use porcelain_theme::{button, line, loading, workspaces};
+use porcelain_theme::{button, line, loading, pages as pages_tokens, workspaces};
 use slint::{Image, Model, ModelExt, ModelRc};
 
 use crate::art::{Mask, cover};
@@ -76,7 +76,7 @@ pub fn dots(time: f32, scale: f32) -> Image {
 }
 
 /// The grid the big loaders are designed on.
-const GRID: f32 = 48.;
+const GRID: f32 = 48.; // not a design value: they are drawn at any size
 
 fn loader_drops(kind: i32, t: f32) -> (Vec<Drop>, f32) {
     let ball = |x, y, r| Drop::ball(x, y, r);
@@ -193,8 +193,8 @@ fn tracked(list: &ModelRc<f32>) -> impl Iterator<Item = f32> + '_ {
 }
 
 /// How tall the page dots' picture is, and where the first dot starts.
-pub const PAGES_HEIGHT: f32 = 24.;
-const PAGES_LEFT: f32 = 4.;
+pub const PAGES_HEIGHT: f32 = pages_tokens::HEIGHT as f32;
+const PAGES_LEFT: f32 = pages_tokens::START as f32;
 
 /// The dots for pages or desktops. `wide` says for each how much of the pill's width it holds
 /// open (0 or 1, or between while it moves), `there` how far it has grown in, and `bud` how far

@@ -103,7 +103,7 @@ component Person inherits Rectangle {
 component Getting inherits WorkButton {
     text: "Get";
     clicked => { self.working = true; }
-    Timer { interval: 1800ms; running: root.working; triggered => { root.working = false; } }
+    Timer { interval: 1800ms; running: root.working; triggered => { root.working = false; } } // not a design value
 }
 
 export component Lists inherits Page {

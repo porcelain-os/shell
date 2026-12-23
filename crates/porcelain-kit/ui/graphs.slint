@@ -8,8 +8,8 @@ export component Meter inherits Rectangle {
     in property <string> name;
     // 0 to 1.
     in property <float> value;
-    width: 84px;
-    height: 84px;
+    width: Tokens.graph-ring + 2 * Tokens.space-tight;
+    height: Tokens.graph-ring + 2 * Tokens.space-tight;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.progress-indicator;
@@ -61,8 +61,8 @@ export component Graph inherits Rectangle {
     // What to say about one of them, like "62%" and "3 min ago".
     pure callback say(index: int) -> string;
     pure callback say-when(index: int) -> string;
-    height: Tokens.graph-height + 24px;
-    min-width: 120px;
+    height: Tokens.graph-height + Tokens.space-huge;
+    min-width: Tokens.graph-narrowest;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.image;
     accessible-label: root.name;
@@ -72,7 +72,7 @@ export component Graph inherits Rectangle {
     private property <length> dot-x: root.half + root.at / max(root.values.length - 1, 1) * (root.width - 2 * root.half);
     private property <length> dot-y: root.half + (1 - root.values[root.at]) * (root.tall - 2 * root.half);
     plot := Rectangle {
-        y: 18px;
+        y: Tokens.control-text-height;
         height: root.tall;
         for part in [0, 0.5, 1]: Rectangle {
             y: round((root.tall - 1px) * part / 1px) * 1px;
@@ -103,14 +103,14 @@ export component Graph inherits Rectangle {
             Rectangle {
                 x: root.dot-x - self.width / 2;
                 y: root.dot-y - self.height / 2;
-                width: 12px;
-                height: 12px;
-                border-radius: 6px;
+                width: Tokens.graph-dot;
+                height: Tokens.graph-dot;
+                border-radius: self.height / 2;
                 background: Colors.solid;
                 Rectangle {
-                    width: 8px;
-                    height: 8px;
-                    border-radius: 4px;
+                    width: Tokens.graph-dot-middle;
+                    height: Tokens.graph-dot-middle;
+                    border-radius: self.height / 2;
                     background: Colors.accent;
                 }
             }
@@ -118,10 +118,10 @@ export component Graph inherits Rectangle {
     }
     if touch.has-hover: words := HorizontalLayout {
         x: clamp(root.dot-x - self.preferred-width / 2, 0px, root.width - self.preferred-width);
-        y: -2px;
-        height: 18px;
+        y: -1 * Tokens.space-hair;
+        height: Tokens.control-text-height;
         width: self.preferred-width;
-        spacing: 4px;
+        spacing: 2 * Tokens.space-hair;
         Small {
             text: root.say(root.at);
             strong: true;
@@ -146,16 +146,16 @@ export struct Bar {
 export component Bars inherits HorizontalLayout {
     in property <[Bar]> bars;
     in property <float> top: 1;
-    spacing: 6px;
+    spacing: Tokens.space-small;
     vertical-stretch: 0;
     for bar in root.bars: touch := TouchArea {
-        height: Tokens.graph-height + 2 * 24px;
+        height: Tokens.graph-height + 2 * Tokens.space-huge;
         horizontal-stretch: 1;
         accessible-role: AccessibleRole.image;
         accessible-label: bar.name + ": " + bar.text;
         VerticalLayout {
             alignment: end;
-            spacing: 6px;
+            spacing: Tokens.space-small;
             Small {
                 text: bar.text;
                 quiet: false;
@@ -169,8 +169,8 @@ export component Bars inherits HorizontalLayout {
                 height: Tokens.graph-height * bar.value / root.top;
                 Rectangle {
                     width: min(parent.width, Tokens.graph-bar-width);
-                    border-top-left-radius: 4px;
-                    border-top-right-radius: 4px;
+                    border-top-left-radius: Tokens.graph-bar-radius;
+                    border-top-right-radius: Tokens.graph-bar-radius;
                     background: Colors.ink;
                 }
             }
@@ -191,7 +191,7 @@ export component Parts inherits VerticalLayout {
     in property <float> free;
     in property <string> free-text;
     private property <[float]> strength: [0.88, 0.62, 0.40, 0.24];
-    spacing: 12px;
+    spacing: Tokens.space-medium;
     vertical-stretch: 0;
     bar := Rectangle {
         height: Tokens.graph-parts-height;
@@ -201,9 +201,9 @@ export component Parts inherits VerticalLayout {
             // With a place of its own it doesn't ask for more width than the bar has.
             x: 0px;
             width: bar.width;
-            spacing: 2px;
+            spacing: Tokens.space-hair;
             for part[i] in root.parts: Rectangle {
-                width: max(3px, (bar.width - root.parts.length * 2px) * part.value / root.whole);
+                width: max(Tokens.space-tight, (bar.width - root.parts.length * Tokens.space-hair) * part.value / root.whole);
                 background: Colors.accent.with-alpha(root.strength[i] * Colors.accent.alpha / 255);
                 accessible-role: AccessibleRole.image;
                 accessible-label: part.name + ": " + part.text;
@@ -216,14 +216,14 @@ export component Parts inherits VerticalLayout {
     }
     HorizontalLayout {
         alignment: start;
-        spacing: 18px;
+        spacing: Tokens.space-large;
         for part[i] in root.parts: HorizontalLayout {
-            spacing: 6px;
+            spacing: Tokens.space-small;
             Rectangle {
-                width: 8px;
+                width: Tokens.graph-key;
                 Rectangle {
-                    height: 8px;
-                    border-radius: 4px;
+                    height: Tokens.graph-key;
+                    border-radius: self.height / 2;
                     background: Colors.accent.with-alpha(root.strength[i] * Colors.accent.alpha / 255);
                 }
             }
@@ -236,12 +236,12 @@ export component Parts inherits VerticalLayout {
             }
         }
         HorizontalLayout {
-            spacing: 6px;
+            spacing: Tokens.space-small;
             Rectangle {
-                width: 8px;
+                width: Tokens.graph-key;
                 Rectangle {
-                    height: 8px;
-                    border-radius: 4px;
+                    height: Tokens.graph-key;
+                    border-radius: self.height / 2;
                     background: Colors.groove;
                 }
             }

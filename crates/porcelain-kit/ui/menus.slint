@@ -98,7 +98,7 @@ export global Suggestions {
 // Fades in while it moves a little into its place, and out again.
 export component Opening inherits Rectangle {
     in property <bool> open;
-    in property <length> from: 6px;
+    in property <length> from: Tokens.space-small;
     out property <float> shown: root.open ? 1 : 0;
     animate shown {
         duration: root.open ? Theme.open : Theme.close;
@@ -170,7 +170,7 @@ component MenuRow inherits Rectangle {
 // What opens over everything: the menu, its inner menu, a drop-down list, suggestions, a label.
 export component MenuLayer inherits Rectangle {
     private property <bool> listing: Menus.choices.length > 0;
-    private property <length> room: 6px;
+    private property <length> room: Tokens.space-small;
     // The row with the light on it, in the menu and in the inner one.
     private property <int> at: -1;
     private property <int> inner-at: -1;
@@ -286,7 +286,7 @@ export component MenuLayer inherits Rectangle {
     }
     // Resting on a row opens its inner menu, or closes the one that is open.
     Timer {
-        interval: root.inner >= 0 ? 220ms : 120ms;
+        interval: root.inner >= 0 ? Tokens.list-inner-switch : Tokens.list-inner-open;
         running: root.open && root.soon >= 0;
         triggered => {
             if Menus.items[root.soon].items.length > 0 {
@@ -301,7 +301,7 @@ export component MenuLayer inherits Rectangle {
     // ---- The menu
     menu := Opening {
         open: root.open && !root.listing;
-        width: max(180px, ceil(rows.preferred-width / 1px) * 1px);
+        width: max(Tokens.list-menu-narrowest, ceil(rows.preferred-width / 1px) * 1px);
         height: rows.preferred-height;
         private property <bool> upward: Menus.at-y + self.height > root.height - root.room;
         x: clamp(Menus.to-left ? Menus.at-x - self.width : Menus.at-x, root.room, root.width - self.width - root.room);
@@ -360,11 +360,11 @@ export component MenuLayer inherits Rectangle {
     // ---- The menu in the menu
     Opening {
         open: root.open && root.inner >= 0;
-        width: max(180px, ceil(inner-rows.preferred-width / 1px) * 1px);
+        width: max(Tokens.list-menu-narrowest, ceil(inner-rows.preferred-width / 1px) * 1px);
         height: inner-rows.preferred-height;
-        private property <bool> flips: menu.x + menu.width - 6px + self.width > root.width - root.room;
-        x: self.flips ? menu.x + 6px - self.width : menu.x + menu.width - 6px;
-        y: min(root.inner-y - 6px, root.height - self.height - root.room) - self.away;
+        private property <bool> flips: menu.x + menu.width - Tokens.space-small + self.width > root.width - root.room;
+        x: self.flips ? menu.x + Tokens.space-small - self.width : menu.x + menu.width - Tokens.space-small;
+        y: min(root.inner-y - Tokens.space-small, root.height - self.height - root.room) - self.away;
         OverGlass {
             width: 100%;
             height: 100%;
@@ -499,7 +499,7 @@ export component MenuLayer inherits Rectangle {
         height: Tokens.dock-label-height;
         private property <bool> above: Tips.top > root.height / 2;
         x: clamp(Tips.middle - self.width / 2, root.room, root.width - self.width - root.room);
-        y: self.above ? Tips.top - self.height - 6px : Tips.bottom + 6px;
+        y: self.above ? Tips.top - self.height - Tokens.space-small : Tips.bottom + Tokens.space-small;
         OverGlass {
             width: 100%;
             height: 100%;
@@ -567,9 +567,9 @@ export component Popover inherits Rectangle {
             open: root.open;
             width: root.inside-width;
             height: content.preferred-height;
-            private property <bool> upward: root.at-y + self.height > root.height - 6px;
-            x: clamp(root.at-x, 6px, root.width - self.width - 6px);
-            y: self.upward ? max(6px, root.up - self.height) + self.away : root.at-y - self.away;
+            private property <bool> upward: root.at-y + self.height > root.height - Tokens.space-small;
+            x: clamp(root.at-x, Tokens.space-small, root.width - self.width - Tokens.space-small);
+            y: self.upward ? max(Tokens.space-small, root.up - self.height) + self.away : root.at-y - self.away;
             OverGlass {
                 width: 100%;
                 height: 100%;

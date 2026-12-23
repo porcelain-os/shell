@@ -9,10 +9,10 @@ use tiny_skia::Pixmap;
 /// The side of a square, in pixels.
 const SQUARE: usize = 12;
 /// A square is off when it differs by more than this, out of 255.
-const OFF: f32 = 12.;
+const OFF: f32 = 12.; // not a design value
 /// How much of a picture may be off. The samples in the gallery sit a few pixels elsewhere than on
 /// the page; broken or missing elements are far more than this.
-const ALLOWED: f32 = 0.11;
+const ALLOWED: f32 = 0.11; // not a design value
 
 /// Says how each pair compares. True when all of them are close enough.
 pub fn run(want: &Path, got: &Path) -> bool {

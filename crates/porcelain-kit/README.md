@@ -15,15 +15,15 @@ fn main() { porcelain_kit_build::compile("ui/app.slint"); }
 
 ```slint
 // ui/app.slint
-import { PorcelainWindow, Art, Theme, Button, Field } from "@porcelain";
+import { PorcelainWindow, Art, Theme, Tokens, Button, Field } from "@porcelain";
 export { Art, Theme }
 
 export component App inherits PorcelainWindow {
     in-out property <string> name;
     callback save;
     VerticalLayout {
-        padding: 24px;
-        spacing: 12px;
+        padding: Tokens.space-huge;
+        spacing: Tokens.space-medium;
         Field { hint: "Name"; text <=> root.name; }
         Button { text: "Save"; main: true; clicked => { root.save(); } }
     }
@@ -75,7 +75,8 @@ What each one can be told is at its top in `ui/`, with a line about anything tha
 ## Rules
 
 - **No color, size or time of your own.** They are `Colors.*` and `Tokens.*`, made from the design
-  repo's `tokens.toml`. Something missing? Add it there.
+  repo's `tokens.toml`. Gaps are `Tokens.space-*`: tight 3, small 6, snug 9, medium 12, roomy 15,
+  large 18, huge 24. Something missing? Add it there. A test fails on numbers typed into a screen.
 - **One main button** on a screen or in a question. Its words say what happens: "Save", not "OK".
 - **Everything works with the keyboard.** The elements do; give `name` to those without words, for
   screen readers.

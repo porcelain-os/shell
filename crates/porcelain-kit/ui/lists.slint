@@ -25,7 +25,7 @@ export component ListRow inherits Press {
     }
     Ring {
         x: Tokens.settings-dropdown-padding;
-        y: 3px;
+        y: Tokens.space-tight;
         width: parent.width - 2 * self.x;
         height: parent.height - 2 * self.y;
         radius: Tokens.radius-row;
@@ -70,7 +70,7 @@ export component Badge inherits Rectangle {
     in property <string> text;
     in property <bool> main;
     height: Tokens.list-badge;
-    width: max(Tokens.list-badge, ceil(words.preferred-width / 1px) * 1px + 12px);
+    width: max(Tokens.list-badge, ceil(words.preferred-width / 1px) * 1px + 2 * Tokens.space-small);
     horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: self.height / 2;
@@ -281,10 +281,10 @@ export component Sortable inherits Rectangle {
         height: root.row-height;
         z: self.held ? 1 : 0;
         if row.held: Slab {
-            x: 3px;
-            y: 3px;
-            width: parent.width - 6px;
-            height: parent.height - 6px;
+            x: Tokens.space-tight;
+            y: Tokens.space-tight;
+            width: parent.width - 2 * Tokens.space-tight;
+            height: parent.height - 2 * Tokens.space-tight;
             radius: Tokens.radius-row;
         }
         HorizontalLayout {
@@ -326,10 +326,10 @@ export component Sortable inherits Rectangle {
                         lit: touch.has-hover || row.held || (focus.has-focus && Theme.keyboard);
                     }
                     touch := TouchArea {
-                        x: -9px;
-                        y: -9px;
-                        width: parent.width + 18px;
-                        height: parent.height + 18px;
+                        x: -1 * Tokens.space-snug;
+                        y: -1 * Tokens.space-snug;
+                        width: parent.width + 2 * Tokens.space-snug;
+                        height: parent.height + 2 * Tokens.space-snug;
                         mouse-cursor: MouseCursor.grab;
                         moved => {
                             root.dragged = i;
@@ -355,7 +355,7 @@ component ScrollBar inherits Rectangle {
     in property <length> all;
     in property <length> seen;
     in-out property <length> at;
-    private property <length> ends: 6px;
+    private property <length> ends: Tokens.space-small;
     private property <length> track: root.height - 2 * root.ends;
     private property <length> size: max(Tokens.scroll-shortest, root.track * root.seen / max(root.all, 1px));
     private property <length> far: max(root.all - root.seen, 1px);
@@ -483,10 +483,10 @@ export struct Fact {
 // Names and what they are, for a details panel.
 export component Facts inherits VerticalLayout {
     in property <[Fact]> facts;
-    spacing: 9px;
+    spacing: Tokens.space-snug;
     alignment: center;
     for fact in root.facts: HorizontalLayout {
-        spacing: 18px;
+        spacing: Tokens.space-large;
         Words {
             text: fact.name;
             quiet: true;
@@ -523,10 +523,10 @@ export component Table inherits Rectangle {
     in-out property <bool> down;
     callback sorted(column: int, down: bool);
     callback picked(index: int);
-    height: 39px + root.rows.length * (Tokens.list-row-height + Tokens.settings-sidebar-gap) - Tokens.settings-sidebar-gap;
+    height: Tokens.list-row-height + Tokens.space-small + root.rows.length * (Tokens.list-row-height + Tokens.settings-sidebar-gap) - Tokens.settings-sidebar-gap;
     vertical-stretch: 0;
-    private property <length> inset: 18px;
-    private property <length> gap: 12px;
+    private property <length> inset: Tokens.space-large;
+    private property <length> gap: Tokens.space-medium;
     private property <length> share: (root.width - 2 * root.inset - (root.columns.length - 1) * root.gap) / root.shares;
     accessible-role: AccessibleRole.table;
     forward-focus: keys;
@@ -552,7 +552,7 @@ export component Table inherits Rectangle {
         x: root.inset;
         y: 0px;
         width: root.width - 2 * self.x;
-        height: 33px;
+        height: Tokens.list-row-height;
         spacing: root.gap;
         for column[i] in root.columns: head := Press {
             width: column.share * root.share;
@@ -566,7 +566,7 @@ export component Table inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: column.end ? end : start;
-                spacing: 5px;
+                spacing: Tokens.space-near;
                 Words {
                     text: column.name;
                     strong: true;
@@ -585,16 +585,16 @@ export component Table inherits Rectangle {
         }
     }
     Rectangle {
-        x: 6px;
-        y: 33px;
-        width: root.width - 12px;
+        x: Tokens.space-small;
+        y: Tokens.list-row-height;
+        width: root.width - 2 * Tokens.space-small;
         height: 1px;
         background: Colors.line;
     }
     for row[i] in root.rows: touch := TouchArea {
-        x: 6px;
-        y: 39px + i * (Tokens.list-row-height + Tokens.settings-sidebar-gap);
-        width: root.width - 12px;
+        x: Tokens.space-small;
+        y: Tokens.list-row-height + Tokens.space-small + i * (Tokens.list-row-height + Tokens.settings-sidebar-gap);
+        width: root.width - 2 * Tokens.space-small;
         height: Tokens.list-row-height;
         private property <bool> chosen: i == root.current;
         accessible-role: AccessibleRole.list-item;
@@ -619,8 +619,8 @@ export component Table inherits Rectangle {
             }
         }
         HorizontalLayout {
-            padding-left: root.inset - 6px;
-            padding-right: root.inset - 6px;
+            padding-left: root.inset - Tokens.space-small;
+            padding-right: root.inset - Tokens.space-small;
             spacing: root.gap;
             for cell[c] in row.cells: Words {
                 width: root.columns[c].share * root.share;
@@ -682,7 +682,7 @@ export component Tree inherits LongList {
         private property <int> i: root.index(slot);
         private property <TreeItem> item: root.items[self.i];
         private property <bool> chosen: self.i == root.current;
-        private property <length> indent: 6px + self.item.depth * 18px;
+        private property <length> indent: Tokens.space-small + self.item.depth * Tokens.space-large;
         y: root.place-y(self.i);
         width: root.width;
         height: Tokens.list-row-height;
@@ -693,14 +693,14 @@ export component Tree inherits LongList {
         accessible-expanded: self.item.open;
         clicked => {
             keys.focus();
-            if self.item.folder && self.mouse-x < self.indent + 20px {
+            if self.item.folder && self.mouse-x < self.indent + Tokens.list-tree-arrow {
                 root.turned(self.i, !self.item.open);
             } else {
                 root.pick(self.i);
             }
         }
         double-clicked => {
-            if self.item.folder && self.mouse-x >= self.indent + 20px {
+            if self.item.folder && self.mouse-x >= self.indent + Tokens.list-tree-arrow {
                 root.turned(self.i, !self.item.open);
             }
         }
@@ -719,18 +719,18 @@ export component Tree inherits LongList {
             name: touch.item.open ? "chevron-down" : "chevron-right";
             size: Tokens.button-icon;
             ink: Colors.secondary-text;
-            lit: touch.has-hover && touch.mouse-x < touch.indent + 20px;
+            lit: touch.has-hover && touch.mouse-x < touch.indent + Tokens.list-tree-arrow;
         }
         Icon {
-            x: touch.indent + Tokens.button-icon + 7px;
+            x: touch.indent + Tokens.button-icon + Tokens.button-gap;
             y: (parent.height - self.height) / 2;
             name: touch.item.icon != "" ? touch.item.icon : touch.item.folder ? "folder" : "file";
             ink: touch.chosen ? Colors.accent : Colors.text;
             lit: touch.has-hover;
         }
         Words {
-            x: touch.indent + Tokens.button-icon + Tokens.bar-icon-size + 14px;
-            width: parent.width - self.x - 12px;
+            x: touch.indent + Tokens.button-icon + Tokens.bar-icon-size + 2 * Tokens.button-gap;
+            width: parent.width - self.x - Tokens.space-medium;
             height: 100%;
             text: touch.item.text;
             strong: touch.chosen;

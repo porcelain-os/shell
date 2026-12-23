@@ -403,7 +403,7 @@ export component Split inherits Rectangle {
     }
     second := Press {
         x: first.width;
-        width: Tokens.button-height + 2px;
+        width: Tokens.button-height + Tokens.space-hair;
         accessible-role: AccessibleRole.button;
         accessible-label: "More ways";
         clicked => {
@@ -420,7 +420,7 @@ export component Split inherits Rectangle {
             shown: second.focused;
         }
         Icon {
-            x: 8px;
+            x: Tokens.button-split-side;
             y: (parent.height - self.height) / 2;
             name: "chevron-down";
             size: Tokens.button-icon;
@@ -451,7 +451,7 @@ export component Bud inherits Rectangle {
         height: 0px;
         private property <float> at: root.open ? (i + 1) * root.step / 1px : 0;
         animate at {
-            duration: Theme.reduce-motion ? 0ms : Tokens.workspaces-trail + 60ms + i * 50ms;
+            duration: Theme.reduce-motion ? 0ms : Tokens.workspaces-trail + Tokens.button-open-wait + i * Tokens.button-open-step;
             easing: spring(0);
         }
         changed at => {
@@ -620,7 +620,7 @@ export component Tile inherits Press {
         }
         VerticalLayout {
             alignment: center;
-            spacing: 2px;
+            spacing: Tokens.space-hair;
             Words {
                 text: root.text;
             }

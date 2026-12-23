@@ -72,7 +72,7 @@ export component Field inherits Rectangle {
     private property <bool> shows;
     private property <float> strength: root.enabled ? 1 : Tokens.control-disabled;
     height: Tokens.menu-field-height;
-    min-width: 90px;
+    min-width: Tokens.field-narrowest;
     vertical-stretch: 0;
     forward-focus: input;
     Pane {
@@ -90,8 +90,8 @@ export component Field inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: Tokens.field-padding;
+        padding-right: Tokens.field-padding;
         spacing: Tokens.dock-search-icon-gap;
         if root.icon != "": Middle {
             Icon {
@@ -168,7 +168,7 @@ export component Area inherits Rectangle {
     in property <string> name;
     in-out property <string> text;
     callback edited(text: string);
-    min-height: 84px;
+    min-height: Tokens.field-area-height;
     forward-focus: input;
     Pane {
         width: 100%;
@@ -177,10 +177,10 @@ export component Area inherits Rectangle {
         typing: input.has-focus;
     }
     flick := Flickable {
-        x: 12px;
-        y: 9px;
-        width: parent.width - 24px;
-        height: parent.height - 18px;
+        x: Tokens.space-medium;
+        y: Tokens.space-snug;
+        width: parent.width - 2 * Tokens.space-medium;
+        height: parent.height - 2 * Tokens.space-snug;
         content-height: max(self.height, input.preferred-height);
         interactive: false;
         input := TextInput {
@@ -203,8 +203,8 @@ export component Area inherits Rectangle {
             cursor-position-changed(at) => {
                 if at.y + flick.content-y < 0px {
                     flick.content-y = -1 * at.y;
-                } else if at.y + 24px + flick.content-y > flick.height {
-                    flick.content-y = flick.height - at.y - 24px;
+                } else if at.y + Tokens.space-huge + flick.content-y > flick.height {
+                    flick.content-y = flick.height - at.y - Tokens.space-huge;
                 }
             }
         }
@@ -281,9 +281,9 @@ export component Tag inherits Rectangle {
     border-radius: self.height / 2;
     background: @linear-gradient(150deg, Colors.main-start 0%, Colors.main-end 100%);
     row := HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 7px;
-        spacing: 5px;
+        padding-left: Tokens.field-padding;
+        padding-right: Tokens.button-gap;
+        spacing: Tokens.space-near;
         Words {
             text: root.text;
             font-size: Tokens.control-text;
@@ -315,8 +315,8 @@ export component TagsField inherits Rectangle {
     in property <[string]> tags;
     callback added(text: string);
     callback removed(index: int);
-    height: Tokens.menu-field-height + 4px;
-    min-width: 180px;
+    height: Tokens.menu-field-height + 2 * Tokens.space-hair;
+    min-width: Tokens.field-tags-narrowest;
     vertical-stretch: 0;
     forward-focus: input;
     Pane {
@@ -331,9 +331,9 @@ export component TagsField inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 10px;
-        spacing: 5px;
+        padding-left: Tokens.space-small;
+        padding-right: Tokens.field-padding;
+        spacing: Tokens.space-near;
         for tag[i] in root.tags: Middle {
             Tag {
                 text: tag;
@@ -345,17 +345,17 @@ export component TagsField inherits Rectangle {
         }
         Rectangle {
             horizontal-stretch: 1;
-            min-width: 60px;
+            min-width: Tokens.field-tags-typing;
             clip: true;
             if input.text == "": Words {
-                x: 5px;
+                x: Tokens.space-near;
                 width: parent.width - self.x;
                 height: 100%;
                 text: root.hint;
                 quiet: true;
             }
             input := TextInput {
-                x: 5px;
+                x: Tokens.space-near;
                 width: parent.width - self.x;
                 height: 100%;
                 color: Colors.text;
@@ -390,7 +390,7 @@ export component Code inherits Rectangle {
     callback done(code: string);
     private property <[string]> typed: ["", "", "", "", "", "", "", ""];
     private property <int> at;
-    width: root.count * Tokens.code-width + (root.count - 1) * 6px;
+    width: root.count * Tokens.code-width + (root.count - 1) * Tokens.space-small;
     height: Tokens.code-height;
     horizontal-stretch: 0;
     vertical-stretch: 0;
@@ -426,7 +426,7 @@ export component Code inherits Rectangle {
             + (count > 4 ? root.typed[4] : "") + (count > 5 ? root.typed[5] : "") + (count > 6 ? root.typed[6] : "") + (count > 7 ? root.typed[7] : "");
     }
     for i in root.count: Pane {
-        x: i * (Tokens.code-width + 6px);
+        x: i * (Tokens.code-width + Tokens.space-small);
         width: Tokens.code-width;
         height: Tokens.code-height;
         radius: Tokens.radius-row;
@@ -462,10 +462,10 @@ export component Finder inherits VerticalLayout {
         find.take-focus();
         find.choose-all();
     }
-    spacing: 9px;
+    spacing: Tokens.space-snug;
     alignment: start;
     HorizontalLayout {
-        spacing: 12px;
+        spacing: Tokens.space-medium;
         find := Field {
             horizontal-stretch: 1;
             hint: "Find";
@@ -487,7 +487,7 @@ export component Finder inherits VerticalLayout {
         }
     }
     HorizontalLayout {
-        spacing: 12px;
+        spacing: Tokens.space-medium;
         Field {
             horizontal-stretch: 1;
             hint: "Replace with";
@@ -497,7 +497,7 @@ export component Finder inherits VerticalLayout {
             }
         }
         HorizontalLayout {
-            spacing: 6px;
+            spacing: Tokens.space-small;
             Button {
                 text: "Replace";
                 enabled: root.found > 0;

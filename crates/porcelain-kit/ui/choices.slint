@@ -77,8 +77,8 @@ export component Toggle inherits Press {
         Rectangle {
             x: -1px;
             y: -1px;
-            width: parent.width + 2px;
-            height: parent.height + 2px;
+            width: parent.width + 2 * 1px;
+            height: parent.height + 2 * 1px;
             border-radius: self.height / 2;
             border-width: 1px;
             border-color: Colors.switch-knob-edge;
@@ -322,7 +322,7 @@ export component Segments inherits Press {
         }
         HorizontalLayout {
             alignment: center;
-            spacing: 6px;
+            spacing: Tokens.space-small;
             if choice.icon != "": Middle {
                 Icon {
                     name: choice.icon;
@@ -412,7 +412,7 @@ export component Chip inherits Press {
     in-out property <bool> on;
     callback toggled(on: bool);
     height: Tokens.chip-height;
-    width: ceil(words.preferred-width / 1px) * 1px + 24px;
+    width: ceil(words.preferred-width / 1px) * 1px + 2 * Tokens.space-medium;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.button;
@@ -499,8 +499,8 @@ export component Picture inherits Press {
     in property <string> text;
     in property <bool> on;
     in property <image> source;
-    width: 102px;
-    height: 66px + 9px + 18px;
+    width: Tokens.choice-picture-width;
+    height: Tokens.choice-picture-height + Tokens.space-snug + Tokens.control-text-height;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.radio-button;
@@ -512,7 +512,7 @@ export component Picture inherits Press {
     }
     Rectangle {
         y: 0px;
-        height: 66px;
+        height: Tokens.choice-picture-height;
         Ring {
             width: 100%;
             height: 100%;
@@ -520,12 +520,12 @@ export component Picture inherits Press {
             shown: root.focused;
         }
         Rectangle {
-            x: root.on ? -2px : -1px;
+            x: root.on ? -1 * Tokens.choice-line : -1px;
             y: self.x;
             width: parent.width - 2 * self.x;
             height: parent.height - 2 * self.y;
             border-radius: Tokens.radius-row - self.x;
-            border-width: root.on ? 2px : 1px;
+            border-width: root.on ? Tokens.choice-line : 1px;
             border-color: root.on ? Colors.accent : Colors.line;
         }
         Rectangle {
@@ -540,15 +540,15 @@ export component Picture inherits Press {
             @children
         }
         TickDot {
-            x: parent.width - self.width - 6px;
-            y: parent.height - self.height - 6px;
+            x: parent.width - self.width - Tokens.space-small;
+            y: parent.height - self.height - Tokens.space-small;
             on: root.on;
         }
     }
     Words {
-        y: 66px + 9px;
+        y: Tokens.choice-picture-height + Tokens.space-snug;
         width: 100%;
-        height: 18px;
+        height: Tokens.control-text-height;
         text: root.text;
         font-size: Tokens.control-text;
         horizontal-alignment: center;
@@ -560,8 +560,8 @@ export component ColorDot inherits Press {
     in property <string> name;
     in property <color> value;
     in property <bool> on;
-    width: 20px;
-    height: 20px;
+    width: Tokens.choice-color;
+    height: Tokens.choice-color;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.radio-button;
@@ -577,23 +577,23 @@ export component ColorDot inherits Press {
         easing: Tokens.motion-glide;
     }
     Ring {
-        x: -5px;
-        y: -5px;
-        width: 30px;
-        height: 30px;
+        x: -1 * Tokens.space-near;
+        y: -1 * Tokens.space-near;
+        width: Tokens.choice-color + 2 * Tokens.space-near;
+        height: Tokens.choice-color + 2 * Tokens.space-near;
         shown: root.focused;
     }
     if root.far > 0: Rectangle {
-        width: 20px + 10px * root.far;
+        width: Tokens.choice-color + 2 * Tokens.space-near * root.far;
         height: self.width;
         border-radius: self.width / 2;
-        border-width: 2px;
+        border-width: Tokens.choice-line;
         border-color: root.value;
     }
     Rectangle {
-        width: 20px;
-        height: 20px;
-        border-radius: 10px;
+        width: Tokens.choice-color;
+        height: Tokens.choice-color;
+        border-radius: self.height / 2;
         background: root.value;
     }
     Tip {
@@ -609,7 +609,7 @@ export component KeyCap inherits Rectangle {
     in property <string> text;
     in property <bool> lit;
     height: Tokens.list-key;
-    width: max(Tokens.list-key, ceil(words.preferred-width / 1px) * 1px + 14px);
+    width: max(Tokens.list-key, ceil(words.preferred-width / 1px) * 1px + 2 * Tokens.list-key-padding);
     horizontal-stretch: 0;
     vertical-stretch: 0;
     Glow {
@@ -692,7 +692,7 @@ export component Shortcut inherits Press {
     }
     caps := HorizontalLayout {
         visible: !root.waiting;
-        spacing: 6px;
+        spacing: Tokens.space-small;
         for key in root.keys: Middle {
             KeyCap {
                 text: key;
@@ -722,7 +722,7 @@ export component PageDots inherits Rectangle {
     private property <length> dot: Tokens.workspaces-dot-size;
     private property <length> gap: Tokens.workspaces-dot-gap;
     private property <length> long: Tokens.workspaces-pill-width;
-    private property <length> start: 4px;
+    private property <length> start: Tokens.pages-start;
     private property <[float]> wide: [0, 0, 0, 0, 0, 0, 0, 0, 0];
     private property <[float]> there: [0, 0, 0, 0, 0, 0, 0, 0, 0];
     private property <bool> budding;
@@ -732,7 +732,7 @@ export component PageDots inherits Rectangle {
         easing: spring(0);
     }
     width: 2 * root.start + root.count * (root.dot + root.gap) + root.long - root.dot + (root.can-grow ? Tokens.workspaces-bud-width : 0px);
-    height: 24px;
+    height: Tokens.pages-height;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.tab-list;
@@ -783,7 +783,7 @@ export component PageDots inherits Rectangle {
     Rectangle {
         private property <length> thin: clamp((self.width - root.long) / 60, 0px, 1px);
         x: root.left;
-        y: 8px + self.thin;
+        y: (root.height - root.dot) / 2 + self.thin;
         width: root.right - root.left;
         height: root.dot - 2 * self.thin;
         border-radius: self.height / 2;

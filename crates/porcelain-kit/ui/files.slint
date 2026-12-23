@@ -37,9 +37,9 @@ export component Files inherits LongList {
     callback dropped(folder: int);
     callback menu(index: int, x: length, y: length);
     total: root.files.length;
-    pad: 12px;
-    each-width: root.as-list ? 0px : Tokens.file-width + 6px;
-    each-height: root.as-list ? Tokens.list-row-height : Tokens.file-height + 6px;
+    pad: Tokens.space-medium;
+    each-width: root.as-list ? 0px : Tokens.file-width + Tokens.space-small;
+    each-height: root.as-list ? Tokens.list-row-height : Tokens.file-height + Tokens.space-small;
     accessible-role: AccessibleRole.list;
     accessible-label: "Files";
     forward-focus: keys;
@@ -122,10 +122,10 @@ export component Files inherits LongList {
         private property <File> file: root.files[self.i];
         private property <string> picture-name: self.file.icon != "" ? self.file.icon : self.file.folder ? "folder" : "file";
         private property <bool> was-chosen;
-        x: root.place-x(self.i) + (root.as-list ? 0px : 3px);
-        y: root.place-y(self.i) + (root.as-list ? 0px : 3px);
-        width: root.cell-width - (root.as-list ? 0px : 6px);
-        height: root.each-height - (root.as-list ? 0px : 6px);
+        x: root.place-x(self.i) + (root.as-list ? 0px : Tokens.space-tight);
+        y: root.place-y(self.i) + (root.as-list ? 0px : Tokens.space-tight);
+        width: root.cell-width - (root.as-list ? 0px : 2 * Tokens.space-tight);
+        height: root.each-height - (root.as-list ? 0px : 2 * Tokens.space-tight);
         visible: self.i < root.total;
         accessible-role: AccessibleRole.list-item;
         accessible-label: self.file.name;
@@ -192,7 +192,7 @@ export component Files inherits LongList {
         if !root.as-list: Rectangle {
             if !touch.file.has-picture: Icon {
                 x: (parent.width - self.width) / 2;
-                y: 12px;
+                y: Tokens.space-medium;
                 name: touch.picture-name;
                 size: Tokens.file-picture;
                 lit: touch.has-hover;
@@ -200,9 +200,9 @@ export component Files inherits LongList {
             }
             if touch.file.has-picture: Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: 9px;
-                width: 54px;
-                height: 42px;
+                y: Tokens.space-snug;
+                width: Tokens.file-thumb-width;
+                height: Tokens.file-thumb-height;
                 border-radius: Tokens.radius-tile;
                 clip: true;
                 Image {
@@ -213,10 +213,10 @@ export component Files inherits LongList {
                 }
             }
             Small {
-                x: 6px;
-                y: 12px + Tokens.file-picture + 9px;
-                width: parent.width - 12px;
-                height: 18px;
+                x: Tokens.space-small;
+                y: Tokens.space-medium + Tokens.file-picture + Tokens.space-snug;
+                width: parent.width - 2 * Tokens.space-small;
+                height: Tokens.control-text-height;
                 text: touch.file.name;
                 quiet: false;
                 lit: touch.has-hover;
@@ -224,8 +224,8 @@ export component Files inherits LongList {
             }
         }
         if root.as-list: HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
+            padding-left: Tokens.space-medium;
+            padding-right: Tokens.space-medium;
             spacing: Tokens.menu-row-icon-gap;
             Middle {
                 Icon {
@@ -254,9 +254,9 @@ export component Files inherits LongList {
         background: Colors.selection;
     }
     if root.dragged >= 0: Rectangle {
-        x: root.drag-x + 12px;
-        y: root.drag-y + 12px;
-        width: ceil(label.preferred-width / 1px) * 1px + 24px;
+        x: root.drag-x + Tokens.space-medium;
+        y: root.drag-y + Tokens.space-medium;
+        width: ceil(label.preferred-width / 1px) * 1px + 2 * Tokens.space-medium;
         height: Tokens.dock-label-height;
         border-radius: self.height / 2;
         background: Colors.solid;
@@ -294,7 +294,7 @@ export component DropZone inherits Rectangle {
     }
     VerticalLayout {
         alignment: center;
-        spacing: 9px;
+        spacing: Tokens.space-snug;
         HorizontalLayout {
             alignment: center;
             Icon {
@@ -329,7 +329,7 @@ export component Transfer inherits HorizontalLayout {
     in-out property <bool> paused;
     callback pause-changed(paused: bool);
     callback stopped;
-    spacing: 12px;
+    spacing: Tokens.space-medium;
     Middle {
         Icon {
             name: root.icon;
@@ -340,7 +340,7 @@ export component Transfer inherits HorizontalLayout {
     VerticalLayout {
         horizontal-stretch: 1;
         alignment: center;
-        spacing: 2px;
+        spacing: Tokens.space-hair;
         Words {
             text: root.name;
         }
@@ -392,7 +392,7 @@ export component Photo inherits Press {
         root.on = !root.on;
         root.toggled(root.on);
     }
-    private property <length> give: root.on ? 2px : 0px;
+    private property <length> give: root.on ? Tokens.space-hair : 0px;
     animate give {
         duration: Theme.slide;
         easing: Tokens.motion-glide;
@@ -423,8 +423,8 @@ export component Photo inherits Press {
         }
     }
     TickDot {
-        x: parent.width - self.width - 6px;
-        y: parent.height - self.height - 6px;
+        x: parent.width - self.width - Tokens.space-small;
+        y: parent.height - self.height - Tokens.space-small;
         on: root.on;
     }
 }
@@ -442,11 +442,11 @@ export component Player inherits HorizontalLayout {
     callback jumped(at: float);
     callback back;
     callback next;
-    spacing: 15px;
+    spacing: Tokens.space-roomy;
     Middle {
         Rectangle {
-            width: 66px;
-            height: 66px;
+            width: Tokens.file-photo;
+            height: Tokens.file-photo;
             Groove {
                 width: 100%;
                 height: 100%;
@@ -486,7 +486,7 @@ export component Player inherits HorizontalLayout {
             IconButton {
                 icon: root.playing ? "pause" : "play";
                 name: root.playing ? "Pause" : "Play";
-                size: 20px;
+                size: Tokens.button-large-icon;
                 clicked => {
                     root.playing = !root.playing;
                     root.play-changed(root.playing);
@@ -501,7 +501,7 @@ export component Player inherits HorizontalLayout {
             }
         }
         HorizontalLayout {
-            spacing: 12px;
+            spacing: Tokens.space-medium;
             Small {
                 text: Art.clock(root.at);
                 overflow: clip;

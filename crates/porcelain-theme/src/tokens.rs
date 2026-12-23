@@ -536,6 +536,33 @@ pub mod radius {
 pub mod space {
     /// Spacing sits on this grid: gaps and padding are multiples of it.
     pub const GRID: f64 = 6.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const HAIR: f64 = 2.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const TIGHT: f64 = 3.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const NEAR: f64 = 5.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const SMALL: f64 = 6.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const SNUG: f64 = 9.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const MEDIUM: f64 = 12.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const ROOMY: f64 = 15.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const LARGE: f64 = 18.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const HUGE: f64 = 24.0;
     /// Space between windows placed side by side.
     pub const WINDOW_GAP: f64 = 16.0;
 }
@@ -547,6 +574,12 @@ pub mod icon {
     pub const STROKE: f64 = 1.0;
     /// How far the hover glow spreads around an icon's lines.
     pub const GLOW_RADIUS: f64 = 6.0;
+    /// In the design kit's own drawing of it: how much wider than the lines it starts, and how far out
+    /// it can still be seen.
+    pub const GLOW_SPREAD: f64 = 1.0;
+    /// In the design kit's own drawing of it: how much wider than the lines it starts, and how far out
+    /// it can still be seen.
+    pub const GLOW_REACH: f64 = 12.0;
     /// How strong the hover glow is.
     pub const GLOW_STRENGTH: f64 = 0.35;
     /// A pressed control's glow dims to this.
@@ -654,6 +687,12 @@ pub mod title_bar {
     pub const ICON_BOX: f64 = 28.0;
     /// Each control's Feather shape, scaled so minus, square and x look the same size.
     pub const GLYPH: f64 = 10.0;
+    /// The Feather icon sizes that give that shape, for windows that draw their own controls.
+    pub const MINUS_SIZE: f64 = 15.0;
+    /// The Feather icon sizes that give that shape, for windows that draw their own controls.
+    pub const SQUARE_SIZE: f64 = 13.0;
+    /// The Feather icon sizes that give that shape, for windows that draw their own controls.
+    pub const X_SIZE: f64 = 17.0;
     /// Width of each control's clickable area: 24px and the 4px gap to the next.
     pub const BUTTON_WIDTH: f64 = 28.0;
     /// From the rightmost control's clickable area to the window's edge (6px minus half the gap).
@@ -1078,6 +1117,8 @@ pub mod control {
     pub const CODE_TEXT: f64 = 19.0;
     /// Very small words: a count on a row, the days of the week.
     pub const TINY_TEXT: f64 = 11.0;
+    /// The height of one line of small words.
+    pub const TEXT_HEIGHT: f64 = 18.0;
 }
 
 pub mod button {
@@ -1107,6 +1148,14 @@ pub mod button {
     pub const ROUND_GAP: f64 = 10.0;
     /// After the work a button started is done, its tick stays this long.
     pub const DONE_TIME_MS: u32 = 900;
+    /// A button in two parts: how far in the arrow of the second part sits.
+    pub const SPLIT_SIDE: f64 = 8.0;
+    /// A bigger icon on its own, like Play.
+    pub const LARGE_ICON: f64 = 20.0;
+    /// The round button's icons come in after its drops: when the first starts, and each next one.
+    pub const OPEN_WAIT_MS: u32 = 60;
+    /// The round button's icons come in after its drops: when the first starts, and each next one.
+    pub const OPEN_STEP_MS: u32 = 50;
 }
 
 pub mod switch {
@@ -1135,6 +1184,37 @@ pub mod check {
     pub const HEIGHT: f64 = 30.0;
 }
 
+pub mod choice {
+    /// Choosing by picture or by color. A picture, the line around the chosen one, and a color.
+    pub const PICTURE_WIDTH: f64 = 102.0;
+    /// Choosing by picture or by color. A picture, the line around the chosen one, and a color.
+    pub const PICTURE_HEIGHT: f64 = 66.0;
+    /// Choosing by picture or by color. A picture, the line around the chosen one, and a color.
+    pub const LINE: f64 = 2.0;
+    /// Choosing by picture or by color. A picture, the line around the chosen one, and a color.
+    pub const COLOR: f64 = 20.0;
+}
+
+pub mod pages {
+    /// The dots for pages: the height of their row, and where the first one starts.
+    pub const HEIGHT: f64 = 24.0;
+    /// The dots for pages: the height of their row, and where the first one starts.
+    pub const START: f64 = 4.0;
+}
+
+pub mod field {
+    /// Text fields: the space at both ends, and the shortest one.
+    pub const PADDING: f64 = 10.0;
+    /// Text fields: the space at both ends, and the shortest one.
+    pub const NARROWEST: f64 = 90.0;
+    /// A field for longer text.
+    pub const AREA_HEIGHT: f64 = 84.0;
+    /// A field with labels in it, and the least room left to type the next one.
+    pub const TAGS_NARROWEST: f64 = 180.0;
+    /// A field with labels in it, and the least room left to type the next one.
+    pub const TAGS_TYPING: f64 = 60.0;
+}
+
 pub mod line {
     //! The kit's slider, and lines that fill up.
 
@@ -1154,6 +1234,10 @@ pub mod line {
     pub const STOP_DROP: f64 = 11.0;
     /// A key press moves it this far.
     pub const STEP: f64 = 0.05;
+    /// The shortest slider, and the shortest line that fills.
+    pub const SHORTEST: f64 = 90.0;
+    /// The shortest slider, and the shortest line that fills.
+    pub const LOADING_SHORTEST: f64 = 60.0;
     /// A line that fills glides to its new length.
     pub const FILL_TIME_MS: u32 = 300;
 }
@@ -1167,10 +1251,20 @@ pub mod list {
     pub const BADGE: f64 = 18.0;
     /// A key on the keyboard ("Ctrl").
     pub const KEY: f64 = 24.0;
+    /// The space on both sides of its name.
+    pub const KEY_PADDING: f64 = 7.0;
+    /// The part of a folder's row that opens it.
+    pub const TREE_ARROW: f64 = 20.0;
     /// A person without a picture.
     pub const AVATAR: f64 = 30.0;
     /// A table's first column is this many times as wide as the others.
     pub const TABLE_FIRST: usize = 2;
+    /// The narrowest menu.
+    pub const MENU_NARROWEST: f64 = 180.0;
+    /// Resting on a row opens its inner menu after this long, or closes the one that is open.
+    pub const INNER_OPEN_MS: u32 = 120;
+    /// Resting on a row opens its inner menu after this long, or closes the one that is open.
+    pub const INNER_SWITCH_MS: u32 = 220;
 }
 
 pub mod scroll {
@@ -1211,6 +1305,8 @@ pub mod notice {
     /// How long a notification and a small message stay.
     pub const TOAST_BOTTOM: f64 = 36.0;
     /// How long a notification and a small message stay.
+    pub const TOAST_PADDING: f64 = 14.0;
+    /// How long a notification and a small message stay.
     pub const VOLUME_WIDTH: f64 = 216.0;
     /// How long a notification and a small message stay.
     pub const VOLUME_HEIGHT: f64 = 42.0;
@@ -1236,6 +1332,12 @@ pub mod calendar {
     pub const DAY_CIRCLE: f64 = 30.0;
     /// The calendar.
     pub const NAMES_HEIGHT: f64 = 27.0;
+    /// The field that opens it, and the hours and minutes in a time field.
+    pub const FIELD_WIDTH: f64 = 180.0;
+    /// The field that opens it, and the hours and minutes in a time field.
+    pub const TIME_WIDTH: f64 = 26.0;
+    /// The field that opens it, and the hours and minutes in a time field.
+    pub const TIME_HEIGHT: f64 = 21.0;
 }
 
 pub mod code {
@@ -1252,6 +1354,24 @@ pub mod tab {
     pub const NARROWEST: f64 = 60.0;
     /// Tabs: the widest and the narrowest, and the round button that closes one.
     pub const CLOSE: f64 = 20.0;
+    /// The shortest row of tabs.
+    pub const ROW_NARROWEST: f64 = 240.0;
+}
+
+pub mod steps {
+    /// One page after another, like setting up a new computer: the height, and how far a page slides.
+    pub const HEIGHT: f64 = 210.0;
+    /// One page after another, like setting up a new computer: the height, and how far a page slides.
+    pub const SLIDE: f64 = 48.0;
+}
+
+pub mod split {
+    /// Two sides with a line to drag: how wide the left one starts, and how far it goes.
+    pub const USUAL: f64 = 180.0;
+    /// Two sides with a line to drag: how wide the left one starts, and how far it goes.
+    pub const NARROWEST: f64 = 120.0;
+    /// Two sides with a line to drag: how wide the left one starts, and how far it goes.
+    pub const WIDEST: f64 = 320.0;
 }
 
 pub mod file {
@@ -1265,6 +1385,10 @@ pub mod file {
     pub const PICTURE: f64 = 36.0;
     /// A file in a grid, its picture, a photo in a row of photos.
     pub const PHOTO: f64 = 66.0;
+    /// The small picture of a photo in the grid.
+    pub const THUMB_WIDTH: f64 = 54.0;
+    /// The small picture of a photo in the grid.
+    pub const THUMB_HEIGHT: f64 = 42.0;
     /// A bar of buttons above the files.
     pub const TOOLBAR_HEIGHT: f64 = 42.0;
     /// The drop area.
@@ -1286,6 +1410,10 @@ pub mod loading {
     pub const INCOMING_HEIGHT: f64 = 14.0;
     /// The drops pull together into one with a tick.
     pub const DONE_TIME_MS: u32 = 460;
+    /// The grey shapes standing for words: how thick they are, and how fast they breathe.
+    pub const PLACEHOLDER: f64 = 8.0;
+    /// The grey shapes standing for words: how thick they are, and how fast they breathe.
+    pub const BREATH_MS: u32 = 520;
 }
 
 pub mod graph {
@@ -1295,6 +1423,14 @@ pub mod graph {
     pub const HEIGHT: f64 = 96.0;
     /// A line over time, and how thick it is.
     pub const STROKE: f64 = 2.0;
+    /// The shortest one, the dot under the mouse with its middle, and the dots next to names.
+    pub const NARROWEST: f64 = 120.0;
+    /// The shortest one, the dot under the mouse with its middle, and the dots next to names.
+    pub const DOT: f64 = 12.0;
+    /// The shortest one, the dot under the mouse with its middle, and the dots next to names.
+    pub const DOT_MIDDLE: f64 = 8.0;
+    /// The shortest one, the dot under the mouse with its middle, and the dots next to names.
+    pub const KEY: f64 = 8.0;
     /// The color under the line.
     pub const UNDER: f64 = 0.1;
     /// How full: the ring and its thickness.
@@ -1303,6 +1439,8 @@ pub mod graph {
     pub const RING_STROKE: f64 = 5.0;
     /// Bars next to each other.
     pub const BAR_WIDTH: f64 = 18.0;
+    /// Bars next to each other.
+    pub const BAR_RADIUS: f64 = 4.0;
     /// What fills a disk.
     pub const PARTS_HEIGHT: f64 = 12.0;
 }

@@ -15,9 +15,9 @@ const ICONS: &str = include_str!("../icons/icons.txt");
 /// The CSS shadow the glow was designed with blurs by half its number: 1.16 x the token, halved.
 const GLOW_SIGMA: f32 = icon_tokens::GLOW_RADIUS as f32 * 0.58;
 /// The glow follows a shape one pixel wider.
-const GLOW_SPREAD: f32 = 1.;
+const GLOW_SPREAD: f32 = icon_tokens::GLOW_SPREAD as f32;
 /// How far a glow can be seen from its shape: three times its softness.
-pub const GLOW_REACH: f32 = 12.;
+pub const GLOW_REACH: f32 = icon_tokens::GLOW_REACH as f32;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {

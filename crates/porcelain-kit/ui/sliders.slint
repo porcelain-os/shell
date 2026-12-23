@@ -12,7 +12,7 @@ export component Slider inherits Rectangle {
     in-out property <float> value;
     in property <int> stops;
     callback changed-to(value: float);
-    min-width: 90px;
+    min-width: Tokens.line-shortest;
     height: Tokens.line-height;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.slider;
@@ -138,8 +138,8 @@ export component Slider inherits Rectangle {
         Rectangle {
             x: -1px;
             y: -1px;
-            width: parent.width + 2px;
-            height: parent.height + 2px;
+            width: parent.width + 2 * 1px;
+            height: parent.height + 2 * 1px;
             border-radius: self.height / 2;
             border-width: 1px;
             border-color: Colors.thumb-edge;
@@ -154,7 +154,7 @@ export component Slider inherits Rectangle {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 focus.focus();
                 root.hold = self.mouse-x - root.knob / 2 - root.value * root.room;
-                if abs(root.hold / 1px) > root.knob / 2px {
+                if abs(root.hold / 1px) > root.knob / 1px / 2 {
                     // Beside the thumb: it glides there first, then follows.
                     root.hold = 0px;
                     root.glide = Tokens.control-slide;

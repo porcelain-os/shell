@@ -213,7 +213,7 @@ export component DateField inherits Press {
     private property <int> ticket;
     private property <int> news: root.ticket > 0 && Dates.ticket == root.ticket ? Dates.picks : 0;
     height: Tokens.menu-field-height;
-    min-width: 180px;
+    min-width: Tokens.calendar-field-width;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.button;
     accessible-label: "Date";
@@ -239,7 +239,7 @@ export component DateField inherits Press {
         border-color: Colors.field-edge;
     }
     Icon {
-        x: 10px;
+        x: Tokens.field-padding;
         y: (root.height - self.height) / 2;
         name: "calendar";
         size: Tokens.button-icon;
@@ -247,8 +247,8 @@ export component DateField inherits Press {
         lit: root.lit;
     }
     words := Words {
-        x: 10px + Tokens.button-icon + Tokens.dock-search-icon-gap;
-        width: root.width - self.x - 10px;
+        x: Tokens.field-padding + Tokens.button-icon + Tokens.dock-search-icon-gap;
+        width: root.width - self.x - Tokens.field-padding;
         height: 100%;
         text: Months.days[Art.weekday(root.day.year, root.day.month, root.day.day)] + ", " + root.day.day + " " + Months.names[root.day.month - 1];
     }
@@ -263,8 +263,8 @@ component TimePart inherits Rectangle {
     callback back;
     private property <bool> second;
     forward-focus: focus;
-    width: 26px;
-    height: 21px;
+    width: Tokens.calendar-time-width;
+    height: Tokens.calendar-time-height;
     border-radius: Tokens.radius-tile;
     background: focus.has-focus ? Colors.selection : transparent;
     accessible-role: AccessibleRole.spinbox;
@@ -325,7 +325,7 @@ export component TimeField inherits Rectangle {
     in-out property <int> minutes;
     callback edited(hours: int, minutes: int);
     height: Tokens.menu-field-height;
-    width: 10px + Tokens.button-icon + 9px + 2 * 26px + 9px + 10px;
+    width: Tokens.field-padding + Tokens.button-icon + Tokens.space-snug + 2 * Tokens.calendar-time-width + Tokens.space-snug + Tokens.field-padding;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     forward-focus: first;
@@ -336,14 +336,14 @@ export component TimeField inherits Rectangle {
         border-color: Colors.field-edge;
     }
     Icon {
-        x: 10px;
+        x: Tokens.field-padding;
         y: (root.height - self.height) / 2;
         name: "clock";
         size: Tokens.button-icon;
         ink: Colors.secondary-text;
     }
     first := TimePart {
-        x: 10px + Tokens.button-icon + 9px;
+        x: Tokens.field-padding + Tokens.button-icon + Tokens.space-snug;
         name: "Hours";
         value <=> root.hours;
         top: 24;
@@ -356,14 +356,14 @@ export component TimeField inherits Rectangle {
     }
     Words {
         x: first.x + first.width;
-        width: 9px;
+        width: Tokens.space-snug;
         height: 100%;
         text: ":";
         strong: true;
         horizontal-alignment: center;
     }
     second := TimePart {
-        x: first.x + first.width + 9px;
+        x: first.x + first.width + Tokens.space-snug;
         name: "Minutes";
         value <=> root.minutes;
         top: 60;

@@ -10,7 +10,7 @@ import { Demo } from "demo.slint";
 component Working inherits WorkButton {
     clicked => { self.working = true; }
     Timer {
-        interval: 2200ms;
+        interval: 2200ms; // not a design value
         running: root.working;
         triggered => { root.working = false; }
     }
@@ -216,8 +216,8 @@ export component Choices inherits Page {
             Cell {
                 name: "Chosen by picture";
                 gap: 18px;
-                Middle { Picture { text: "Light"; source: Demo.light-picture; on: root.look == 0; clicked => { root.look = 0; } Pane { background: #FFFFFFA6; } } }
-                Middle { Picture { text: "Dark"; source: Demo.dark-picture; on: root.look == 1; clicked => { root.look = 1; } Pane { background: #FFFFFF29; } } }
+                Middle { Picture { text: "Light"; source: Demo.light-picture; on: root.look == 0; clicked => { root.look = 0; } Pane { background: Tokens.light-preview-dock; } } }
+                Middle { Picture { text: "Dark"; source: Demo.dark-picture; on: root.look == 1; clicked => { root.look = 1; } Pane { background: Tokens.dark-preview-dock; } } }
             }
         }
         Row {
@@ -313,7 +313,7 @@ component Filling inherits VerticalLayout {
     }
     HorizontalLayout { alignment: center; Button { text: "Start"; clicked => { root.value = 0; root.going = true; } } }
     Timer {
-        interval: 240ms;
+        interval: 240ms; // not a design value
         running: root.going;
         triggered => { root.value = min(root.value + 0.055, 1); if root.value >= 1 { root.going = false; } }
     }
@@ -339,7 +339,7 @@ export component Waiting inherits Page {
                     HorizontalLayout { alignment: center; last := Loader { kind: Loading.splitting; } }
                     Words { text: last.done ? "Copied" : "Copying 12 photos"; quiet: true; horizontal-alignment: center; }
                     HorizontalLayout { alignment: center; Button { text: "Finish"; clicked => { last.done = true; } } }
-                    Timer { interval: 2200ms; running: last.done; triggered => { last.done = false; } }
+                    Timer { interval: 2200ms; running: last.done; triggered => { last.done = false; } } // not a design value
                 }
             }
         }

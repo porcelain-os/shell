@@ -44,7 +44,7 @@ export component PorcelainWindow inherits Window {
     }
     // One look at the first picture, then never again.
     Timer {
-        interval: 100ms;
+        interval: 100ms; // not a design value
         running: !root.fades;
         triggered => {
             root.fades = true;
@@ -107,19 +107,19 @@ export component PorcelainWindow inherits Window {
             }
             Opening {
                 open: Dates.open;
-                width: calendar.width + 24px;
-                height: calendar.height + 24px;
-                private property <bool> upward: Dates.at-y + self.height > root.height - 6px;
-                x: clamp(Dates.at-x, 6px, root.width - self.width - 6px);
-                y: self.upward ? max(6px, Dates.up - self.height) + self.away : Dates.at-y - self.away;
+                width: calendar.width + 2 * Tokens.space-medium;
+                height: calendar.height + 2 * Tokens.space-medium;
+                private property <bool> upward: Dates.at-y + self.height > root.height - Tokens.space-small;
+                x: clamp(Dates.at-x, Tokens.space-small, root.width - self.width - Tokens.space-small);
+                y: self.upward ? max(Tokens.space-small, Dates.up - self.height) + self.away : Dates.at-y - self.away;
                 OverGlass {
                     width: 100%;
                     height: 100%;
                 }
                 TouchArea { }
                 calendar := Calendar {
-                    x: 12px;
-                    y: 12px;
+                    x: Tokens.space-medium;
+                    y: Tokens.space-medium;
                     chosen <=> Dates.day;
                     today: Dates.today;
                     picked => {
@@ -191,7 +191,7 @@ export component WindowFrame inherits Rectangle {
             Control {
                 icon: "minus";
                 name: "Minimize";
-                size: 15px;
+                size: Tokens.title-bar-minus-size;
                 clicked => {
                     root.minimized();
                 }
@@ -199,7 +199,7 @@ export component WindowFrame inherits Rectangle {
             Control {
                 icon: "square";
                 name: "Maximize";
-                size: 13px;
+                size: Tokens.title-bar-square-size;
                 clicked => {
                     root.maximized();
                 }
@@ -207,7 +207,7 @@ export component WindowFrame inherits Rectangle {
             Control {
                 icon: "x";
                 name: "Close";
-                size: 17px;
+                size: Tokens.title-bar-x-size;
                 clicked => {
                     root.closed();
                 }
@@ -251,7 +251,7 @@ component Tab inherits Rectangle {
         root.clicked();
     }
     Timer {
-        interval: Theme.slide + 16ms;
+        interval: Theme.slide + 16ms; // not a design value
         running: root.leaving;
         triggered => {
             self.running = false;
@@ -273,9 +273,9 @@ component Tab inherits Rectangle {
     }
     Slab {
         x: 0px;
-        y: 2px;
+        y: Tokens.space-hair;
         width: root.room;
-        height: root.height - 4px;
+        height: root.height - 2 * Tokens.space-hair;
         opacity: root.chosen && !root.leaving ? 1 : 0;
         animate opacity {
             duration: root.chosen ? Tokens.motion-hover-in : Tokens.motion-hover-out;
@@ -283,8 +283,8 @@ component Tab inherits Rectangle {
         }
     }
     Words {
-        x: 12px;
-        width: root.room - 12px - Tokens.tab-close - 10px;
+        x: Tokens.space-medium;
+        width: root.room - Tokens.space-medium - Tokens.tab-close - Tokens.space-small - 2 * Tokens.space-hair;
         height: 100%;
         text: root.text;
         strong: true;
@@ -293,7 +293,7 @@ component Tab inherits Rectangle {
         lit: touch.has-hover && !root.chosen;
     }
     close := Press {
-        x: root.room - self.width - 4px;
+        x: root.room - self.width - 2 * Tokens.space-hair;
         y: (root.height - self.height) / 2;
         width: Tokens.tab-close;
         height: Tokens.tab-close;
@@ -324,11 +324,11 @@ export component Tabs inherits Rectangle {
     callback added;
     callback closed(index: int);
     height: Tokens.settings-segment-height;
-    min-width: 240px;
+    min-width: Tokens.tab-row-narrowest;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.tab-list;
     forward-focus: keys;
-    private property <length> room: clamp((root.width - 4px - Tokens.button-icon-button) / max(root.tabs.length, 1), Tokens.tab-narrowest, Tokens.tab-width);
+    private property <length> room: clamp((root.width - 2 * Tokens.space-hair - Tokens.button-icon-button) / max(root.tabs.length, 1), Tokens.tab-narrowest, Tokens.tab-width);
     function pick(index: int) {
         if index != root.current {
             root.current = index;
@@ -360,7 +360,7 @@ export component Tabs inherits Rectangle {
     }
     HorizontalLayout {
         x: 0px;
-        padding-left: 2px;
+        padding-left: Tokens.space-hair;
         alignment: start;
         for tab[i] in root.tabs: Tab {
             text: tab;
@@ -390,8 +390,8 @@ export component PathBar inherits HorizontalLayout {
     in property <[string]> names;
     callback picked(index: int);
     alignment: start;
-    padding-left: 6px;
-    padding-right: 6px;
+    padding-left: Tokens.space-small;
+    padding-right: Tokens.space-small;
     horizontal-stretch: 1;
     for name[i] in root.names: HorizontalLayout {
         if i > 0: Middle {
@@ -403,7 +403,7 @@ export component PathBar inherits HorizontalLayout {
         }
         part := Press {
             private property <bool> last: i == root.names.length - 1;
-            width: ceil(words.preferred-width / 1px) * 1px + 12px;
+            width: ceil(words.preferred-width / 1px) * 1px + 2 * Tokens.space-small;
             height: Tokens.settings-segment-height;
             accessible-role: AccessibleRole.button;
             accessible-label: name;
@@ -432,11 +432,11 @@ export component PathBar inherits HorizontalLayout {
 // The row of buttons at the top of an app.
 export component Toolbar inherits HorizontalLayout {
     height: Tokens.file-toolbar-height;
-    padding-left: 12px;
-    padding-right: 12px;
-    padding-top: 6px;
-    padding-bottom: 6px;
-    spacing: 6px;
+    padding-left: Tokens.space-medium;
+    padding-right: Tokens.space-medium;
+    padding-top: Tokens.space-small;
+    padding-bottom: Tokens.space-small;
+    spacing: Tokens.space-small;
     vertical-stretch: 0;
     @children
 }
@@ -446,8 +446,8 @@ export component StatusBar inherits HorizontalLayout {
     in property <string> text;
     in property <string> note;
     height: Tokens.bar-height;
-    padding-left: 18px;
-    padding-right: 18px;
+    padding-left: Tokens.space-large;
+    padding-right: Tokens.space-large;
     vertical-stretch: 0;
     Small {
         text: root.text;
@@ -462,10 +462,10 @@ export component StatusBar inherits HorizontalLayout {
 // The line between two sides, to drag. Bind `at` to the left side's width. A double click puts it
 // back.
 export component Divider inherits Rectangle {
-    in-out property <length> at: 180px;
-    in property <length> narrowest: 120px;
-    in property <length> widest: 320px;
-    in property <length> usual: 180px;
+    in-out property <length> at: Tokens.split-usual;
+    in property <length> narrowest: Tokens.split-narrowest;
+    in property <length> widest: Tokens.split-widest;
+    in property <length> usual: Tokens.split-usual;
     width: 1px;
     horizontal-stretch: 0;
     background: Colors.line;
@@ -482,15 +482,15 @@ export component Divider inherits Rectangle {
         focus-on-click: false;
         key-pressed(event) => {
             if event.text == Key.LeftArrow || event.text == Key.RightArrow {
-                root.at = clamp(root.at + (event.text == Key.LeftArrow ? -12px : 12px), root.narrowest, root.widest);
+                root.at = clamp(root.at + (event.text == Key.LeftArrow ? -1 * Tokens.space-medium : Tokens.space-medium), root.narrowest, root.widest);
                 return accept;
             }
             return reject;
         }
     }
     touch := TouchArea {
-        x: -6px;
-        width: 13px;
+        x: -1 * Tokens.space-small;
+        width: 2 * Tokens.space-small + 1px;
         mouse-cursor: MouseCursor.col-resize;
         moved => {
             root.at = clamp(root.at + self.mouse-x - self.pressed-x, root.narrowest, root.widest);

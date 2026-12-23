@@ -53,7 +53,7 @@ export component Progress inherits Rectangle {
     in property <float> value;
     in property <bool> busy;
     height: Tokens.loading-incoming-height;
-    min-width: 60px;
+    min-width: Tokens.line-loading-shortest;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.progress-indicator;
     accessible-value: round(root.value * 100) + "%";
@@ -84,7 +84,7 @@ export component Incoming inherits Rectangle {
     in property <float> value;
     in property <bool> paused;
     height: Tokens.loading-incoming-height;
-    min-width: 60px;
+    min-width: Tokens.line-loading-shortest;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.progress-indicator;
     accessible-value: round(root.value * 100) + "%";
@@ -115,12 +115,12 @@ export component Placeholder inherits VerticalLayout {
     accessible-role: AccessibleRole.progress-indicator;
     accessible-label: "Loading";
     alignment: center;
-    spacing: 15px;
+    spacing: Tokens.space-roomy;
     private property <[float]> first: [0.62, 0.48, 0.55, 0.40];
     private property <[float]> second: [0.84, 0.70, 0.92, 0.66];
     for i in root.lines: Rectangle {
         height: Tokens.list-avatar;
-        opacity: Theme.reduce-motion ? 1 : 0.72 + 0.28 * cos(animation-tick() / 520ms * 1rad);
+        opacity: Theme.reduce-motion ? 1 : 0.72 + 0.28 * cos(animation-tick() / Tokens.loading-breath * 1rad);
         Rectangle {
             x: 0px;
             width: Tokens.list-avatar;
@@ -128,19 +128,19 @@ export component Placeholder inherits VerticalLayout {
             background: Colors.groove;
         }
         Rectangle {
-            x: Tokens.list-avatar + 12px;
-            y: 3.5px;
+            x: Tokens.list-avatar + Tokens.space-medium;
+            y: (Tokens.list-avatar / 2 - self.height) / 2;
             width: (parent.width - self.x) * root.first[Math.mod(i, 4)];
-            height: 8px;
-            border-radius: 4px;
+            height: Tokens.loading-placeholder;
+            border-radius: self.height / 2;
             background: Colors.groove;
         }
         Rectangle {
-            x: Tokens.list-avatar + 12px;
-            y: 18.5px;
+            x: Tokens.list-avatar + Tokens.space-medium;
+            y: (Tokens.list-avatar * 1.5 - self.height) / 2;
             width: (parent.width - self.x) * root.second[Math.mod(i, 4)];
-            height: 8px;
-            border-radius: 4px;
+            height: Tokens.loading-placeholder;
+            border-radius: self.height / 2;
             background: Colors.groove;
         }
     }

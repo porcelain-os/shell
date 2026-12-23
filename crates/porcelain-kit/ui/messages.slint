@@ -102,9 +102,9 @@ export component MessageLayer inherits Rectangle {
         }
         over := TouchArea { }
         toast := HorizontalLayout {
-            padding-left: 18px;
-            padding-right: 18px;
-            spacing: 15px;
+            padding-left: Tokens.space-large;
+            padding-right: Tokens.space-large;
+            spacing: Tokens.space-roomy;
             Words {
                 text: Toasts.text;
                 overflow: clip;
@@ -144,14 +144,14 @@ export component MessageLayer inherits Rectangle {
             radius: Tokens.radius-control;
         }
         Icon {
-            x: 18px;
+            x: Tokens.space-large;
             y: (parent.height - self.height) / 2;
             name: Overlays.icon;
         }
         Progress {
-            x: 18px + Tokens.bar-icon-size + 12px;
+            x: Tokens.space-large + Tokens.bar-icon-size + Tokens.space-medium;
             y: (parent.height - self.height) / 2;
-            width: parent.width - self.x - 18px;
+            width: parent.width - self.x - Tokens.space-large;
             value: Overlays.value;
         }
         private property <int> count: Overlays.count;
@@ -205,9 +205,9 @@ export component MessageLayer inherits Rectangle {
         }
         Opening {
             open: root.asking;
-            width: min(Tokens.dialog-width, root.width - 24px);
+            width: min(Tokens.dialog-width, root.width - Tokens.space-huge);
             height: dialog.preferred-height;
-            from: 12px;
+            from: Tokens.space-medium;
             y: root.height * 0.42 - self.height / 2 + self.away;
             accessible-role: AccessibleRole.groupbox;
             accessible-label: root.question.title;
@@ -279,7 +279,7 @@ export component Notice inherits Rectangle {
     callback acted;
     private property <bool> here;
     private property <bool> leaving;
-    private property <length> away: root.here && !root.leaving ? 0px : root.width + 24px;
+    private property <length> away: root.here && !root.leaving ? 0px : root.width + Tokens.space-huge;
     animate away {
         duration: Theme.move;
         easing: Tokens.motion-glide;
@@ -321,10 +321,10 @@ export component Notice inherits Rectangle {
         }
         over := TouchArea { }
         row := HorizontalLayout {
-            padding: 12px;
-            padding-left: 18px;
-            padding-right: 18px;
-            spacing: 12px;
+            padding: Tokens.space-medium;
+            padding-left: Tokens.space-large;
+            padding-right: Tokens.space-large;
+            spacing: Tokens.space-medium;
             VerticalLayout {
                 alignment: start;
                 Icon {
@@ -333,11 +333,11 @@ export component Notice inherits Rectangle {
             }
             VerticalLayout {
                 horizontal-stretch: 1;
-                spacing: 3px;
+                spacing: Tokens.space-tight;
                 Words {
                     text: root.title;
                     strong: true;
-                    height: 18px;
+                    height: Tokens.control-text-height;
                 }
                 Small {
                     text: root.text;
@@ -346,7 +346,7 @@ export component Notice inherits Rectangle {
                     overflow: clip;
                 }
                 if root.action != "": HorizontalLayout {
-                    padding-top: 6px;
+                    padding-top: Tokens.space-small;
                     alignment: start;
                     Button {
                         text: root.action;
@@ -361,7 +361,7 @@ export component Notice inherits Rectangle {
                 alignment: start;
                 x := Press {
                     width: Tokens.button-icon;
-                    height: 18px;
+                    height: Tokens.control-text-height;
                     accessible-role: AccessibleRole.button;
                     accessible-label: "Close";
                     clicked => {
@@ -408,9 +408,9 @@ export component Banner inherits Rectangle {
         border-color: Colors.groove-edge;
     }
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 12px;
+        padding-left: Tokens.notice-toast-padding;
+        padding-right: Tokens.notice-toast-padding;
+        spacing: Tokens.space-medium;
         Middle {
             Icon {
                 name: root.kind == Kind.info ? "info" : root.kind == Kind.good ? "check-circle" : root.kind == Kind.care ? "alert-triangle" : "alert-circle";
@@ -419,7 +419,7 @@ export component Banner inherits Rectangle {
         }
         HorizontalLayout {
             horizontal-stretch: 1;
-            spacing: 4px;
+            spacing: 2 * Tokens.space-hair;
             Words {
                 text: root.title;
                 strong: true;
@@ -469,11 +469,11 @@ export component State inherits VerticalLayout {
     in property <bool> red;
     callback acted;
     alignment: center;
-    padding: 24px;
-    spacing: 6px;
+    padding: Tokens.space-huge;
+    spacing: Tokens.space-small;
     HorizontalLayout {
         alignment: center;
-        padding-bottom: 6px;
+        padding-bottom: Tokens.space-small;
         Icon {
             name: root.icon;
             size: Tokens.dock-tile-icon;
@@ -492,7 +492,7 @@ export component State inherits VerticalLayout {
         overflow: clip;
     }
     if root.action != "": HorizontalLayout {
-        padding-top: 12px;
+        padding-top: Tokens.space-medium;
         alignment: center;
         Button {
             text: root.action;
@@ -514,7 +514,7 @@ export component Steps inherits Rectangle {
     in property <[Step]> steps;
     in-out property <int> at;
     callback finished;
-    height: 210px;
+    height: Tokens.steps-height;
     // The pages lie next to each other; the one you see fades in as it slides into its place.
     Rectangle {
         y: 0px;
@@ -525,17 +525,17 @@ export component Steps inherits Rectangle {
                 duration: Theme.reduce-motion ? 0ms : Tokens.motion-workspace-switch-time;
                 easing: Tokens.motion-glide;
             }
-            x: self.off * 48px;
+            x: self.off * Tokens.steps-slide;
             width: 100%;
             height: 100%;
             opacity: 1 - min(abs(self.off) * 2, 1);
             visible: abs(self.off) < 0.5;
             VerticalLayout {
                 alignment: center;
-                spacing: 6px;
+                spacing: Tokens.space-small;
                 HorizontalLayout {
                     alignment: center;
-                    padding-bottom: 6px;
+                    padding-bottom: Tokens.space-small;
                     Icon {
                         name: step.icon;
                         size: Tokens.dock-tile-icon;
@@ -563,7 +563,7 @@ export component Steps inherits Rectangle {
         }
     }
     PageDots {
-        y: root.height - Tokens.button-height + 3px;
+        y: root.height - Tokens.button-height + Tokens.space-tight;
         count: root.steps.length;
         current <=> root.at;
     }

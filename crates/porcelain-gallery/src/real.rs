@@ -16,7 +16,7 @@ const SECTIONS: i32 = 14;
 const MENUS: i32 = 7;
 const OPEN_BUTTON: LogicalPosition = LogicalPosition { x: 382., y: 155. };
 /// One step of the clock. The mouse moves with every one.
-const TICK: Duration = Duration::from_millis(8);
+const TICK: Duration = Duration::from_millis(8); // not a design value
 /// How long each part of the check takes, in steps.
 const PART: u32 = 75;
 
