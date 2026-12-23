@@ -446,16 +446,16 @@ pub mod glass {
     pub const DARK_HOLD_FROM: f64 = 0.18;
     /// ...and never passes this one, however bright the background is (before the tint).
     pub const DARK_HOLD_MAX: f64 = 0.3;
-    /// The same in light mode, for how dark the blurred background may get. The quiet text on a window's
-    /// thin tint needs it this low.
-    pub const LIGHT_HOLD_FROM: f64 = 0.12;
-    /// The same in light mode, for how dark the blurred background may get. The quiet text on a window's
-    /// thin tint needs it this low.
-    pub const LIGHT_HOLD_MAX: f64 = 0.2;
-    /// Clear glass, in light mode.
+    /// The same in light mode, for how dark the blurred background may get: the top bar, the dock and
+    /// menus.
+    pub const LIGHT_HOLD_FROM: f64 = 0.2;
+    /// The same in light mode, for how dark the blurred background may get: the top bar, the dock and
+    /// menus.
+    pub const LIGHT_HOLD_MAX: f64 = 0.28;
+    /// Glass with less tint, so windows and clear glass, holds back more in light mode.
     pub const CLEAR_LIGHT_HOLD_FROM: f64 = 0.12;
-    /// Clear glass, in light mode.
-    pub const CLEAR_LIGHT_HOLD_MAX: f64 = 0.2;
+    /// Glass with less tint, so windows and clear glass, holds back more in light mode.
+    pub const CLEAR_LIGHT_HOLD_MAX: f64 = 0.18;
     /// Fine grain over the blur, so the glass doesn't band.
     pub const NOISE: f64 = 0.02;
     /// In light mode, windows, the top bar and the dock are clearer glass: a much smaller blur, less
