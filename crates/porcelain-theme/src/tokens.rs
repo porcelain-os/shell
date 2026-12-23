@@ -37,15 +37,20 @@ pub struct Palette {
     /// Clear glass, for the control center's floating pieces: a thinner tint, so more of the
     /// background's color comes through.
     pub clear_tint: crate::Color,
-    /// The light along the edge of clear glass, as if lit from the top left: bright at the top left
-    /// corner, almost gone along the middle, a little brighter again at the bottom right.
+    /// The light along the edge of windows and clear glass, as if lit from the top left: bright at the
+    /// top left corner, almost gone along the middle, a little brighter again at the bottom right.
+    /// Light mode has none: white outlines look odd there, and the shadow is enough.
     pub edge_start: crate::Color,
-    /// The light along the edge of clear glass, as if lit from the top left: bright at the top left
-    /// corner, almost gone along the middle, a little brighter again at the bottom right.
+    /// The light along the edge of windows and clear glass, as if lit from the top left: bright at the
+    /// top left corner, almost gone along the middle, a little brighter again at the bottom right.
+    /// Light mode has none: white outlines look odd there, and the shadow is enough.
     pub edge_middle: crate::Color,
-    /// The light along the edge of clear glass, as if lit from the top left: bright at the top left
-    /// corner, almost gone along the middle, a little brighter again at the bottom right.
+    /// The light along the edge of windows and clear glass, as if lit from the top left: bright at the
+    /// top left corner, almost gone along the middle, a little brighter again at the bottom right.
+    /// Light mode has none: white outlines look odd there, and the shadow is enough.
     pub edge_end: crate::Color,
+    /// The soft shadow around a window, right at its edge. It fades out over window.shadow-reach.
+    pub window_shadow: crate::Color,
     /// Thin separator lines.
     pub line: crate::Color,
     /// A switch that is off, the password field.
@@ -91,9 +96,10 @@ pub const LIGHT: Palette = Palette {
     glass_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.55),
     solid: crate::Color::hex(0xF7F9FC),
     clear_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.28),
-    edge_start: crate::Color::hex(0xFFFFFF).with_alpha(0.95),
-    edge_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.12),
-    edge_end: crate::Color::hex(0xFFFFFF).with_alpha(0.6),
+    edge_start: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    edge_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    edge_end: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    window_shadow: crate::Color::hex(0x000000).with_alpha(0.16),
     line: crate::Color::hex(0x223149).with_alpha(0.1),
     track: crate::Color::hex(0x223149).with_alpha(0.16),
     thin_track: crate::Color::hex(0x223149).with_alpha(0.18),
@@ -125,6 +131,7 @@ pub const DARK: Palette = Palette {
     edge_start: crate::Color::hex(0xFFFFFF).with_alpha(0.42),
     edge_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.04),
     edge_end: crate::Color::hex(0xFFFFFF).with_alpha(0.2),
+    window_shadow: crate::Color::hex(0x000000).with_alpha(0.42),
     line: crate::Color::hex(0xFFFFFF).with_alpha(0.1),
     track: crate::Color::hex(0xFFFFFF).with_alpha(0.18),
     thin_track: crate::Color::hex(0xFFFFFF).with_alpha(0.2),
@@ -156,6 +163,7 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
         edge_start: a.edge_start.mix(b.edge_start, t),
         edge_middle: a.edge_middle.mix(b.edge_middle, t),
         edge_end: a.edge_end.mix(b.edge_end, t),
+        window_shadow: a.window_shadow.mix(b.window_shadow, t),
         line: a.line.mix(b.line, t),
         track: a.track.mix(b.track, t),
         thin_track: a.thin_track.mix(b.thin_track, t),
@@ -185,18 +193,47 @@ pub mod glass {
     pub const BLUR_PASSES: usize = 3;
     /// How far the blur spreads: 3 passes at offset 3 is niri's match for the deck's 30px blur.
     pub const BLUR_OFFSET: usize = 3;
-    /// How much more colorful the blurred background gets: 1.8 times.
+    /// How much more colorful the blurred background gets: 1.8 times. Glass over glass adds no more
+    /// color, so stacked windows never turn neon.
     pub const SATURATION: f64 = 1.8;
+    /// Text stays readable over anything: in dark mode the blurred background's brightness is held
+    /// back from this amount on...
+    pub const DARK_HOLD_FROM: f64 = 0.18;
+    /// ...and never passes this one, however bright the background is (before the tint).
+    pub const DARK_HOLD_MAX: f64 = 0.3;
+    /// The same in light mode, for how dark the blurred background may get.
+    pub const LIGHT_HOLD_FROM: f64 = 0.2;
+    /// The same in light mode, for how dark the blurred background may get.
+    pub const LIGHT_HOLD_MAX: f64 = 0.3;
+    /// Clear glass has less tint, so in light mode it holds back more.
+    pub const CLEAR_LIGHT_HOLD_FROM: f64 = 0.12;
+    /// Clear glass has less tint, so in light mode it holds back more.
+    pub const CLEAR_LIGHT_HOLD_MAX: f64 = 0.2;
     /// Fine grain over the blur, so the glass doesn't band.
     pub const NOISE: f64 = 0.02;
-    /// The light along clear glass's edge: how wide it is, the angle it runs at (150 degrees is from
-    /// the top left down to the bottom right), and how far in from both ends the faint middle starts.
+    /// In light mode, windows, the top bar and the dock are clearer glass: a much smaller blur, less
+    /// color and more grain. Menus and the control center keep the blur above, so that words behind
+    /// them don't show through.
+    pub const LIGHT_BLUR_OFFSET: usize = 1;
+    /// In light mode, windows, the top bar and the dock are clearer glass: a much smaller blur, less
+    /// color and more grain. Menus and the control center keep the blur above, so that words behind
+    /// them don't show through.
+    pub const LIGHT_SATURATION: f64 = 1.5;
+    /// In light mode, windows, the top bar and the dock are clearer glass: a much smaller blur, less
+    /// color and more grain. Menus and the control center keep the blur above, so that words behind
+    /// them don't show through.
+    pub const LIGHT_NOISE: f64 = 0.08;
+    /// The light along the edge of windows and clear glass: how wide it is, the angle it runs at
+    /// (150 degrees is from the top left down to the bottom right), and how far in from both ends the
+    /// faint middle starts.
     pub const EDGE_WIDTH: f64 = 1.0;
-    /// The light along clear glass's edge: how wide it is, the angle it runs at (150 degrees is from
-    /// the top left down to the bottom right), and how far in from both ends the faint middle starts.
+    /// The light along the edge of windows and clear glass: how wide it is, the angle it runs at
+    /// (150 degrees is from the top left down to the bottom right), and how far in from both ends the
+    /// faint middle starts.
     pub const EDGE_ANGLE: usize = 150;
-    /// The light along clear glass's edge: how wide it is, the angle it runs at (150 degrees is from
-    /// the top left down to the bottom right), and how far in from both ends the faint middle starts.
+    /// The light along the edge of windows and clear glass: how wide it is, the angle it runs at
+    /// (150 degrees is from the top left down to the bottom right), and how far in from both ends the
+    /// faint middle starts.
     pub const EDGE_MIDDLE: f64 = 0.38;
 }
 
@@ -320,6 +357,15 @@ pub mod window {
     pub const RESIZE_BAND_INSIDE: f64 = 2.0;
     /// How far a corner's band reaches along each side.
     pub const RESIZE_BAND_CORNER: f64 = 16.0;
+    /// The soft shadow around windows (color.window-shadow): how far it reaches, and how far down it
+    /// sits.
+    pub const SHADOW_REACH: f64 = 34.0;
+    /// The soft shadow around windows (color.window-shadow): how far it reaches, and how far down it
+    /// sits.
+    pub const SHADOW_DROP: f64 = 8.0;
+    /// Shadows of windows stacked right on top of each other don't add up to a black rim: a window's
+    /// shadow fades out as a window above comes to cover it, over this distance.
+    pub const SHADOW_MERGE: f64 = 24.0;
     /// How many workspaces there can be.
     pub const MAX_WORKSPACES: usize = 9;
 }
