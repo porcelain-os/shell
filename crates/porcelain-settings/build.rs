@@ -161,6 +161,7 @@ fn main() {
         accent,
         glow,
         glass_tint,
+        window_tint,
         solid,
         line,
         track,

@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.10.0
+Version:        0.11.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -105,6 +105,17 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Wed Dec 23 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.11.0-1
+- New colors in light mode: the accent is a quiet green-blue, and small text a
+  touch cooler
+- Settings' window is clearer glass in light mode (44%)
+
+* Wed Dec 23 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.10.1-1
+- Sound: HDMI and DisplayPort outputs with no screen plugged in are hidden, and
+  appear as soon as one is. They show the screen's name, or "HDMI"
+- Sound: an output shared by speakers and headphones is named after the one in
+  use
+
 * Wed Dec 23 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.10.0-1
 - Settings is a window: Appearance (light or dark, Reduce transparency, Reduce
   motion), Displays (resolution, refresh rate, size), Dock (add, remove and

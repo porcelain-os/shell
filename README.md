@@ -44,7 +44,8 @@ Clicking a status icon opens its menu under it (click again, Esc or a click else
 
 - Network: turn Wi-Fi on or off, see nearby networks, join one (a password field opens for a
   new secured network), and the Ethernet state.
-- Sound: a volume slider (click the speaker in it to mute) and the output to play on.
+- Sound: a volume slider (click the speaker in it to mute) and the output to play on. HDMI and
+  DisplayPort outputs are listed while a screen is plugged in, by the screen's name.
   Scrolling on the sound icon changes the volume too.
 - Battery: the percentage and the time left or until full.
 - Control center: separate pieces of clear glass. Wi-Fi and dark mode (click to turn on or off),
