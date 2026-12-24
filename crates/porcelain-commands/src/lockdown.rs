@@ -544,6 +544,13 @@ fn cut_off(numbers: &BTreeSet<u64>) -> anyhow::Result<()> {
 
 /// The processes with one of these devices open, or its memory mapped.
 fn users(numbers: &BTreeSet<u64>) -> Vec<i32> {
+    // Whoever holds a camera from before it was plugged out holds nothing: the kernel has
+    // forgotten it, and the camera has another number now.
+    let is_there = |number: &&u64| {
+        let (major, minor) = (rustix::fs::major(**number), rustix::fs::minor(**number));
+        system::exists(&format!("/sys/dev/char/{major}:{minor}"))
+    };
+    let numbers: BTreeSet<u64> = numbers.iter().filter(is_there).copied().collect();
     if numbers.is_empty() {
         return Vec::new();
     }
@@ -557,7 +564,7 @@ fn users(numbers: &BTreeSet<u64>) -> Vec<i32> {
             });
             let mapped = || {
                 let maps = fs::read_to_string(format!("/proc/{pid}/maps"));
-                maps.is_ok_and(|maps| maps.contains(AWAY))
+                maps.is_ok_and(|maps| maps.contains(&format!("{AWAY}/pcm")))
             };
             open || mapped()
         })
