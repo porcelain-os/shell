@@ -1,16 +1,20 @@
-import { Tokens, Colors, Large, Small, Words, ListRow, Line, Icon, IconButton, Middle } from "@porcelain";
-import { Page, Group } from "page.slint";
+import { Tokens, Colors, Large, Small, Words, ListRow, Line, Icon } from "@porcelain";
+import { Page, Group, BackRow } from "page.slint";
 import { Settings } from "state.slint";
 
 // A name, and what it is.
 component FactRow inherits ListRow {
-    in property <string> value;
-    height: Tokens.settings-fact-row-height;
-    accessible-value: root.value;
-    Words {
-        text: root.value;
-        quiet: true;
-        horizontal-alignment: right;
+    in property <[string]> values;
+    height: Tokens.settings-fact-row-height + (root.values.length - 1) * (Tokens.control-text-height + Tokens.list-under-gap);
+    accessible-value: root.values.length > 1 ? root.values[0] + ", " + root.values[1] : root.values[0];
+    VerticalLayout {
+        spacing: Tokens.list-under-gap;
+        for value in root.values: Words {
+            height: Tokens.control-text-height;
+            text: value;
+            quiet: true;
+            horizontal-alignment: right;
+        }
     }
 }
 
@@ -37,10 +41,10 @@ export component AboutPage inherits Page {
         }
     }
     Group {
-        for fact in Settings.facts: VerticalLayout {
+        for detail in Settings.details: VerticalLayout {
             FactRow {
-                text: fact.name;
-                value: fact.value;
+                text: detail.name;
+                values: detail.values;
             }
             Line { }
         }
@@ -65,25 +69,11 @@ export component CreditsPage inherits Page {
     init => {
         away.take-focus();
     }
-    HorizontalLayout {
-        spacing: Tokens.space-small;
-        away := IconButton {
-            icon: "chevron-left";
-            name: "Back to About";
-            clicked => {
-                root.back();
-            }
-            key(event) => {
-                if event.text == Key.Escape {
-                    root.back();
-                    return accept;
-                }
-                return reject;
-            }
-        }
-        Words {
-            text: "Credits";
-            strong: true;
+    away := BackRow {
+        name: "Credits";
+        to: "About";
+        back => {
+            root.back();
         }
     }
     Group {
@@ -92,13 +82,13 @@ export component CreditsPage inherits Page {
             { name: "niri", value: "The window system ours grew from" },
             { name: "Slint", value: "Draws Porcelain's apps" },
             { name: "Feather", value: "Icons" },
-            { name: "Lucide", value: "The wired network icon" },
+            { name: "Lucide", value: "Icons" },
             { name: "Red Hat Display and Mono", value: "Fonts" },
         ]: VerticalLayout {
             if i > 0: Line { }
             FactRow {
                 text: credit.name;
-                value: credit.value;
+                values: [credit.value];
             }
         }
     }

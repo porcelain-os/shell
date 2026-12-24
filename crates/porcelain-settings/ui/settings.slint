@@ -1,27 +1,27 @@
 // The Settings window: the pages on the left, the chosen one on the right.
 //
-// A new page takes three things: its own file next to this one, a line in `pages`, and a line
-// under "The pages". What it shows and asks for goes into `Settings` (state.slint).
+// A new page takes three things: its own file next to this one, a line in `pages` (src/pages.rs),
+// and a line under "The pages". What it shows and asks for goes into `Settings` (state.slint).
 import { PorcelainWindow, Art, Theme, Tokens, Picks, Choice, Scroller, UprightLine } from "@porcelain";
 import { Settings } from "state.slint";
 import { AppearancePage } from "appearance.slint";
 import { DisplaysPage } from "displays.slint";
+import { NightLightPage } from "night-light.slint";
 import { DockPage } from "dock.slint";
+import { MousePage, TouchpadPage } from "pointers.slint";
+import { KeyboardPage, AddLanguagePage } from "keyboard.slint";
+import { PowerPage } from "power.slint";
 import { AboutPage, CreditsPage } from "about.slint";
 
 export { Art, Theme, Settings }
 
 export component SettingsWindow inherits PorcelainWindow {
-    in-out property <[Choice]> pages: [
-        { icon: "sun", text: "Appearance" },
-        { icon: "monitor", text: "Displays" },
-        { icon: "sidebar", text: "Dock" },
-        { icon: "info", text: "About" },
-    ];
-    // The one chosen in the list, and Credits, which opens from About.
+    // Only those that do something on this computer.
+    in property <[Choice]> pages;
+    // The one chosen in the list, and one opened from it, like Credits from About.
     in-out property <int> page;
-    private property <bool> credits;
-    private property <string> open: root.credits ? "Credits" : root.pages[root.page].text;
+    private property <string> inner;
+    out property <string> open: root.inner != "" ? root.inner : root.pages[root.page].text;
     // Something may have changed since the last page.
     callback page-opened();
     callback file-changed();
@@ -32,8 +32,14 @@ export component SettingsWindow inherits PorcelainWindow {
     min-width: Tokens.settings-width;
     private property <length> page-width: Tokens.settings-width - Tokens.settings-sidebar-width - 1px;
 
-    function show(credits: bool) {
-        root.credits = credits;
+    // Another page, because the one that was open is gone.
+    public function leave(page: int) {
+        root.page = page;
+        root.show("");
+        list.focus();
+    }
+    function show(inner: string) {
+        root.inner = inner;
         view.at = 0px;
         root.page-opened();
     }
@@ -59,7 +65,7 @@ export component SettingsWindow inherits PorcelainWindow {
                     items: root.pages;
                     current <=> root.page;
                     picked => {
-                        root.show(false);
+                        root.show("");
                     }
                 }
             }
@@ -80,15 +86,31 @@ export component SettingsWindow inherits PorcelainWindow {
                 // ---- The pages
                 if root.open == "Appearance": AppearancePage { }
                 if root.open == "Displays": DisplaysPage { }
+                if root.open == "Night light": NightLightPage { }
                 if root.open == "Dock": DockPage { }
+                if root.open == "Mouse": MousePage { }
+                if root.open == "Touchpad": TouchpadPage { }
+                if root.open == "Keyboard": KeyboardPage {
+                    add => {
+                        root.show("Add a language");
+                    }
+                }
+                if root.open == "Add a language": AddLanguagePage {
+                    room: view.seen - Tokens.settings-page-top - Tokens.settings-page-padding;
+                    back => {
+                        root.show("");
+                        list.focus();
+                    }
+                }
+                if root.open == "Power": PowerPage { }
                 if root.open == "About": AboutPage {
                     credits => {
-                        root.show(true);
+                        root.show("Credits");
                     }
                 }
                 if root.open == "Credits": CreditsPage {
                     back => {
-                        root.show(false);
+                        root.show("");
                         list.focus();
                     }
                 }

@@ -6,6 +6,8 @@
 //!   `porcelain-settings-daemon`, which applies the file.
 
 mod about;
+mod controls;
+mod pages;
 mod pictures;
 mod screens;
 mod window;

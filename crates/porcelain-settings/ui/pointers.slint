@@ -1,0 +1,120 @@
+// The Mouse and Touchpad pages. What both have is written once.
+import { Tokens, ListRow, Line, Toggle, Segments } from "@porcelain";
+import { Page, Group, SlideRow } from "page.slint";
+import { Settings, Pointer } from "state.slint";
+
+component Speeds inherits VerticalLayout {
+    in-out property <Pointer> pointer;
+    in property <[string]> ways;
+    callback edited;
+    SlideRow {
+        text: "Pointer speed";
+        from: "Slow";
+        to: "Fast";
+        value <=> root.pointer.speed;
+        moved => {
+            root.edited();
+        }
+    }
+    Line { }
+    SlideRow {
+        text: "Scroll speed";
+        from: "Slow";
+        to: "Fast";
+        value <=> root.pointer.scroll-speed;
+        moved => {
+            root.edited();
+        }
+    }
+    Line { }
+    ListRow {
+        text: "Scroll direction";
+        // What the choice means, in words.
+        under: root.ways[root.pointer.direction];
+        Segments {
+            name: "Scroll direction";
+            choices: [{ text: "Normal" }, { text: "Reversed" }];
+            // Words need more room than numbers.
+            each: 1.5 * Tokens.settings-segment-width;
+            current <=> root.pointer.direction;
+            picked => {
+                root.edited();
+            }
+        }
+    }
+    Line { }
+}
+
+component LeftHanded inherits ListRow {
+    in-out property <bool> on;
+    callback edited;
+    text: "Left-handed";
+    under: "Swaps the left and right buttons";
+    Toggle {
+        name: "Left-handed";
+        on <=> root.on;
+        toggled => {
+            root.edited();
+        }
+    }
+}
+
+export component MousePage inherits Page {
+    Group {
+        Speeds {
+            pointer <=> Settings.mouse;
+            ways: ["Roll the wheel down to go down the page", "Roll the wheel up to go down the page"];
+            edited => {
+                Settings.changed();
+            }
+        }
+        LeftHanded {
+            on <=> Settings.mouse.left-handed;
+            edited => {
+                Settings.changed();
+            }
+        }
+    }
+}
+
+export component TouchpadPage inherits Page {
+    Group {
+        Speeds {
+            pointer <=> Settings.touchpad;
+            ways: ["Slide up to go down the page", "Slide down to go down the page"];
+            edited => {
+                Settings.changed();
+            }
+        }
+        ListRow {
+            text: "Tap to click";
+            under: "A light tap is enough, no need to press";
+            Toggle {
+                name: "Tap to click";
+                on <=> Settings.touchpad.tap;
+                toggled => {
+                    Settings.changed();
+                }
+            }
+        }
+        Line { }
+        ListRow {
+            text: "Ignore while typing";
+            under: "Your palm doesn't move the pointer";
+            Toggle {
+                name: "Ignore while typing";
+                on <=> Settings.touchpad.ignore-while-typing;
+                toggled => {
+                    Settings.changed();
+                }
+            }
+        }
+        Line { }
+        LeftHanded {
+            on <=> Settings.touchpad.left-handed;
+            edited => {
+                Settings.changed();
+            }
+        }
+    }
+}

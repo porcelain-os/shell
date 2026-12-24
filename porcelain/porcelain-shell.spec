@@ -54,6 +54,8 @@ Requires:       upower
 Requires:       swaylock
 # The names of the keyboard layouts.
 Requires:       xkeyboard-config
+# The names of the graphics chips, for About.
+Requires:       hwdata
 # GPU drivers, loaded at run time.
 Requires:       mesa-dri-drivers
 Requires:       mesa-libEGL
@@ -114,6 +116,10 @@ fc-cache -sf >/dev/null 2>&1 || :
   and drop-downs, light and dark. What it does is the same
 - Settings: the keyboard moves between the dock's apps with the arrows, and
   Delete takes one out. The page follows the keyboard
+- Settings has new pages: Night light, Mouse, Touchpad, Keyboard and Power. Only
+  what works on the computer is there
+- About shows more: the computer's name, graphics, storage, and the day the
+  system is from
 - New in the settings file, applied at once:
   mouse, touchpad and keyboard (with a niri that has SetInput), night light, and
   when the screen turns off and the computer goes to sleep

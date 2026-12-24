@@ -1,0 +1,64 @@
+import { ListRow, Line, Dropdown, Words } from "@porcelain";
+import { Page, Group } from "page.slint";
+import { Settings, Rest } from "state.slint";
+
+component Times inherits Group {
+    in-out property <Rest> rest;
+    callback screen-picked(index: int);
+    callback sleep-picked(index: int);
+    ListRow {
+        text: "Turn off the screen after";
+        Dropdown {
+            name: "Turn off the screen after";
+            choices: root.rest.screens;
+            current <=> root.rest.screen;
+            picked(index) => {
+                root.screen-picked(index);
+            }
+        }
+    }
+    // Only times from the screen's own up: it would never turn off by itself before an earlier one.
+    if Settings.can-sleep: VerticalLayout {
+        Line { }
+        ListRow {
+            text: "Sleep after";
+            under: root.rest.sleeps.length > 1 ? "" : "While the screen stays on, so does the computer";
+            if root.rest.sleeps.length > 1: Dropdown {
+                name: "Sleep after";
+                choices: root.rest.sleeps;
+                current <=> root.rest.sleep;
+                picked(index) => {
+                    root.sleep-picked(index);
+                }
+            }
+            if root.rest.sleeps.length == 1: Words {
+                text: root.rest.sleeps[0];
+                quiet: true;
+            }
+        }
+    }
+}
+
+export component PowerPage inherits Page {
+    if Settings.has-battery: Times {
+        name: "On battery";
+        rest <=> Settings.on-battery;
+        screen-picked(index) => {
+            Settings.set-screen-off(true, index);
+        }
+        sleep-picked(index) => {
+            Settings.set-sleep(true, index);
+        }
+    }
+    // A computer without a battery is always plugged in.
+    Times {
+        name: Settings.has-battery ? "Plugged in" : "";
+        rest <=> Settings.plugged-in;
+        screen-picked(index) => {
+            Settings.set-screen-off(false, index);
+        }
+        sleep-picked(index) => {
+            Settings.set-sleep(false, index);
+        }
+    }
+}

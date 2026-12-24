@@ -1,0 +1,217 @@
+#!/bin/bash
+# Uses every control of the Night light, Mouse, Touchpad, Keyboard and Power pages with the
+# keyboard, in a real niri without a screen, and checks what the settings file says after each.
+# The settings daemon runs too. With a niri that has SetInput, niri must follow the languages.
+#   test-settings-pages.sh path/to/porcelain-settings [folder for the pictures]
+# Needs niri, sway, wtype, grim, jq, dbus-daemon, python3-dbus, python3-gobject, xkeyboard-config
+# and Mesa's software renderer.
+set -euo pipefail
+settings=$(realpath "$1")
+here=$(dirname "$(realpath "$0")")
+dir=$(mktemp -d)
+pictures=${2:-$dir}
+mkdir -p "$pictures" "$dir/porcelain"
+export XDG_RUNTIME_DIR=$dir/run HOME=$dir XDG_CONFIG_HOME=$dir
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+file=$dir/porcelain/settings.json
+status=$XDG_RUNTIME_DIR/porcelain/status.json
+
+fail() {
+  echo "FAILED: $1"
+  [ -f "$file" ] && jq -c '{input, night_light, power}' "$file"
+  WAYLAND_DISPLAY=wayland-1 grim "$pictures/failed.png" || true
+  tail -n 20 "$dir"/*.log
+  exit 1
+}
+wait_for() { # what, command...
+  for _ in $(seq 100); do "${@:2}" >/dev/null 2>&1 && return; sleep 0.1; done
+  fail "no $1 after 10 s"
+}
+
+# The system: a bus with a battery, and a computer that can sleep.
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$dir/bus
+dbus-daemon --session --nofork --nopidfile --address="$DBUS_SYSTEM_BUS_ADDRESS" > "$dir/bus.log" 2>&1 &
+wait_for bus test -S "$dir/bus"
+python3 "$here/fake-system.py" "$dir/system.log" > "$dir/fake.log" 2>&1 &
+wait_for "stand-ins for the system" grep -q ready "$dir/system.log"
+
+printf 'output HEADLESS-1 resolution 1600x900\ndefault_border none\n' > "$dir/sway.conf"
+# A copy, without the file capability that containers refuse to run.
+cp "$(command -v sway)" "$dir/sway"
+"$dir/sway" -c "$dir/sway.conf" > "$dir/sway.log" 2>&1 &
+wait_for sway test -S "$XDG_RUNTIME_DIR/wayland-1"
+cat > "$dir/niri.kdl" <<'K'
+input { keyboard { xkb { layout "us"; }; }; }
+hotkey-overlay { skip-at-startup; }
+gestures { hot-corners { off; }; }
+window-rule { open-floating true; default-floating-position x=400 y=200 relative-to="top-left"; }
+K
+WAYLAND_DISPLAY=wayland-1 niri -c "$dir/niri.kdl" > "$dir/niri.log" 2>&1 &
+wait_for niri compgen -G "$XDG_RUNTIME_DIR/niri.*.sock"
+NIRI_SOCKET=$(compgen -G "$XDG_RUNTIME_DIR/niri.*.sock")
+WAYLAND_DISPLAY=$(basename "$NIRI_SOCKET" | cut -d. -f2)
+export NIRI_SOCKET WAYLAND_DISPLAY
+
+"$settings" --daemon > "$dir/daemon.log" 2>&1 &
+wait_for "status" grep -q '"battery": true' "$status"
+sleep 0.5
+real=$(cat "$status")
+echo "what the daemon found: $(jq -c . <<< "$real")"
+display=$(jq -r '.night_light | keys[0]' <<< "$real")
+
+# Everything the pages can ask for, whatever this niri can do: they only write the file.
+can() { # jq changes
+  jq "$1" <<< "$real" > "$status.new"
+  mv "$status.new" "$status"
+}
+all=".night_light[\"$display\"] = true | .input = true | .touchpad = true"
+can "$all"
+
+pid=
+windows() { niri msg --json windows | jq length; }
+none() { [ "$(windows)" = 0 ]; }
+some() { [ "$(windows)" != 0 ]; }
+page() { # which one, counted from 0
+  if [ -n "$pid" ]; then
+    kill "$pid"
+    wait "$pid" 2>/dev/null || true
+    wait_for "closed window" none
+  fi
+  "$settings" > "$dir/settings.log" 2>&1 &
+  pid=$!
+  wait_for window some
+  sleep 1
+  for _ in $(seq "$1"); do press Down; done
+}
+press() { # keys
+  local key
+  for key in "$@"; do wtype -k "$key"; sleep 0.15; done
+}
+say() { # name, jq expression, what it must be
+  local got
+  for _ in $(seq 30); do
+    got=$(jq -c "$2" "$file")
+    if [ "$got" = "$3" ]; then echo "$1: ok"; return; fi
+    sleep 0.1
+  done
+  fail "$1: $2 is $got, not $3"
+}
+picture() { sleep 0.4; WAYLAND_DISPLAY=wayland-1 grim -g '400,200 720x480' "$pictures/$1.png"; }
+
+page 2
+press Tab space
+say "night light on" .night_light.enabled true
+press Tab; wtype 21; sleep 0.3; wtype 30
+say "night light from" .night_light.start '"21:30"'
+press Tab; wtype 06; sleep 0.3; wtype 15
+say "night light to" .night_light.end '"06:15"'
+press Tab End
+say "strongest" .night_light.strength 100
+press Home
+say "weakest" .night_light.strength 10
+picture night-light
+press Right Right
+say "in between" '.night_light.strength > 10 and .night_light.strength < 40' true
+
+pointer() { # mouse or touchpad, whether usual scrolling is "natural"
+  press Tab End
+  say "$1: fastest pointer" ".input.$1.speed" "$(jq -n 1.0)"
+  press Home
+  say "$1: slowest pointer" ".input.$1.speed" "$(jq -n -- -1.0)"
+  press Tab End
+  say "$1: fastest scrolling" ".input.$1.scroll_speed" "$(jq -n 4.0)"
+  press Home
+  say "$1: slowest scrolling" ".input.$1.scroll_speed" 0.25
+  press Tab Right
+  say "$1: scrolls the other way" ".input.$1.natural_scroll" "$([ "$2" = true ] && echo false || echo true)"
+  press Left
+  say "$1: scrolls the usual way" ".input.$1.natural_scroll" "$2"
+}
+page 4
+pointer mouse false
+press Tab space
+say "mouse: left-handed" .input.mouse.left_handed true
+picture mouse
+
+page 5
+pointer touchpad true
+press Tab space
+say "touchpad: no tapping" .input.touchpad.tap_to_click false
+press Tab space
+say "touchpad: also while typing" .input.touchpad.ignore_while_typing false
+press Tab space
+say "touchpad: left-handed" .input.touchpad.left_handed true
+say "the mouse stays as it was" .input.mouse.speed "$(jq -n -- -1.0)"
+picture touchpad
+
+# The languages. "Add a language" opens a list with a search.
+names() { niri msg --json keyboard-layouts | jq -c .names; }
+follows() { # what niri must say, if it can
+  jq -e .input <<< "$real" > /dev/null || return 0
+  for _ in $(seq 30); do [ "$(names)" = "$1" ] && return; sleep 0.1; done
+  fail "niri has $(names), not $1"
+}
+page 6
+say "the installer's language stays" .input.keyboard.layouts null
+press Tab Return
+wtype "czech qw"
+sleep 0.3
+picture add-a-language
+press Return
+say "added a language" .input.keyboard.layouts '[{"layout":"us","variant":""},{"layout":"cz","variant":"qwerty"}]'
+follows '["English (US)","Czech (QWERTY)"]'
+picture keyboard
+# Both languages, the row that adds one, and then the shortcut.
+page 6
+press Tab Tab Tab Tab Return Down Return
+say "Alt + Shift" .input.keyboard.switch_shortcut '"alt_shift"'
+press Return Down Return
+say "Caps Lock" .input.keyboard.switch_shortcut '"caps_lock"'
+press Return Down Return
+say "no shortcut" .input.keyboard.switch_shortcut '"none"'
+press Return Up Up Up Return
+say "Engine key + Space" .input.keyboard.switch_shortcut '"super_space"'
+press Tab End
+say "longest wait" .input.keyboard.repeat_delay 1000
+press Home
+say "shortest wait" .input.keyboard.repeat_delay 200
+press Tab End
+say "fastest repeat" .input.keyboard.repeat_rate 45
+press Home
+say "slowest repeat" .input.keyboard.repeat_rate 5
+page 6
+press Tab Delete
+# (Moving one needs a held key or button, which no virtual device here can do.)
+say "removed a language" .input.keyboard.layouts '[{"layout":"cz","variant":"qwerty"}]'
+follows '["Czech (QWERTY)"]'
+picture keyboard-one
+
+page 7
+press Tab Return Down Down Down Return
+say "screen on battery" .power.battery.screen_off 30
+say "sleep moves along" .power.battery.sleep 30
+press Tab Return Down Return
+say "sleep on battery" .power.battery.sleep 60
+press Tab Return Up Return
+say "screen on the charger" .power.charger.screen_off 5
+press Tab Return Up Return
+say "sleep on the charger" .power.charger.sleep 120
+say "the battery's times stay" .power.battery '{"screen_off":30,"sleep":60}'
+picture power
+
+# Pages that would do nothing aren't there. The open one goes when its touchpad does, and the
+# mouse's opens.
+page 5
+can "$all | .touchpad = false"
+sleep 0.6
+press Tab Tab Tab Tab space
+say "unplugged: the mouse's page opened" .input.mouse.left_handed false
+say "unplugged: the touchpad's settings stay" .input.touchpad.left_handed true
+can '.input = false'
+page 3
+press Tab Return Up Return
+say "older niri: Power comes after Dock" '.power.battery.screen_off' 15
+
+kill -0 "$pid" 2>/dev/null || fail "Settings stopped"

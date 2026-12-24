@@ -6,15 +6,20 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::thread;
+use std::time::Duration;
 
 use anyhow::Context as _;
 use porcelain_settings::displays::{self, Output};
+use porcelain_settings::layouts::{self, Choice};
+use porcelain_settings::status::{self, Status};
 use porcelain_ui::apps::{self, App, Picture};
-use porcelain_ui::config::{self, Settings};
+use porcelain_ui::config::{self, Layout, Settings, SwitchShortcut, TimeOfDay};
 use porcelain_ui::theme::token::settings as token;
 use rustix::event::{PollFd, PollFlags, poll};
-use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Model as _, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 
+use crate::controls::{Controls, Pointer};
+use crate::pages::{self, Times};
 use crate::pictures::{self, Pictures};
 use crate::screens::{self, Screen};
 
@@ -27,6 +32,11 @@ mod ui {
 /// The app id, which the dock and niri's rules know the window by.
 const APP_ID: &str = "porcelain-settings";
 
+/// While a slider moves, the file is written this often: soon enough to feel what it does.
+const MOVING: Duration = Duration::from_millis(80); // not a design value
+/// A time is typed digit by digit; it's written after the last one.
+const TYPING: Duration = Duration::from_millis(600); // not a design value
+
 struct State {
     settings: Settings,
     outputs: HashMap<String, Output>,
@@ -37,12 +47,38 @@ struct State {
     dock: Option<Vec<(usize, String)>>,
     /// The apps offered by "Add an app".
     more: Vec<String>,
+    /// What the computer can do; `None` without the daemon.
+    status: Option<Status>,
+    pages: Vec<(&'static str, &'static str)>,
+    /// What the sliders, switches and times were set to.
+    controls: Option<Controls>,
+    /// They were changed in the window, and the file doesn't say so yet.
+    unsaved: Timer,
+    /// Rewrites the line that says when night light changes next.
+    night: Timer,
+    /// Every language there is, once the Keyboard page needs them.
+    all_languages: Vec<Choice>,
+    keyboard: Option<Keyboard>,
+    /// The languages that the search found.
+    found: Vec<Layout>,
+    /// Each with its times for the screen and for sleep: on battery, plugged in.
+    power: Option<[[Times; 2]; 2]>,
     pictures: Rc<Pictures>,
+    page_rows: Rc<VecModel<ui::Choice>>,
+    language_rows: Rc<VecModel<ui::SortItem>>,
     screen_rows: Rc<VecModel<ui::Screen>>,
     dock_rows: Rc<VecModel<ui::SortItem>>,
 }
 
 type Shared = Rc<RefCell<State>>;
+
+/// What the Keyboard page shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Keyboard {
+    languages: Vec<Layout>,
+    /// `None` for one that was chosen in the installer and that we don't offer.
+    shortcut: Option<SwitchShortcut>,
+}
 
 pub fn run() -> anyhow::Result<()> {
     let outputs = displays::outputs().unwrap_or_else(|err| {
@@ -65,16 +101,31 @@ pub fn run() -> anyhow::Result<()> {
         screens: None,
         dock: None,
         more: Vec::new(),
+        status: status::load(),
+        pages: Vec::new(),
+        controls: None,
+        unsaved: Timer::default(),
+        night: Timer::default(),
+        all_languages: Vec::new(),
+        keyboard: None,
+        found: Vec::new(),
+        power: None,
         pictures: Rc::default(),
+        page_rows: Rc::default(),
+        language_rows: Rc::default(),
         screen_rows: Rc::default(),
         dock_rows: Rc::default(),
     }));
     let page = window.global::<ui::Settings>();
     page.set_screens(state.borrow().screen_rows.clone().into());
     page.set_dock(state.borrow().dock_rows.clone().into());
+    page.set_languages(state.borrow().language_rows.clone().into());
+    page.set_most_languages(config::MAX_LAYOUTS as i32);
+    window.set_pages(state.borrow().page_rows.clone().into());
     connect_pictures(&window, &state);
     connect_changes(&window, &state);
-    show_about(&window, &state);
+    connect_controls(&window, &state);
+    connect_languages(&window, &state);
     show(&window, &state);
 
     // Keeps the file's list of displays complete, for whoever edits it by hand.
@@ -82,7 +133,12 @@ pub fn run() -> anyhow::Result<()> {
 
     watch(&window, &state)?;
     load_wallpapers(&window);
-    window.run().context("the window stopped")
+    window.run().context("the window stopped")?;
+    // Closed right after a change.
+    if state.borrow().unsaved.running() {
+        save_controls(&window, &state);
+    }
+    Ok(())
 }
 
 /// What the design kit draws by itself: icons, glows, edges, menus' glass.
@@ -91,10 +147,14 @@ fn connect_kit(window: &ui::SettingsWindow) {
     porcelain_kit::connect!(window);
 }
 
-/// The pictures of other apps.
+/// Porcelain's logo, and the pictures of other apps.
 fn connect_pictures(window: &ui::SettingsWindow, state: &Shared) {
     let art = window.global::<ui::Art>();
     let pictures = state.borrow().pictures.clone();
+    let logo = pictures.clone();
+    window
+        .global::<ui::Settings>()
+        .on_logo(move |size, scale| logo.logo(size.into(), scale.into()));
     let s = state.clone();
     art.on_app(move |id, size, scale| {
         let app = s.borrow().apps.get(id.as_str()).cloned();
@@ -167,6 +227,42 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
         }
     });
 
+    on!(on_set_screen_off, |settings, state, battery, index| {
+        let [screen, _] = &state.power[usize::from(!battery)];
+        if let Some(time) = screen.times.get(index as usize) {
+            pages::screen_off(idle(settings, battery), *time);
+        }
+    });
+    on!(on_set_sleep, |settings, state, battery, index| {
+        let [_, sleep] = &state.power[usize::from(!battery)];
+        if let Some(time) = sleep.times.get(index as usize) {
+            idle(settings, battery).sleep = *time;
+        }
+    });
+    on!(on_add_language, |settings, state, index| {
+        if let Some(layout) = state.found.get(index as usize)
+            && state.languages.len() < config::MAX_LAYOUTS
+        {
+            let languages = state.languages.iter().chain([layout]);
+            settings.input.keyboard.layouts = languages.cloned().collect();
+        }
+    });
+    on!(on_move_language, |settings, state, from, to| {
+        if let Some(moved) = pages::moved(&state.languages, from as usize, to as usize) {
+            settings.input.keyboard.layouts = moved;
+        }
+    });
+    on!(on_remove_language, |settings, state, index| {
+        if let Some(rest) = pages::without(&state.languages, index as usize) {
+            settings.input.keyboard.layouts = rest;
+        }
+    });
+    on!(on_set_shortcut, |settings, _state, index| {
+        if let Some((shortcut, _)) = pages::SHORTCUTS.get(index as usize) {
+            settings.input.keyboard.switch_shortcut = Some(*shortcut);
+        }
+    });
+
     // A display may have been plugged in, or an app installed, since the window opened.
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_page_opened(move || {
@@ -176,7 +272,118 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
         }
         shared.borrow_mut().apps = apps::load_all();
         show(&window, &shared);
+        if window.get_open() == "About" {
+            read_about(&window);
+        }
     });
+}
+
+/// The times of a computer on battery, or on the charger.
+fn idle(settings: &mut Settings, battery: bool) -> &mut config::Idle {
+    if battery {
+        &mut settings.power.battery
+    } else {
+        &mut settings.power.charger
+    }
+}
+
+/// Sliders, switches and times change what they show by themselves, many times a second while
+/// they move. The file follows a moment later, with all of it at once.
+fn connect_controls(window: &ui::SettingsWindow, state: &Shared) {
+    let page = window.global::<ui::Settings>();
+    let save_in = |wait: Duration, again: bool| {
+        let (weak, shared) = (window.as_weak(), state.clone());
+        move || {
+            let state = shared.borrow();
+            if state.unsaved.running() && !again {
+                return;
+            }
+            let (weak, shared) = (weak.clone(), shared.clone());
+            state.unsaved.start(TimerMode::SingleShot, wait, move || {
+                if let Some(window) = weak.upgrade() {
+                    save_controls(&window, &shared);
+                }
+            });
+        }
+    };
+    page.on_changed(save_in(MOVING, false));
+    page.on_typed(save_in(TYPING, true));
+}
+
+/// Writes what was changed in the window since it last showed the file.
+fn save_controls(window: &ui::SettingsWindow, state: &Shared) {
+    state.borrow().unsaved.stop();
+    let before = state.borrow().controls.clone().unwrap_or_default();
+    let now = read_controls(window);
+    change(window, state, |settings| now.apply(&before, settings));
+}
+
+fn read_controls(window: &ui::SettingsWindow) -> Controls {
+    let page = window.global::<ui::Settings>();
+    let pointer = |p: ui::Pointer| Pointer {
+        speed: p.speed,
+        scroll_speed: p.scroll_speed,
+        reversed: p.direction == 1,
+        left_handed: p.left_handed,
+        tap: p.tap,
+        ignore_while_typing: p.ignore_while_typing,
+    };
+    let time = |hours: i32, minutes: i32| TimeOfDay::new(hours as u16, minutes as u16);
+    let night = page.get_night();
+    let repeat = page.get_repeat();
+    Controls {
+        mouse: pointer(page.get_mouse()),
+        touchpad: pointer(page.get_touchpad()),
+        repeat_wait: repeat.wait,
+        repeat_speed: repeat.speed,
+        night: night.on,
+        night_start: time(night.from_hours, night.from_minutes),
+        night_end: time(night.to_hours, night.to_minutes),
+        night_strength: night.strength,
+    }
+}
+
+fn show_controls(window: &ui::SettingsWindow, controls: &Controls) {
+    let page = window.global::<ui::Settings>();
+    let pointer = |p: &Pointer| ui::Pointer {
+        speed: p.speed,
+        scroll_speed: p.scroll_speed,
+        direction: p.reversed.into(),
+        left_handed: p.left_handed,
+        tap: p.tap,
+        ignore_while_typing: p.ignore_while_typing,
+    };
+    page.set_mouse(pointer(&controls.mouse));
+    page.set_touchpad(pointer(&controls.touchpad));
+    page.set_repeat(ui::Repeat {
+        wait: controls.repeat_wait,
+        speed: controls.repeat_speed,
+    });
+    page.set_night(ui::Night {
+        on: controls.night,
+        from_hours: controls.night_start.hour().into(),
+        from_minutes: controls.night_start.minute().into(),
+        to_hours: controls.night_end.hour().into(),
+        to_minutes: controls.night_end.minute().into(),
+        strength: controls.night_strength,
+    });
+}
+
+fn connect_languages(window: &ui::SettingsWindow, state: &Shared) {
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window
+        .global::<ui::Settings>()
+        .on_find_language(move |search| {
+            let Some(window) = weak.upgrade() else { return };
+            let mut state = shared.borrow_mut();
+            let in_use = state.keyboard.as_ref().map_or(&[][..], |k| &k.languages);
+            let found = pages::find(&state.all_languages, in_use, &search);
+            let names = found.iter().map(|choice| &choice.name);
+            window
+                .global::<ui::Settings>()
+                .set_found_languages(words(names));
+            state.found = found.into_iter().map(|c| c.layout.clone()).collect();
+        });
 }
 
 /// What the pages showed when something was clicked, so an index means what was seen.
@@ -184,6 +391,9 @@ struct Shown {
     screens: Vec<Screen>,
     dock: Vec<(usize, String)>,
     more: Vec<String>,
+    languages: Vec<Layout>,
+    found: Vec<Layout>,
+    power: [[Times; 2]; 2],
 }
 
 impl State {
@@ -192,6 +402,56 @@ impl State {
             screens: self.screens.clone().unwrap_or_default(),
             dock: self.dock.clone().unwrap_or_default(),
             more: self.more.clone(),
+            languages: self
+                .keyboard
+                .as_ref()
+                .map_or_else(Vec::new, |k| k.languages.clone()),
+            found: self.found.clone(),
+            power: self.power.clone().unwrap_or_default(),
+        }
+    }
+
+    /// The languages in use. Until some are chosen here, those are the installer's, and niri
+    /// says which.
+    fn keyboard(&mut self) -> Keyboard {
+        if self.all_languages.is_empty() {
+            self.all_languages = layouts::all().unwrap_or_else(|err| {
+                log::warn!("can't list the languages: {err:#}");
+                Vec::new()
+            });
+            // An empty place for a layout of one's own: chosen, it would do nothing.
+            self.all_languages.retain(|c| c.layout.layout != "custom");
+        }
+        let chosen = &self.settings.input.keyboard;
+        if !chosen.layouts.is_empty() {
+            return Keyboard {
+                languages: chosen.layouts.clone(),
+                shortcut: Some(chosen.switch_shortcut.unwrap_or_default()),
+            };
+        }
+        let names = match layouts::current() {
+            Ok((names, _)) => names,
+            Err(err) => {
+                log::warn!("can't ask for the languages in use: {err:#}");
+                Vec::new()
+            }
+        };
+        let languages: Vec<Layout> = names
+            .iter()
+            .filter_map(|name| self.all_languages.iter().find(|c| c.name == *name))
+            .map(|choice| choice.layout.clone())
+            .collect();
+        let shortcut = chosen.switch_shortcut.or_else(|| {
+            // With one there is nothing to switch, and nothing to ask.
+            if languages.len() > 1 {
+                pages::installed_shortcut(&installed_options()?)
+            } else {
+                None
+            }
+        });
+        Keyboard {
+            languages,
+            shortcut,
         }
     }
 }
@@ -251,7 +511,11 @@ fn change(window: &ui::SettingsWindow, state: &Shared, edit: impl FnOnce(&mut Se
         log::error!("can't save the settings: {err:#}");
         settings = before;
         // The window already shows the choice that didn't work out.
-        state.borrow_mut().screens = None;
+        let mut state = state.borrow_mut();
+        state.screens = None;
+        state.controls = None;
+        state.keyboard = None;
+        state.power = None;
     }
     state.borrow_mut().settings = settings;
     show(window, state);
@@ -284,9 +548,18 @@ fn index(index: Option<usize>) -> i32 {
     index.map_or(-1, |i| i as i32)
 }
 
-/// Brings the window up to date with the settings.
+/// Brings the window up to date with the settings, and with what the computer can do.
 fn show(window: &ui::SettingsWindow, state: &Shared) {
-    let mut state = state.borrow_mut();
+    show_pages(window, state);
+    show_settings(window, &mut state.borrow_mut());
+    if window.get_open() == "Night light" {
+        show_night(window, state);
+    } else {
+        state.borrow().night.stop();
+    }
+}
+
+fn show_settings(window: &ui::SettingsWindow, state: &mut State) {
     let appearance = state.settings.appearance;
     let theme = window.global::<ui::Theme>();
     theme.set_reduce_motion(appearance.reduce_motion);
@@ -349,45 +622,205 @@ fn show(window: &ui::SettingsWindow, state: &Shared) {
         state.dock = Some(dock);
         state.more = more;
     }
-}
 
-fn show_about(window: &ui::SettingsWindow, state: &Shared) {
-    let about = crate::about::read();
-    let page = window.global::<ui::Settings>();
-    page.set_version(about.version.into());
-    page.set_facts(list(about.facts.into_iter().map(|(name, value)| {
-        ui::Fact {
-            name: name.into(),
-            value: value.into(),
+    // What was just changed in the window is newer than the file.
+    let controls = Controls::of(&state.settings);
+    if !state.unsaved.running() && state.controls.as_ref() != Some(&controls) {
+        show_controls(window, &controls);
+        state.controls = Some(controls);
+    }
+
+    if window.get_open() == "Keyboard" {
+        let keyboard = state.keyboard();
+        if state.keyboard.as_ref() != Some(&keyboard) {
+            let rows = keyboard.languages.iter().map(|layout| ui::SortItem {
+                text: pages::layout_name(&state.all_languages, layout).into(),
+                ..Default::default()
+            });
+            update(&state.language_rows, rows.collect());
+            let mut shortcuts = pages::SHORTCUTS.map(|(_, name)| name).to_vec();
+            let chosen = pages::SHORTCUTS
+                .iter()
+                .position(|(shortcut, _)| Some(*shortcut) == keyboard.shortcut);
+            if chosen.is_none() {
+                shortcuts.push("As installed");
+            }
+            page.set_shortcuts(list(shortcuts.into_iter().map(SharedString::from)));
+            page.set_shortcut(chosen.unwrap_or(pages::SHORTCUTS.len()) as i32);
+            page.set_shortcut_note(match keyboard.shortcut {
+                Some(SwitchShortcut::SuperSpace) => pages::ENGINE_KEY.into(),
+                _ => SharedString::new(),
+            });
+            state.keyboard = Some(keyboard);
         }
-    })));
-    let pictures = state.borrow().pictures.clone();
-    page.on_logo(move |size, scale| pictures.logo(size.into(), scale.into()));
+    }
+
+    let can = state.status.clone().unwrap_or_default();
+    page.set_has_battery(can.battery);
+    page.set_can_sleep(can.sleep);
+    let power = &state.settings.power;
+    let power =
+        [power.battery, power.charger].map(|idle| [Times::screen(idle), Times::sleep(idle)]);
+    if state.power.as_ref() != Some(&power) {
+        let rest = |[screen, sleep]: &[Times; 2]| ui::Rest {
+            screens: words(&screen.words()),
+            screen: screen.chosen as i32,
+            sleeps: words(&sleep.words()),
+            sleep: sleep.chosen as i32,
+        };
+        page.set_on_battery(rest(&power[0]));
+        page.set_plugged_in(rest(&power[1]));
+        state.power = Some(power);
+    }
 }
 
-/// Follows the settings file. The thread sleeps on inotify; nothing polls.
+/// The keyboard options chosen in the installer, which systemd keeps.
+fn installed_options() -> Option<String> {
+    use dbus::blocking::{Connection, stdintf::org_freedesktop_dbus::Properties as _};
+    let system = Connection::new_system().ok()?;
+    let localed = system.with_proxy(
+        "org.freedesktop.locale1",
+        "/org/freedesktop/locale1",
+        Duration::from_secs(1), // not a design value
+    );
+    localed
+        .get("org.freedesktop.locale1", "X11Options")
+        .inspect_err(|err| log::warn!("can't ask for the keyboard's options: {err}"))
+        .ok()
+}
+
+/// The pages that work here. If the open one is gone, like Touchpad when it's unplugged, the
+/// one before it opens.
+fn show_pages(window: &ui::SettingsWindow, state: &Shared) {
+    let (old, new) = {
+        let mut state = state.borrow_mut();
+        let new = pages::list(state.status.as_ref());
+        if state.pages == new {
+            return;
+        }
+        let rows = new.iter().map(|(icon, name)| ui::Choice {
+            icon: (*icon).into(),
+            text: (*name).into(),
+            ..Default::default()
+        });
+        update(&state.page_rows, rows.collect());
+        (std::mem::replace(&mut state.pages, new.clone()), new)
+    };
+    let at = window.get_page() as usize;
+    let Some((_, open)) = old.get(at) else { return };
+    match new.iter().position(|(_, name)| name == open) {
+        Some(at) => window.set_page(at as i32),
+        None => {
+            let before = old[..at].iter().rev();
+            let mut left = before.filter_map(|(_, o)| new.iter().position(|(_, name)| name == o));
+            window.invoke_leave(left.next().unwrap_or(0) as i32);
+        }
+    }
+}
+
+/// Night light: the displays that can't do it, and when it changes next.
+fn show_night(window: &ui::SettingsWindow, state: &Shared) {
+    let borrowed = state.borrow();
+    let page = window.global::<ui::Settings>();
+    let can = borrowed.status.as_ref().map(|status| &status.night_light);
+    let without: Vec<&str> = borrowed
+        .screens
+        .iter()
+        .flatten()
+        .filter(|screen| can.is_some_and(|can| can.get(&screen.id) == Some(&false)))
+        .map(|screen| screen.name.as_str())
+        .collect();
+    page.set_night_not_on(if without.is_empty() {
+        SharedString::new()
+    } else {
+        format!("It doesn't work on {}.", without.join(" and ")).into()
+    });
+
+    let (words, minutes) = pages::night_next(&borrowed.settings.night_light, local_time());
+    page.set_night_next(words.into());
+    match minutes {
+        Some(minutes) if borrowed.settings.night_light.enabled => {
+            let (weak, shared) = (window.as_weak(), state.clone());
+            let wait = Duration::from_secs(u64::from(minutes) * 60); // not a design value
+            borrowed.night.start(TimerMode::SingleShot, wait, move || {
+                if let Some(window) = weak.upgrade() {
+                    show_night(&window, &shared);
+                }
+            });
+        }
+        _ => borrowed.night.stop(),
+    }
+}
+
+fn local_time() -> TimeOfDay {
+    // SAFETY: `tm` is plain numbers and a pointer that may be null, and both calls only write to
+    // what is passed to them.
+    let tm = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        tm
+    };
+    TimeOfDay::new(tm.tm_hour as u16, tm.tm_min as u16)
+}
+
+/// Reads about the computer again: the free space changes. The page is there at once, and what
+/// it says a moment later.
+fn read_about(window: &ui::SettingsWindow) {
+    let weak = window.as_weak();
+    let spawned = thread::Builder::new().name("about".into()).spawn(move || {
+        let about = crate::about::read();
+        let _ = in_window(&weak, move |window| {
+            let page = window.global::<ui::Settings>();
+            page.set_version(about.version.into());
+            page.set_details(list(about.details.into_iter().map(|(name, values)| {
+                ui::Detail {
+                    name: name.into(),
+                    values: words(&values),
+                }
+            })));
+        });
+    });
+    if let Err(err) = spawned {
+        log::warn!("can't read about the computer: {err}");
+    }
+}
+
+/// Follows the settings file, and what the computer can do. The thread sleeps on inotify;
+/// nothing polls.
 fn watch(window: &ui::SettingsWindow, state: &Shared) -> anyhow::Result<()> {
-    let watcher = config::Watcher::new().context("can't watch the settings folder")?;
+    let files = [
+        config::Watcher::new().context("can't watch the settings folder")?,
+        status::watcher().context("can't watch the daemon's status")?,
+    ];
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_file_changed(move || {
         let Some(window) = weak.upgrade() else { return };
         // A broken file is probably halfway through an edit; the next save brings a new try.
         if let Ok(settings) = config::load() {
             shared.borrow_mut().settings = settings;
-            show(&window, &shared);
         }
+        if let Some(status) = status::load() {
+            shared.borrow_mut().status = Some(status);
+        }
+        show(&window, &shared);
     });
     let weak = window.as_weak();
     thread::Builder::new()
         .name("settings-file".into())
         .spawn(move || {
             loop {
-                match poll(&mut [PollFd::new(&watcher, PollFlags::IN)], None) {
+                let mut changed = files
+                    .each_ref()
+                    .map(|file| PollFd::new(file, PollFlags::IN));
+                match poll(&mut changed, None) {
                     Ok(_) => {}
                     Err(rustix::io::Errno::INTR) => continue,
                     Err(err) => return log::warn!("can't wait for the settings file: {err}"),
                 }
-                watcher.drain();
+                for file in &files {
+                    file.drain();
+                }
                 if in_window(&weak, |window| window.invoke_file_changed()).is_err() {
                     return;
                 }

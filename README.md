@@ -175,9 +175,23 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
 - Appearance: light or dark, Reduce transparency, Reduce motion.
 - Displays: each connected display's resolution, refresh rate and size. Sizes that would leave
   no room for this window aren't offered.
+- Night light: on or off, from when to when, and how strong. It says when it comes on or goes off
+  next, and which displays can't do it.
 - Dock: the pinned apps. Drag them into order (or Alt with the arrow keys), remove them (the x,
   or Delete), and add others.
-- About: the version, the computer, and Credits.
+- Mouse and Touchpad, a page each: speed, scrolling, left-handed, and for a touchpad tapping and
+  a rest while typing.
+- Keyboard: up to four languages, in order, from a list with a search; the shortcut that switches
+  between them; how long a key is held before it repeats, and how fast then. People see the Super
+  key as the Engine key.
+- Power: when the screen turns off and the computer sleeps, on battery and plugged in. Sleep never
+  comes before the screen's time, so neither setting is without effect.
+- About: the version, the computer (its name, device, processor, graphics, memory, storage, and
+  the day the system is from), and Credits. What isn't known is left out.
+
+Nothing is there only for show. A page or a row that would do nothing on this computer isn't
+there (`src/pages.rs`), going by the daemon's status below: no Touchpad page without a touchpad,
+no battery times without a battery.
 
 There is no Save button: every change is written at once to
 `~/.config/porcelain/settings.json`, which the settings daemon, the bar and the dock follow. The
@@ -234,8 +248,8 @@ The window is in `crates/porcelain-settings/ui`, made of the parts in
 [`crates/porcelain-kit`](crates/porcelain-kit/README.md): no control is drawn here, and no color,
 size or time is a value of its own (`tests/design_values.rs` checks that). Everything can be done
 with the keyboard, and screen readers get every control. A new page is a file with a `Page` in
-it, plus its name and icon and one line that shows it in `settings.slint`; what it reads and
-changes goes in `state.slint`.
+it, plus its name and icon in `src/pages.rs` and one line that shows it in `settings.slint`; what
+it reads and changes goes in `state.slint`.
 
 Behind the window, niri blurs what the glass shows:
 
@@ -293,9 +307,12 @@ cargo test
 a real niri without a screen (it needs niri, sway and wlrctl), and
 `porcelain/test-settings.sh target/release/porcelain-settings` opens Settings there, clicks, and
 checks the picture and the settings file (it needs grim too).
+`porcelain/test-settings-pages.sh target/release/porcelain-settings` uses every control of the
+Night light, Mouse, Touchpad, Keyboard and Power pages with the keyboard, and checks what the
+settings file says after each.
 `porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off, the
 computer "sleep" and the lock screen appear, with stand-ins for logind and UPower (see the script
-for what it needs). CI runs all three.
+for what it needs). CI runs all four.
 
 ## Releases
 
@@ -312,8 +329,8 @@ The Porcelain OS name, logo, icons and other artwork (here, the logo and the Set
 [ASSETS-LICENSE.md](ASSETS-LICENSE.md).
 
 The status, menu, dock and Settings icons are Feather's (feathericons.com, MIT:
-[LICENSES/feather.txt](LICENSES/feather.txt)); the wired network icon is Lucide's
-"ethernet-port" (lucide.dev, ISC: [LICENSES/lucide.txt](LICENSES/lucide.txt)).
+[LICENSES/feather.txt](LICENSES/feather.txt)); the icons of the wired
+network, the mouse, the touchpad, the keyboard and night light are Lucide's (lucide.dev, ISC: [LICENSES/lucide.txt](LICENSES/lucide.txt)).
 
 Settings uses Slint under its GPL-3.0-only option, so the `porcelain-settings` program as a
 whole is under GPL version 3.

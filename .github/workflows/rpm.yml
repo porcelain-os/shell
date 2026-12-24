@@ -76,6 +76,11 @@ jobs:
             dbus-daemon dbus-tools python3-dbus python3-gobject-base
           porcelain/test-daemon.sh target/debug/porcelain-settings-daemon
 
+      - name: Use every new page of Settings in niri
+        run: |
+          dnf5 -y install --setopt=install_weak_deps=False wtype jq xkeyboard-config hwdata
+          porcelain/test-settings-pages.sh target/debug/porcelain-settings
+
       # Not with the other tests, because it changes the computer's own.
       - name: Night light follows a new time zone
         run: |
