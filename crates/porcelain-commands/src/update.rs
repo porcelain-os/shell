@@ -285,6 +285,10 @@ pub fn back(args: &[String]) -> anyhow::Result<ExitCode> {
     if !system::is_admin() {
         return Err(system::as_admin("unupdate", args));
     }
+    // The earlier version may not know lockdown, and then nobody could turn it off.
+    if lockdown::load().is_some() {
+        bail!("lockdown is on");
+    }
     let versions = Versions::load()?;
     let older = |version: &Version| {
         let booted = versions.booted.as_ref();
