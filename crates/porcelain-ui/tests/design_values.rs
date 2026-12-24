@@ -8,7 +8,9 @@
 //! modules and `tests/`) are not checked.
 //!
 //! The apps' windows (`ui/*.slint`) are checked too: no hex color, and no size or time other than
-//! zero and a hairline's one pixel.
+//! zero, a hairline's one pixel and the unit `1ms`. The same marker works there. Two places differ:
+//! `porcelain-theme` is the generated values themselves, and the gallery, which isn't part of the
+//! desktop, may size its own samples; its colors still come from the tokens.
 
 use std::path::{Path, PathBuf};
 
@@ -173,7 +175,9 @@ fn slint_design_value(code: &str) -> Option<&'static str> {
                 "px" | "phx" | "pt" | "rem" | "cm" | "mm" | "in" if number != "0" && !hairline => {
                     return Some("a size of its own");
                 }
-                "ms" | "s" if number != "0" => return Some("a time of its own"),
+                "ms" | "s" if number != "0" && (number, unit.as_str()) != ("1", "ms") => {
+                    return Some("a time of its own");
+                }
                 _ => {}
             }
         }
@@ -190,10 +194,19 @@ fn the_apps_windows_draw_only_with_design_tokens() {
     assert!(!windows.is_empty(), "found no windows");
     let mut found = Vec::new();
     for file in &windows {
+        let path = file.strip_prefix(&crates).unwrap_or(file);
+        if path.starts_with("porcelain-theme") {
+            continue;
+        }
+        let samples = path.starts_with("porcelain-gallery");
         let text = std::fs::read_to_string(file).unwrap();
         for (n, line) in text.lines().enumerate() {
-            if let Some(why) = slint_design_value(code(line)) {
-                let path = file.strip_prefix(&crates).unwrap_or(file);
+            if line.contains(MARKER) {
+                continue;
+            }
+            if let Some(why) = slint_design_value(code(line))
+                && !(samples && why == "a size of its own")
+            {
                 found.push(format!(
                     "{}:{}: {why}: {}",
                     path.display(),
@@ -225,6 +238,7 @@ fn the_check_catches_design_values_in_windows() {
         "border-width: 1px;",
         "x: 0px;",
         "scale: 1px / 1phx;",
+        "time: animation-tick() / 1ms;",
         "font-weight: 500;",
         "y: -1 * root.row;",
         "height: Tokens.h1px-name;",

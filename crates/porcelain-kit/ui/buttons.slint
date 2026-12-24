@@ -1,0 +1,656 @@
+// Things to press.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme, Art } from "theme.slint";
+import { Glow, Ring, Slab, Icon, Words, Small, Press, Middle, Tip, Crisp, Groove, UprightLine, Whole } from "base.slint";
+import { Dots } from "loading.slint";
+import { MenuItem, Menus } from "menus.slint";
+
+// The words and icons inside a button.
+component Face inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> icon;
+    in property <string> arrow;
+    in property <color> ink;
+    in property <bool> lit;
+    in property <bool> pressed;
+    in property <length> side: Tokens.button-padding;
+    padding-left: root.icon != "" ? root.side - Tokens.button-icon-side : root.side;
+    padding-right: root.arrow != "" ? root.side - Tokens.button-arrow-side : root.side;
+    spacing: Tokens.button-gap;
+    if root.icon != "": Middle {
+        Icon {
+            name: root.icon;
+            size: Tokens.button-icon;
+            ink: root.ink;
+        }
+    }
+    if root.text != "": Words {
+        text: root.text;
+        strong: true;
+        color: root.ink;
+        overflow: clip;
+    }
+    if root.arrow != "": Middle {
+        Icon {
+            name: root.arrow;
+            size: Tokens.button-arrow;
+            ink: root.ink;
+        }
+    }
+}
+
+// A button. `main` is the one that does what you came for; `red` can't be undone.
+export component Button inherits Press {
+    in property <string> text;
+    in property <string> icon;
+    in property <string> arrow;
+    in property <bool> main;
+    in property <bool> red;
+    // Stays lit while something it opened is open.
+    in property <bool> open;
+    // Shows this instead of its words, and keeps its size.
+    in property <bool> hides-words;
+    height: Tokens.button-height;
+    width: ceil(face.preferred-width / 1px) * 1px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.clicked();
+    }
+    private property <float> strength: root.enabled ? 1 : Tokens.control-disabled;
+    // Pressed, it gives a little.
+    private property <length> give: root.pressed && !Theme.reduce-motion ? 1phx : 0px;
+    Glow {
+        width: 100%;
+        height: 100%;
+        lit: root.hovered || root.open;
+        pressed: root.pressed;
+    }
+    Ring {
+        width: 100%;
+        height: 100%;
+        shown: root.focused;
+    }
+    Slab {
+        x: root.give;
+        y: root.give;
+        width: root.width - 2 * root.give;
+        height: root.height - 2 * root.give;
+        main: root.main;
+        pressed: root.pressed;
+        opacity: root.strength;
+    }
+    face := Face {
+        text: root.text;
+        icon: root.icon;
+        arrow: root.arrow;
+        ink: root.main ? Colors.main-text : root.red ? Colors.red-words : Colors.text;
+        opacity: root.hides-words ? 0 : root.strength;
+        animate opacity {
+            duration: Tokens.motion-hover-in;
+        }
+    }
+    @children
+}
+
+// A button for something that takes a while. Set `working` while it runs; when it is over, a tick
+// shows for a moment.
+export component WorkButton inherits Button {
+    in property <bool> working;
+    private property <bool> done;
+    enabled: true;
+    hides-words: root.working || root.done;
+    accessible-description: root.working ? "Working" : "";
+    changed working => {
+        root.done = !root.working;
+    }
+    Timer {
+        interval: Tokens.button-done-time;
+        running: root.done;
+        triggered => {
+            root.done = false;
+        }
+    }
+    if root.working: Dots {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        ink: root.main ? Colors.main-text : Colors.text;
+    }
+    if root.done: Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        name: "check";
+        size: Tokens.button-icon;
+        ink: root.main ? Colors.main-text : Colors.text;
+    }
+}
+
+// An icon on its own. `name` shows when the mouse rests on it, and is read aloud.
+export component IconButton inherits Press {
+    in property <string> icon;
+    in property <string> name;
+    in property <length> size: Tokens.bar-icon-size;
+    in property <color> ink: Colors.text;
+    width: Tokens.button-icon-button;
+    height: Tokens.button-icon-button;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        name: root.icon;
+        size: root.size;
+        ink: root.ink;
+        lit: root.lit;
+        pressed: root.pressed;
+        opacity: root.enabled ? 1 : Tokens.control-disabled;
+    }
+    Tip {
+        width: 100%;
+        height: 100%;
+        text: root.name;
+        resting: root.hovered && !root.pressed;
+    }
+}
+
+export struct IconChoice {
+    icon: string,
+    name: string,
+    on: bool,
+}
+
+// Icon buttons in one piece. With `stay`, each stays on or off, like bold and italic.
+export component Joined inherits Rectangle {
+    in property <[IconChoice]> items;
+    in property <bool> stay;
+    callback clicked(index: int);
+    height: Tokens.button-height;
+    width: root.items.length * Tokens.button-joined-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    Slab {
+        width: 100%;
+        height: 100%;
+    }
+    for item[i] in root.items: part := Press {
+        x: i * Tokens.button-joined-width;
+        width: Tokens.button-joined-width;
+        accessible-role: AccessibleRole.button;
+        accessible-label: item.name;
+        accessible-checkable: root.stay;
+        accessible-checked: item.on;
+        accessible-action-default => {
+            root.clicked(i);
+        }
+        clicked => {
+            root.clicked(i);
+        }
+        if i > 0: UprightLine {
+            x: 0px;
+        }
+        room := Whole {
+            width: 100%;
+            height: 100%;
+        }
+        Rectangle {
+            private property <length> gap: room.whole(Tokens.scroll-inset);
+            x: room.left + self.gap;
+            y: room.top + self.gap;
+            width: room.wide - 2 * self.gap;
+            height: room.high - 2 * self.gap;
+            border-radius: self.height / 2;
+            background: Colors.chosen;
+            opacity: root.stay && item.on ? 1 : 0;
+            animate opacity {
+                duration: Tokens.motion-hover-out;
+                easing: Tokens.motion-glide;
+            }
+        }
+        Ring {
+            width: 100%;
+            height: 100%;
+            shown: part.focused;
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: item.icon;
+            size: Tokens.button-icon;
+            ink: root.stay && item.on ? Colors.accent : Colors.text;
+            lit: part.lit;
+            pressed: part.pressed;
+        }
+        Tip {
+            width: 100%;
+            height: 100%;
+            text: item.name;
+            resting: part.hovered && !part.pressed;
+        }
+    }
+}
+
+// Small steps up and down, with the number between them.
+export component Stepper inherits Rectangle {
+    in property <string> name;
+    in-out property <int> value;
+    in property <int> from;
+    in property <int> to: 100;
+    in property <int> step: 1;
+    in property <string> unit;
+    callback changed-to(value: int);
+    height: Tokens.button-height;
+    width: 2 * Tokens.button-joined-width + root.middle;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.spinbox;
+    accessible-label: root.name;
+    accessible-value: root.value;
+    private property <length> middle: max(Tokens.button-number-width, ceil(number.preferred-width / 1px) * 1px);
+    private property <int> way;
+    private property <float> arrived: 1;
+    function go(value: int, way: int) {
+        root.value = clamp(value, root.from, root.to);
+        root.changed-to(root.value);
+        root.way = way;
+    }
+    Slab {
+        width: 100%;
+        height: 100%;
+    }
+    less := Press {
+        x: 0px;
+        width: Tokens.button-joined-width;
+        enabled: root.value > root.from;
+        accessible-role: AccessibleRole.button;
+        accessible-label: "Less, " + root.name;
+        clicked => {
+            root.go(root.value - root.step, -1);
+        }
+        Ring {
+            width: 100%;
+            height: 100%;
+            shown: less.focused;
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: "minus";
+            size: Tokens.button-icon;
+            lit: less.lit;
+            pressed: less.pressed;
+            opacity: less.enabled ? 1 : Tokens.control-disabled;
+        }
+    }
+    Rectangle {
+        x: Tokens.button-joined-width;
+        width: root.middle;
+        clip: true;
+        number := Words {
+            width: 100%;
+            text: root.value + root.unit;
+            strong: true;
+            horizontal-alignment: center;
+            overflow: clip;
+        }
+        UprightLine {
+            x: 0px;
+        }
+    }
+    more := Press {
+        x: root.width - self.width;
+        width: Tokens.button-joined-width;
+        enabled: root.value < root.to;
+        accessible-role: AccessibleRole.button;
+        accessible-label: "More, " + root.name;
+        clicked => {
+            root.go(root.value + root.step, 1);
+        }
+        UprightLine {
+            x: 0px;
+        }
+        Ring {
+            width: 100%;
+            height: 100%;
+            shown: more.focused;
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: "plus";
+            size: Tokens.button-icon;
+            lit: more.lit;
+            pressed: more.pressed;
+            opacity: more.enabled ? 1 : Tokens.control-disabled;
+        }
+    }
+}
+
+// A button that opens a menu under it.
+export component MenuButton inherits Button {
+    in property <[MenuItem]> items;
+    // `inside` is the place in the menu's own menu, or -1.
+    callback picked(index: int, inside: int);
+    private property <int> ticket;
+    private property <int> news: root.ticket > 0 && Menus.answer.ticket == root.ticket ? Menus.answer.count : 0;
+    arrow: "chevron-down";
+    open: Menus.open && Menus.ticket == root.ticket;
+    clicked => {
+        root.ticket = Menus.show(root.items, root.absolute-position.x, root.absolute-position.y + root.height + Tokens.menu-gap, root.absolute-position.y - Tokens.menu-gap, false);
+    }
+    changed news => {
+        if root.news > 0 {
+            root.picked(Menus.answer.index, Menus.answer.inside);
+        }
+    }
+}
+
+// A button with more ways to do the same behind its arrow.
+export component Split inherits Rectangle {
+    in property <string> text;
+    in property <bool> main;
+    in property <[MenuItem]> items;
+    callback clicked;
+    callback picked(index: int);
+    private property <int> ticket;
+    private property <int> news: root.ticket > 0 && Menus.answer.ticket == root.ticket ? Menus.answer.count : 0;
+    private property <color> ink: root.main ? Colors.main-text : Colors.text;
+    height: Tokens.button-height;
+    width: first.width + second.width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    changed news => {
+        if root.news > 0 {
+            root.picked(Menus.answer.index);
+        }
+    }
+    Slab {
+        width: 100%;
+        height: 100%;
+        main: root.main;
+    }
+    first := Press {
+        x: 0px;
+        width: ceil(words.preferred-width / 1px) * 1px + 2 * Tokens.button-icon;
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.text;
+        clicked => {
+            root.clicked();
+        }
+        Ring {
+            width: 100%;
+            height: 100%;
+            shown: first.focused;
+        }
+        words := Words {
+            width: 100%;
+            text: root.text;
+            strong: true;
+            color: root.ink;
+            lit: first.lit;
+            horizontal-alignment: center;
+            overflow: clip;
+        }
+    }
+    second := Press {
+        x: first.width;
+        width: Tokens.button-height + Tokens.space-hair;
+        accessible-role: AccessibleRole.button;
+        accessible-label: "More ways";
+        clicked => {
+            root.ticket = Menus.show(root.items, root.absolute-position.x + root.width, root.absolute-position.y + root.height + Tokens.menu-gap, root.absolute-position.y - Tokens.menu-gap, true);
+        }
+        UprightLine {
+            x: 0px;
+        }
+        Ring {
+            width: 100%;
+            height: 100%;
+            shown: second.focused;
+        }
+        Icon {
+            x: Tokens.button-split-side;
+            y: (parent.height - self.height) / 2;
+            name: "chevron-down";
+            size: Tokens.button-icon;
+            ink: root.ink;
+            lit: second.lit || (Menus.open && Menus.ticket == root.ticket);
+            pressed: second.pressed;
+        }
+    }
+}
+
+// A round button that buds into more, like a drop pinching apart. Up to six.
+export component Bud inherits Rectangle {
+    in property <string> icon: "plus";
+    in property <string> name;
+    in property <[IconChoice]> items;
+    callback clicked(index: int);
+    in-out property <bool> open;
+    private property <length> size: Tokens.button-round;
+    private property <length> step: root.size + Tokens.button-round-gap;
+    private property <[float]> places: [0, 0, 0, 0, 0, 0];
+    width: root.size + root.items.length * root.step;
+    height: root.size;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    // Each one moves on its own; the shape is drawn around all of them.
+    for item[i] in root.items: Rectangle {
+        width: 0px;
+        height: 0px;
+        private property <float> at: root.open ? (i + 1) * root.step / 1px : 0;
+        animate at {
+            duration: Theme.reduce-motion ? 0ms : Tokens.workspaces-trail + Tokens.button-open-wait + i * Tokens.button-open-step;
+            easing: spring(0);
+        }
+        changed at => {
+            root.places[i] = self.at;
+        }
+    }
+    Glow {
+        x: 0px;
+        width: root.size;
+        height: root.size;
+        lit: first.hovered && !root.open;
+        pressed: first.pressed;
+    }
+    Crisp {
+        x: 0px;
+        y: 0px;
+        source: Art.buds(root.places, false, 1px / 1phx);
+        tint: Colors.bud;
+    }
+    Crisp {
+        x: 0px;
+        y: 0px;
+        source: Art.buds(root.places, true, 1px / 1phx);
+        tint: Colors.main-edge;
+    }
+    for item[i] in root.items: more := Press {
+        x: root.places[i] * 1px;
+        width: root.size;
+        height: root.size;
+        enabled: root.open;
+        visible: root.places[i] > 2;
+        accessible-role: AccessibleRole.button;
+        accessible-label: item.name;
+        clicked => {
+            root.open = false;
+            root.clicked(i);
+        }
+        Ring {
+            width: 100%;
+            height: 100%;
+            shown: more.focused;
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: item.icon;
+            ink: Colors.main-text;
+            lit: more.lit;
+            pressed: more.pressed;
+            opacity: clamp((root.places[i] / ((i + 1) * root.step / 1px) - 0.55) / 0.45, 0, 1);
+        }
+        Tip {
+            width: 100%;
+            height: 100%;
+            text: item.name;
+            resting: more.hovered && !more.pressed;
+        }
+    }
+    first := Press {
+        x: 0px;
+        width: root.size;
+        height: root.size;
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.name;
+        accessible-expandable: true;
+        accessible-expanded: root.open;
+        clicked => {
+            root.open = !root.open;
+        }
+        key(event) => {
+            if event.text == Key.Escape && root.open {
+                root.open = false;
+                return accept;
+            }
+            return reject;
+        }
+        Ring {
+            width: 100%;
+            height: 100%;
+            shown: first.focused;
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            ink: Colors.main-text;
+            lit: first.lit;
+            pressed: first.pressed;
+            opacity: root.open ? 0 : 1;
+            animate opacity {
+                duration: Theme.slide;
+            }
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: "x";
+            ink: Colors.main-text;
+            lit: first.lit;
+            pressed: first.pressed;
+            opacity: root.open ? 1 : 0;
+            animate opacity {
+                duration: Theme.slide;
+            }
+        }
+    }
+}
+
+// A switch as a round button with its name, for the control center.
+export component Tile inherits Press {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> under;
+    in-out property <bool> on;
+    callback toggled(on: bool);
+    height: Tokens.button-round;
+    width: ceil(row.preferred-width / 1px) * 1px;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.switch;
+    accessible-label: root.text;
+    accessible-description: root.under;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.clicked();
+    }
+    clicked => {
+        root.on = !root.on;
+        root.toggled(root.on);
+    }
+    private property <float> full: root.on ? 1 : 0;
+    animate full {
+        duration: Theme.slide;
+        easing: Tokens.motion-glide;
+    }
+    row := HorizontalLayout {
+        spacing: Tokens.check-gap;
+        Rectangle {
+            width: Tokens.button-round;
+            height: Tokens.button-round;
+            Glow {
+                width: 100%;
+                height: 100%;
+                lit: root.lit;
+                pressed: root.pressed;
+            }
+            cut := Groove {
+                width: 100%;
+                height: 100%;
+            }
+            Rectangle {
+                width: cut.wide * (0.7 + 0.3 * root.full);
+                height: self.width;
+                x: cut.left + (cut.wide - self.width) / 2;
+                y: cut.top + (cut.high - self.height) / 2;
+                border-radius: self.width / 2;
+                background: Colors.ink;
+                opacity: root.full;
+            }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: root.icon;
+                ink: Colors.ink-text.mix(Colors.text, root.full);
+                lit: root.lit;
+                pressed: root.pressed;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: Tokens.space-hair;
+            Words {
+                text: root.text;
+            }
+            if root.under != "": Small {
+                text: root.under;
+            }
+        }
+    }
+}
+
+// Words you can press, inside a line of text or a message.
+export component Link inherits Press {
+    in property <string> text;
+    // It lies in a groove.
+    in property <bool> grooved;
+    width: ceil(words.preferred-width / 1px) * 1px;
+    height: Tokens.button-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    words := Words {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        strong: true;
+        color: root.grooved ? Colors.main-text : Colors.accent;
+        lit: root.lit;
+        overflow: clip;
+    }
+}

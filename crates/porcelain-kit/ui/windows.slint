@@ -1,0 +1,506 @@
+// Windows and the big parts inside them.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme } from "theme.slint";
+import { Ring, Glow, Slab, Groove, Edge, OverGlass, Icon, Words, Small, UprightLine, Press, Middle, Whole } from "base.slint";
+import { IconButton } from "buttons.slint";
+import { MenuLayer, Opening, Menus } from "menus.slint";
+import { MessageLayer, Dialogs, Toasts } from "messages.slint";
+import { Calendar, Dates } from "dates.slint";
+
+// Every app's window starts from this one: `component MyApp inherits PorcelainWindow`. It fades
+// between light and dark, knows whether the keyboard is in use, and draws menus, questions and
+// messages over what is inside it.
+export component PorcelainWindow inherits Window {
+    background: transparent;
+    default-font-family: Tokens.font-family;
+    default-font-size: Tokens.font-interface;
+
+    // Off until the window shows its first picture, which doesn't fade in from light.
+    private property <bool> fades;
+    private property <float> dark-amount: Theme.dark ? 1 : 0;
+    animate dark-amount {
+        duration: root.fades ? Tokens.motion-dark-mode-fade : 0ms;
+        easing: Tokens.motion-linear;
+    }
+    changed dark-amount => {
+        Colors.dark = root.dark-amount;
+    }
+    // What is open over the window looked at the other mode's colors: it turns solid instead.
+    private property <bool> is-dark: Theme.dark;
+    changed is-dark => {
+        Theme.sees = false;
+    }
+    private property <float> solid-amount: Theme.solid ? 1 : 0;
+    animate solid-amount {
+        duration: root.fades ? Tokens.motion-solid-fade : 0ms;
+        easing: Tokens.motion-glide;
+    }
+    changed solid-amount => {
+        Theme.solid-amount = root.solid-amount;
+    }
+    init => {
+        Colors.dark = root.dark-amount;
+        Theme.solid-amount = root.solid-amount;
+    }
+    // One look at the first picture, then never again.
+    Timer {
+        interval: 100ms; // not a design value
+        running: !root.fades;
+        triggered => {
+            root.fades = true;
+        }
+    }
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(_) => {
+            Theme.keyboard = true;
+            return reject;
+        }
+        // Only noticed here: what is under the mouse still gets the click.
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    Theme.keyboard = false;
+                }
+            }
+        }
+        @children
+        MessageLayer {
+            width: 100%;
+            height: 100%;
+        }
+        // The calendar of a date field.
+        if Dates.open: TouchArea {
+            width: 100%;
+            height: 100%;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    Dates.open = false;
+                }
+            }
+        }
+        dates := FocusScope {
+            width: 100%;
+            height: 100%;
+            enabled: Dates.open;
+            focus-on-click: false;
+            focus-on-tab-navigation: false;
+            private property <bool> open: Dates.open;
+            changed open => {
+                if self.open {
+                    Theme.look();
+                    calendar.take-focus();
+                }
+            }
+            key-pressed(event) => {
+                if event.text == Key.Escape || event.text == Key.Return {
+                    Dates.open = false;
+                    return accept;
+                }
+                return reject;
+            }
+            Opening {
+                open: Dates.open;
+                width: calendar.width + 2 * Tokens.space-medium;
+                height: calendar.height + 2 * Tokens.space-medium;
+                private property <bool> upward: Dates.at-y + self.height > root.height - Tokens.space-small;
+                x: clamp(Dates.at-x, Tokens.space-small, root.width - self.width - Tokens.space-small);
+                y: self.upward ? max(Tokens.space-small, Dates.up - self.height) + self.away : Dates.at-y - self.away;
+                OverGlass {
+                    width: 100%;
+                    height: 100%;
+                }
+                TouchArea { }
+                calendar := Calendar {
+                    x: Tokens.space-medium;
+                    y: Tokens.space-medium;
+                    chosen <=> Dates.day;
+                    today: Dates.today;
+                    picked => {
+                        Dates.picks += 1;
+                    }
+                }
+            }
+        }
+        MenuLayer {
+            width: 100%;
+            height: 100%;
+        }
+    }
+}
+
+component Control inherits Press {
+    in property <string> icon;
+    in property <string> name;
+    in property <length> size;
+    width: Tokens.title-bar-button-width;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.name;
+    Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        name: root.icon;
+        size: root.size;
+        ink: root.lit ? Colors.text : Colors.secondary-text;
+        lit: root.lit;
+        pressed: root.pressed;
+    }
+}
+
+// How a window looks: glass with a title and its controls. The desktop draws the real ones.
+export component WindowFrame inherits Rectangle {
+    in property <string> title;
+    in property <bool> front: true;
+    // The blurred picture behind it, when there is no desktop to blur it.
+    in property <image> behind;
+    callback minimized;
+    callback maximized;
+    callback closed;
+    Rectangle {
+        border-radius: Tokens.radius-window;
+        clip: true;
+        Image {
+            x: -1 * root.x;
+            y: -1 * root.y;
+            source: root.behind;
+        }
+        Rectangle {
+            background: Theme.glass;
+        }
+    }
+    Rectangle {
+        y: 0px;
+        height: Tokens.title-bar-height;
+        Words {
+            width: 100%;
+            height: 100%;
+            text: root.title;
+            font-size: Tokens.font-window-title;
+            quiet: !root.front;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: end;
+            padding-right: Tokens.title-bar-right-padding;
+            Control {
+                icon: "minus";
+                name: "Minimize";
+                size: Tokens.title-bar-minus-size;
+                clicked => {
+                    root.minimized();
+                }
+            }
+            Control {
+                icon: "square";
+                name: "Maximize";
+                size: Tokens.title-bar-square-size;
+                clicked => {
+                    root.maximized();
+                }
+            }
+            Control {
+                icon: "x";
+                name: "Close";
+                size: Tokens.title-bar-x-size;
+                clicked => {
+                    root.closed();
+                }
+            }
+        }
+    }
+    Rectangle {
+        y: Tokens.title-bar-height;
+        height: root.height - self.y;
+        @children
+    }
+}
+
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> chosen;
+    in property <bool> can-close;
+    in property <length> room;
+    callback clicked;
+    callback closed;
+    // It grows in when it opens. Closing, it narrows away first.
+    private property <bool> here;
+    private property <bool> leaving;
+    private property <float> grown: root.here && !root.leaving ? 1 : 0;
+    animate grown {
+        duration: Theme.slide;
+        easing: Tokens.motion-glide;
+    }
+    init => {
+        root.here = true;
+    }
+    width: root.room * root.grown;
+    horizontal-stretch: 0;
+    opacity: root.grown;
+    clip: root.grown < 1;
+    accessible-role: AccessibleRole.tab;
+    accessible-label: root.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.chosen;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Timer {
+        interval: Theme.slide + 16ms; // not a design value
+        running: root.leaving;
+        triggered => {
+            self.running = false;
+            root.leaving = false;
+            root.closed();
+        }
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.clicked();
+            }
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.middle && root.can-close {
+                root.leaving = true;
+            }
+        }
+    }
+    row := Whole {
+        width: 100%;
+        height: 100%;
+    }
+    Slab {
+        x: 0px;
+        y: row.top + row.whole(Tokens.space-hair);
+        width: root.room;
+        height: row.high - 2 * row.whole(Tokens.space-hair);
+        opacity: root.chosen && !root.leaving ? 1 : 0;
+        animate opacity {
+            duration: root.chosen ? Tokens.motion-hover-in : Tokens.motion-hover-out;
+            easing: Tokens.motion-glide;
+        }
+    }
+    Words {
+        x: Tokens.space-medium;
+        width: root.room - Tokens.space-medium - Tokens.tab-close - Tokens.space-small - 2 * Tokens.space-hair;
+        height: 100%;
+        text: root.text;
+        strong: true;
+        font-size: Tokens.control-text;
+        color: root.chosen || touch.has-hover || close.hovered ? Colors.text : Colors.groove-text;
+        lit: touch.has-hover && !root.chosen;
+    }
+    close := Press {
+        x: root.room - self.width - 2 * Tokens.space-hair;
+        y: (root.height - self.height) / 2;
+        width: Tokens.tab-close;
+        height: Tokens.tab-close;
+        visible: root.can-close && (root.chosen || touch.has-hover || self.hovered);
+        takes-focus: false;
+        accessible-role: AccessibleRole.button;
+        accessible-label: "Close tab";
+        clicked => {
+            root.leaving = true;
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: "x";
+            size: Tokens.button-arrow;
+            lit: close.lit;
+            pressed: close.pressed;
+        }
+    }
+}
+
+// Tabs. Each is its own slab: it lights up in place, and grows or narrows when it opens or closes.
+// The app keeps the list, adds one when `added` says so, and removes one when `closed` does.
+export component Tabs inherits Rectangle {
+    in property <[string]> tabs;
+    in-out property <int> current;
+    callback picked(index: int);
+    callback added;
+    callback closed(index: int);
+    height: Tokens.settings-segment-height;
+    min-width: Tokens.tab-row-narrowest;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.tab-list;
+    forward-focus: keys;
+    private property <length> room: clamp((root.width - 2 * Tokens.space-hair - Tokens.button-icon-button) / max(root.tabs.length, 1), Tokens.tab-narrowest, Tokens.tab-width);
+    function pick(index: int) {
+        if index != root.current {
+            root.current = index;
+            root.picked(index);
+        }
+    }
+    Ring {
+        width: 100%;
+        height: 100%;
+        shown: keys.has-focus && Theme.keyboard;
+    }
+    track := Groove {
+        width: 100%;
+        height: 100%;
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow {
+                root.pick(max(root.current - 1, 0));
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                root.pick(min(root.current + 1, root.tabs.length - 1));
+                return accept;
+            }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        x: 0px;
+        padding-left: track.left + track.whole(Tokens.space-hair);
+        alignment: start;
+        for tab[i] in root.tabs: Tab {
+            text: tab;
+            chosen: i == root.current;
+            can-close: root.tabs.length > 1;
+            room: root.room;
+            clicked => {
+                root.pick(i);
+            }
+            closed => {
+                root.closed(i);
+            }
+        }
+        IconButton {
+            icon: "plus";
+            name: "New tab";
+            size: Tokens.button-icon;
+            clicked => {
+                root.added();
+            }
+        }
+    }
+}
+
+// Where you are, and the way back up.
+export component PathBar inherits HorizontalLayout {
+    in property <[string]> names;
+    callback picked(index: int);
+    alignment: start;
+    padding-left: Tokens.space-small;
+    padding-right: Tokens.space-small;
+    horizontal-stretch: 1;
+    for name[i] in root.names: HorizontalLayout {
+        if i > 0: Middle {
+            Icon {
+                name: "chevron-right";
+                size: Tokens.button-arrow;
+                ink: Colors.secondary-text;
+            }
+        }
+        part := Press {
+            private property <bool> last: i == root.names.length - 1;
+            width: ceil(words.preferred-width / 1px) * 1px + 2 * Tokens.space-small;
+            height: Tokens.settings-segment-height;
+            accessible-role: AccessibleRole.button;
+            accessible-label: name;
+            clicked => {
+                root.picked(i);
+            }
+            Ring {
+                width: 100%;
+                height: 100%;
+                shown: part.focused;
+            }
+            words := Words {
+                width: 100%;
+                height: 100%;
+                text: name;
+                strong: part.last;
+                color: part.last || part.lit ? Colors.text : Colors.secondary-text;
+                lit: part.lit;
+                horizontal-alignment: center;
+                overflow: clip;
+            }
+        }
+    }
+}
+
+// The row of buttons at the top of an app.
+export component Toolbar inherits HorizontalLayout {
+    height: Tokens.file-toolbar-height;
+    padding-left: Tokens.space-medium;
+    padding-right: Tokens.space-medium;
+    padding-top: Tokens.space-small;
+    padding-bottom: Tokens.space-small;
+    spacing: Tokens.space-small;
+    vertical-stretch: 0;
+    @children
+}
+
+// A quiet line at the bottom of an app.
+export component StatusBar inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> note;
+    height: Tokens.bar-height;
+    padding-left: Tokens.space-large;
+    padding-right: Tokens.space-large;
+    vertical-stretch: 0;
+    Small {
+        text: root.text;
+        horizontal-stretch: 1;
+    }
+    Small {
+        text: root.note;
+        overflow: clip;
+    }
+}
+
+// The line between two sides, to drag. Bind `at` to the left side's width. A double click puts it
+// back.
+export component Divider inherits Rectangle {
+    in-out property <length> at: Tokens.split-usual;
+    in property <length> narrowest: Tokens.split-narrowest;
+    in property <length> widest: Tokens.split-widest;
+    in property <length> usual: Tokens.split-usual;
+    width: 1px;
+    horizontal-stretch: 0;
+    accessible-role: AccessibleRole.slider;
+    accessible-label: "Width of the left side";
+    accessible-value: root.at / 1px;
+    UprightLine { }
+    Glow {
+        width: 100%;
+        height: 100%;
+        radius: 0px;
+        lit: touch.has-hover || touch.pressed || (keys.has-focus && Theme.keyboard);
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow || event.text == Key.RightArrow {
+                root.at = clamp(root.at + (event.text == Key.LeftArrow ? -1 * Tokens.space-medium : Tokens.space-medium), root.narrowest, root.widest);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        x: -1 * Tokens.space-small;
+        width: 2 * Tokens.space-small + 1px;
+        mouse-cursor: MouseCursor.col-resize;
+        moved => {
+            root.at = clamp(root.at + self.mouse-x - self.pressed-x, root.narrowest, root.widest);
+        }
+        double-clicked => {
+            root.at = root.usual;
+        }
+    }
+}

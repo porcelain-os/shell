@@ -1,0 +1,74 @@
+// What everything is drawn with: light or dark, glass or solid, and the pictures Rust makes.
+// Values come from the design tokens (@porcelain-tokens). Nothing in the kit has a color, size or
+// time of its own.
+import { Tokens, Colors } from "@porcelain-tokens";
+
+export global Theme {
+    // The app sets these three from the user's settings.
+    in-out property <bool> dark;
+    in-out property <bool> solid;
+    in-out property <bool> reduce-motion;
+    // The weight that gives the font's Medium. Only an app that brings its own copy of the font
+    // sets this: Porcelain corrects the wrong number in its file, other systems don't.
+    in-out property <int> medium: Tokens.font-strong-weight;
+    // How far glass has faded to solid, 0 to 1. PorcelainWindow moves it.
+    in-out property <float> solid-amount;
+
+    // Whether the keyboard was used last. Only then does what holds it show a ring.
+    in-out property <bool> keyboard;
+
+    // Counts the looks behind a menu; `look-behind` takes one, and says whether it worked.
+    in-out property <int> looks;
+    callback look-behind() -> bool;
+    in-out property <bool> sees;
+
+    out property <color> glass: Colors.solid.mix(Colors.window-tint, root.solid-amount);
+    out property <color> solid-color: Colors.solid;
+    out property <length> edge-outside: Colors.dark > 0.5 ? Tokens.glass-dark-edge-outside : Tokens.glass-light-edge-outside;
+
+    // What sits on something that can't be used, like a switch's knob. Everything fades by itself,
+    // and this keeps the knob as clear as when they fade together.
+    out property <float> disabled-on: 0.85 - 0.5 * Colors.dark;
+
+    // Things that move. With Reduce motion they are a short plain fade, or don't move at all.
+    out property <duration> slide: root.reduce-motion ? 0ms : Tokens.control-slide;
+    out property <duration> move: root.reduce-motion ? 0ms : Tokens.motion-window-movement-time;
+    out property <duration> settle: root.reduce-motion ? Tokens.motion-reduced-fade : Tokens.menu-switch-time;
+    out property <duration> drop-front: root.reduce-motion ? 0ms : Tokens.workspaces-move;
+    out property <duration> drop-back: root.reduce-motion ? 0ms : Tokens.workspaces-trail + Tokens.workspaces-trail-delay;
+    out property <duration> open: root.reduce-motion ? Tokens.motion-reduced-fade : Tokens.motion-popup-open;
+    out property <duration> close: root.reduce-motion ? Tokens.motion-reduced-fade : Tokens.motion-popup-close;
+    // Loading goes on with Reduce motion, but slower.
+    out property <float> pace: root.reduce-motion ? 0.33 : 1;
+
+    public function look() {
+        root.sees = !root.solid && root.look-behind();
+        root.looks += 1;
+    }
+}
+
+// Pictures and small answers from porcelain-kit's Rust code. `connect!` fills these in. `scale` is
+// always how many screen pixels a pixel has: 1px / 1phx.
+export global Art {
+    pure callback icon(name: string, size: length, scale: float) -> image;
+    pure callback icon-glow(name: string, size: length, scale: float) -> image;
+    pure callback around(width: length, height: length, radius: length, scale: float) -> image;
+    pure callback edge(strip: int, width: length, height: length, radius: length, outside: length, line: color, start: color, middle: color, end: color, scale: float) -> image;
+    pure callback behind(look: int, x: length, y: length, width: length, height: length, scale: float) -> image;
+    pure callback dots(time: float, scale: float) -> image;
+    pure callback loader(kind: int, time: float, done: float, size: length, scale: float) -> image;
+    pure callback busy(width: length, time: float, scale: float) -> image;
+    pure callback incoming(width: length, at: float, on: float, time: float, scale: float) -> image;
+    pure callback pages(wide: [float], there: [float], bud: float, scale: float) -> image;
+    pure callback buds(places: [float], line: bool, scale: float) -> image;
+    pure callback arc(size: length, stroke: length, at: float, scale: float) -> image;
+    pure callback graph(values: [float], width: length, height: length, filled: bool, scale: float) -> image;
+    pure callback dashes(width: length, height: length, radius: length, scale: float) -> image;
+    pure callback initials(name: string) -> string;
+    // 0 is Monday. Months run from 1 to 12.
+    pure callback weekday(year: int, month: int, day: int) -> int;
+    pure callback days-in(year: int, month: int) -> int;
+    pure callback clock(seconds: float) -> string;
+    // How far a glow reaches past its shape.
+    out property <length> glow-reach: Tokens.icon-glow-reach;
+}

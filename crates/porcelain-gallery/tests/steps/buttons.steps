@@ -1,0 +1,19 @@
+page 0
+wait 100
+click 295 402
+wait 700
+shot bud
+click 937 278
+wait 700
+shot working
+move 678 402
+wait 400
+shot hover
+key Tab
+wait 200
+key Tab
+wait 200
+shot focus
+click 370 278
+wait 500
+shot sort

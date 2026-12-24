@@ -1,0 +1,147 @@
+// Waiting. Everything here moves only while it can be seen.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme, Art } from "theme.slint";
+import { Crisp, Icon } from "base.slint";
+
+// Next to words, or in a button: one drop travels through three.
+export component Dots inherits Crisp {
+    in property <color> ink: Colors.text;
+    width: Tokens.loading-dots-width;
+    height: Tokens.loading-dots-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.progress-indicator;
+    accessible-label: "Working";
+    source: Art.dots(animation-tick() / 1ms * Theme.pace, 1px / 1phx);
+    tint: root.ink;
+}
+
+export enum Loading { round, splitting, wave, gathering }
+
+// A part of a window, or all of it, is loading. With `done`, the drops pull together into one
+// with a tick.
+export component Loader inherits Crisp {
+    in property <Loading> kind: Loading.round;
+    in property <length> size: Tokens.loading-size;
+    in property <bool> done;
+    width: root.size;
+    height: root.size;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.progress-indicator;
+    accessible-label: root.done ? "Done" : "Loading";
+    private property <int> way: root.kind == Loading.round ? 0 : root.kind == Loading.splitting ? 1 : root.kind == Loading.wave ? 2 : 3;
+    private property <float> pulled: root.done ? 1 : 0;
+    animate pulled {
+        duration: Theme.reduce-motion ? 0ms : Tokens.loading-done-time;
+        easing: Tokens.motion-glide;
+    }
+    // Once it is done, nothing moves any more.
+    source: Art.loader(root.way, root.pulled >= 1 ? 0 : animation-tick() / 1ms * Theme.pace, root.pulled, root.size, 1px / 1phx);
+    tint: Colors.ink;
+    Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        name: "check";
+        ink: Colors.ink-text;
+        opacity: clamp((root.pulled - 0.75) * 4, 0, 1);
+    }
+}
+
+// A line that fills. Set `busy` while it isn't known how long it takes.
+export component Progress inherits Rectangle {
+    in property <float> value;
+    in property <bool> busy;
+    height: Tokens.loading-incoming-height;
+    min-width: Tokens.line-loading-shortest;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.progress-indicator;
+    accessible-value: round(root.value * 100) + "%";
+    private property <float> at: root.value;
+    animate at {
+        duration: Theme.reduce-motion ? 0ms : Tokens.line-fill-time;
+        easing: Tokens.motion-glide;
+    }
+    Rectangle {
+        height: Tokens.line-thickness;
+        border-radius: self.height / 2;
+        background: Colors.groove;
+        if !root.busy && root.at > 0: Rectangle {
+            x: 0px;
+            width: max(parent.height, root.at * parent.width);
+            border-radius: self.height / 2;
+            background: Colors.ink;
+        }
+    }
+    if root.busy: Crisp {
+        source: Art.busy(root.width, animation-tick() / 1ms * Theme.pace, 1px / 1phx);
+        tint: Colors.ink;
+    }
+}
+
+// Something coming in, like a download: drops run along the line and join what is already there.
+export component Incoming inherits Rectangle {
+    in property <float> value;
+    in property <bool> paused;
+    height: Tokens.loading-incoming-height;
+    min-width: Tokens.line-loading-shortest;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.progress-indicator;
+    accessible-value: round(root.value * 100) + "%";
+    private property <float> at: root.value;
+    animate at {
+        duration: Theme.reduce-motion ? 0ms : Tokens.line-fill-time;
+        easing: Tokens.motion-glide;
+    }
+    private property <float> on: root.paused || root.value >= 1 ? 0 : 1;
+    animate on {
+        duration: Tokens.line-fill-time;
+        easing: Tokens.motion-glide;
+    }
+    Rectangle {
+        height: Tokens.line-thickness;
+        border-radius: self.height / 2;
+        background: Colors.groove;
+    }
+    Crisp {
+        source: Art.incoming(root.width, root.at, root.on, root.on <= 0 ? 0 : animation-tick() / 1ms * Theme.pace, 1px / 1phx);
+        tint: Colors.ink;
+    }
+}
+
+// Grey shapes where words and pictures will be. They breathe until the real thing is there.
+export component Placeholder inherits VerticalLayout {
+    in property <int> lines: 3;
+    accessible-role: AccessibleRole.progress-indicator;
+    accessible-label: "Loading";
+    alignment: center;
+    spacing: Tokens.space-roomy;
+    private property <[float]> first: [0.62, 0.48, 0.55, 0.40];
+    private property <[float]> second: [0.84, 0.70, 0.92, 0.66];
+    for i in root.lines: Rectangle {
+        height: Tokens.list-avatar;
+        opacity: Theme.reduce-motion ? 1 : 0.72 + 0.28 * cos(animation-tick() / Tokens.loading-breath * 1rad);
+        Rectangle {
+            x: 0px;
+            width: Tokens.list-avatar;
+            border-radius: self.width / 2;
+            background: Colors.groove;
+        }
+        Rectangle {
+            x: Tokens.list-avatar + Tokens.space-medium;
+            y: (Tokens.list-avatar / 2 - self.height) / 2;
+            width: (parent.width - self.x) * root.first[Math.mod(i, 4)];
+            height: Tokens.loading-placeholder;
+            border-radius: self.height / 2;
+            background: Colors.groove;
+        }
+        Rectangle {
+            x: Tokens.list-avatar + Tokens.space-medium;
+            y: (Tokens.list-avatar * 1.5 - self.height) / 2;
+            width: (parent.width - self.x) * root.second[Math.mod(i, 4)];
+            height: Tokens.loading-placeholder;
+            border-radius: self.height / 2;
+            background: Colors.groove;
+        }
+    }
+}

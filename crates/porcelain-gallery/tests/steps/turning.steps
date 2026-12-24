@@ -1,0 +1,12 @@
+page 7
+wait 200
+click 370 154
+wait 400
+dark on
+wait 600
+shot turned
+key Escape
+wait 300
+click 370 154
+wait 400
+shot again

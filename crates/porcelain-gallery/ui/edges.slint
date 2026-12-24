@@ -1,0 +1,48 @@
+// Only for tests (headless.rs): the edges of slabs at all kinds of places between pixels.
+import { Edge, Segments, Toggle, Radio, Joined, Tabs } from "@porcelain";
+
+export component Edges inherits Window {
+    background: white;
+    in property <int> count;
+    // How far apart, how large, and how round. Odd ones are tall, so they come in strips.
+    in property <length> apart;
+    in property <int> across;
+    in property <length> wide;
+    in property <length> low;
+    in property <length> tall;
+    in property <length> round-corner;
+    for i in root.count: Edge {
+        x: (mod(i, root.across) + 0.2) * root.apart;
+        y: (floor(i / root.across) + 0.2) * root.apart;
+        width: root.wide;
+        height: mod(i, 2) == 1 ? root.tall : root.low;
+        radius: root.round-corner;
+        outside: 1px;
+        line: black;
+        start: transparent;
+        middle: transparent;
+        end: transparent;
+    }
+}
+
+// Things that lie inside something else, at all kinds of places between pixels. `kind` says which.
+export component Insides inherits Window {
+    background: white;
+    in property <int> kind;
+    in property <int> state;
+    in property <int> count;
+    in property <int> across;
+    in property <length> apart;
+    for i in root.count: Rectangle {
+        x: (mod(i, root.across) + 0.1) * root.apart;
+        y: (floor(i / root.across) + 0.1) * root.apart;
+        width: 0px;
+        height: 0px;
+        if root.kind == 0: Segments { x: 0px; y: 0px; choices: [{}, {}]; current: root.state; }
+        if root.kind == 1: Segments { x: 0px; y: 0px; choices: [{}, {}, {}]; each: 27px; current: 2 * root.state; }
+        if root.kind == 2: Joined { x: 0px; y: 0px; stay: true; items: [{ on: root.state == 1 }]; }
+        if root.kind == 3: Toggle { x: 0px; y: 0px; on: root.state == 1; }
+        if root.kind == 4: Radio { x: 0px; y: 0px; value: 1; chosen: root.state; }
+        if root.kind == 5: Tabs { x: 0px; y: 0px; width: 0.84 * root.apart; tabs: ["", ""]; current: root.state; }
+    }
+}

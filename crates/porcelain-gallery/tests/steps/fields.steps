@@ -1,0 +1,19 @@
+page 5
+wait 100
+click 950 296
+type pr
+wait 500
+shot suggest
+key Down
+key Enter
+wait 300
+click 320 282
+type abc
+key Enter
+wait 300
+shot wrong
+page 2
+wait 200
+click 690 258
+wait 500
+shot date

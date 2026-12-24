@@ -18,13 +18,14 @@ export global Theme {
     out property <color> accent: Tokens.dark-accent.mix(Tokens.light-accent, dark-amount);
     out property <color> glow: Tokens.dark-glow.mix(Tokens.light-glow, dark-amount);
     out property <color> glass: Tokens.dark-glass-tint.mix(Tokens.light-glass-tint, dark-amount);
+    out property <color> window-glass: Tokens.dark-window-tint.mix(Tokens.light-window-tint, dark-amount);
     out property <color> solid-color: Tokens.dark-solid.mix(Tokens.light-solid, dark-amount);
     out property <color> line: Tokens.dark-line.mix(Tokens.light-line, dark-amount);
     out property <color> track: Tokens.dark-track.mix(Tokens.light-track, dark-amount);
     out property <color> segment-on: Tokens.dark-segment-on.mix(Tokens.light-segment-on, dark-amount);
     out property <color> knob: Tokens.dark-knob.mix(Tokens.light-knob, dark-amount);
     out property <color> knob-on: Tokens.dark-knob-on.mix(Tokens.light-knob-on, dark-amount);
-    out property <color> background: solid-color.mix(glass, solid-amount);
+    out property <color> background: solid-color.mix(window-glass, solid-amount);
 
     // Things that move: with Reduce motion they are a short plain fade instead.
     out property <duration> switch-time: reduce-motion ? Tokens.motion-reduced-fade-ms : Tokens.menu-switch-time-ms;

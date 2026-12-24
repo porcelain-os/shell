@@ -1,0 +1,253 @@
+// Windows, files, graphs, icons, and text and colors.
+import {
+    Tokens, Colors, Theme, WindowFrame, Words, Small, Large, Tabs, Toolbar, Joined, PathBar, IconButton, Middle, Divider, Picks, State, Line, StatusBar,
+    Files, Segments, DropZone, Transfer, Facts, Photo, Player, Toasts, Overlays, Meter, Graph, Bars, Parts, Field, LongList, Icon, Press, Slab, Card, Groove,
+} from "@porcelain";
+import { Cell, Look, Page } from "pieces.slint";
+import { Demo } from "demo.slint";
+
+export component Windows inherits Page {
+    title: "Windows";
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell {
+                name: "In front, and behind";
+                colspan: 3;
+                look: Look.flush;
+                Rectangle {
+                    height: 264px;
+                    Rectangle {
+                        private property <image> blurred: Demo.has-pictures ? Demo.scene(self.width, self.height, Theme.dark, 1px / 1phx) : @image-url("");
+                        y: 6px;
+                        height: parent.height;
+                        border-bottom-left-radius: Tokens.radius-card;
+                        border-bottom-right-radius: Tokens.radius-card;
+                        clip: true;
+                        background: @linear-gradient(180deg, Colors.desktop-top, Colors.desktop-bottom);
+                        if Demo.has-pictures: Image { width: 100%; height: 100%; source: Theme.dark ? Demo.dark-picture : Demo.light-picture; image-fit: cover; }
+                        WindowFrame { x: 36px; y: 24px; width: 420px; height: 180px; title: "Pictures"; front: false; behind: parent.blurred; }
+                        WindowFrame {
+                            x: parent.width - self.width - 36px;
+                            y: 60px;
+                            width: 480px;
+                            height: 180px;
+                            title: "Notes.txt";
+                            behind: parent.blurred;
+                            Words { x: 18px; y: 6px; width: parent.width - 36px; height: 20px; text: "The title is centered, and the controls sit on the right."; }
+                        }
+                    }
+                }
+            }
+        }
+        Row {
+            Cell { name: "Tabs"; colspan: 3; look: Look.column; Middle { tabs := Tabs { tabs: Demo.tabs; added => { Demo.add-tab(); self.current = Demo.tabs.length - 1; } closed(i) => { if self.current > i || self.current == Demo.tabs.length - 1 { self.current -= 1; } Demo.close-tab(i); } } } }
+        }
+        Row {
+            Cell {
+                name: "Toolbar";
+                colspan: 3;
+                look: Look.flush;
+                Middle {
+                    Toolbar {
+                        Joined { items: [{ icon: "chevron-left", name: "Back" }, { icon: "chevron-right", name: "Forward" }]; }
+                        PathBar { names: ["Home", "Pictures", "Holiday"]; picked(i) => { Toasts.say(self.names[i], ""); } }
+                        IconButton { icon: "plus"; name: "Add"; }
+                        IconButton { icon: "more-horizontal"; name: "More"; }
+                    }
+                }
+            }
+        }
+        Row {
+            Cell {
+                name: "Two sides: drag the line";
+                colspan: 3;
+                look: Look.flush;
+                VerticalLayout {
+                    HorizontalLayout {
+                        height: 179px;
+                        Rectangle {
+                            width: side.at;
+                            clip: true;
+                            Picks { x: 12px; y: 6px; width: parent.width - 24px; items: [{ icon: "mail", text: "Inbox", note: "3" }, { icon: "star", text: "Favorites" }, { icon: "trash-2", text: "Trash" }]; }
+                        }
+                        side := Divider { }
+                        State { horizontal-stretch: 1; icon: "mail"; title: "Nothing open"; text: "Pick a letter on the left."; }
+                    }
+                    Line { inset: 0px; }
+                    StatusBar { text: "3 letters"; note: "Up to date"; }
+                }
+            }
+        }
+    }
+}
+
+export component FilesPage inherits Page {
+    title: "Files and media";
+    private property <float> loud: 0.5;
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell {
+                name: "Files: drag one into a folder, or draw a box";
+                colspan: 3;
+                look: Look.flush;
+                VerticalLayout {
+                    Toolbar { PathBar { names: ["Home"]; } look := Segments { name: "View"; each: 33px; choices: [{ icon: "grid", name: "Pictures" }, { icon: "list", name: "List" }]; } }
+                    Files {
+                        height: 264px;
+                        as-list: look.current == 1;
+                        files: Demo.files;
+                        chosen: Demo.chosen-files;
+                        clicked(i, more, range) => { Demo.choose(i, more, range); }
+                        opened(i) => { Toasts.say("Opens “" + Demo.files[i].name + "”", ""); }
+                        boxed(a, b, c, d, _) => { Demo.box(a, b, c, d, self.across); }
+                        nothing => { Demo.choose-none(); }
+                        everything => { Demo.choose-all(); }
+                        dropped(i) => { Demo.drop(i); }
+                    }
+                }
+            }
+        }
+        Row {
+            Cell { name: "Drop files here"; look: Look.column; DropZone { text: "Drop files here"; action: "Choose files"; acted => { Toasts.say("Opens your files", ""); } } }
+            Cell { name: "Copying or downloading"; look: Look.column; Transfer { icon: "film"; name: "Birthday.mp4"; value: 0.35; under: "144 of 412 MB"; stopped => { Toasts.say("Stopped", ""); } } }
+            Cell { name: "Details"; look: Look.column; Facts { facts: [{ name: "Kind", value: "Picture" }, { name: "Size", value: "3 MB" }, { name: "Taken", value: "12 July 2026" }, { name: "Where", value: "Pictures" }]; } }
+        }
+        Row {
+            Cell {
+                name: "Photos: click to choose";
+                look: Look.column;
+                Middle {
+                    VerticalLayout {
+                        spacing: 6px;
+                        for row in 2: HorizontalLayout { spacing: 6px; for i in 3: Photo { name: "Photo"; source: Demo.photos[row * 3 + i]; } }
+                    }
+                }
+            }
+            Cell {
+                name: "Playing";
+                look: Look.column;
+                player := Player {
+                    title: "Morning";
+                    by: "Anna Berg";
+                    long: 214;
+                    at: 48;
+                    back => { self.at = 0; }
+                    next => { self.at = 0; }
+                    Timer { interval: 1s; running: player.playing; triggered => { player.at = min(player.at + 1, player.long); if player.at >= player.long { player.playing = false; } } } // not a design value
+                }
+            }
+            Cell {
+                name: "Volume keys";
+                Middle {
+                    Joined {
+                        items: [{ icon: "volume-1", name: "Quieter" }, { icon: "volume-2", name: "Louder" }];
+                        clicked(i) => { root.loud = clamp(root.loud + (i == 0 ? -0.1 : 0.1), 0, 1); Overlays.show(i == 0 ? "volume-1" : "volume-2", root.loud); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Graphs inherits Page {
+    title: "Graphs";
+    private property <[float]> load: [0.22, 0.25, 0.24, 0.31, 0.38, 0.35, 0.41, 0.58, 0.63, 0.55, 0.47, 0.44, 0.49, 0.52, 0.46, 0.39, 0.33, 0.36, 0.42, 0.40, 0.34, 0.29, 0.27, 0.30];
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell { name: "How full"; gap: 30px; Middle { Meter { name: "Memory"; value: 0.62; } } Middle { Meter { name: "Processor"; value: 0.28; } } }
+            Cell { name: "Over time: rest the mouse on it"; look: Look.column; Middle { Graph { name: "Processor in the last minutes"; values: root.load; say(i) => { return round(root.load[i] * 100) + "%"; } say-when(i) => { return i == 23 ? "now" : (23 - i) + " min ago"; } } } }
+            Cell { name: "Next to each other"; look: Look.column; Middle { Bars { top: 6; bars: [{ name: "Mon", value: 3, text: "3 h" }, { name: "Tue", value: 5, text: "5 h" }, { name: "Wed", value: 4, text: "4 h" }, { name: "Thu", value: 6, text: "6 h" }, { name: "Fri", value: 5, text: "5 h" }, { name: "Sat", value: 2, text: "2 h" }, { name: "Sun", value: 1, text: "1 h" }]; } } }
+        }
+        Row {
+            Cell { name: "What fills a disk"; colspan: 3; look: Look.column; Middle { Parts { whole: 476; free: 211; free-text: "211 GB"; parts: [{ name: "Pictures", value: 118, text: "118 GB" }, { name: "Apps", value: 74, text: "74 GB" }, { name: "Videos", value: 52, text: "52 GB" }, { name: "System", value: 21, text: "21 GB" }]; } } }
+        }
+    }
+}
+
+export component Icons inherits Page {
+    title: "Icons";
+    Card {
+        height: 558px;
+        find := Field { x: 12px; y: 15px; width: 216px; hint: "Search"; icon: "search"; clears: true; edited(text) => { Demo.find-icon(text); } }
+        Small { x: parent.width - self.width - 18px; y: 15px; height: 30px; text: Demo.icons.length; overflow: clip; }
+        list := LongList {
+            y: 57px;
+            height: parent.height - 69px;
+            pad: 12px;
+            total: Demo.icons.length;
+            each-width: 90px;
+            each-height: 78px;
+            for slot in list.slots: item := Press {
+                private property <int> i: list.index(slot);
+                private property <string> icon: Demo.icons[self.i];
+                x: list.place-x(self.i);
+                y: list.place-y(self.i);
+                width: list.cell-width;
+                height: 78px;
+                visible: self.i < list.total;
+                clicked => { Toasts.say(self.icon, ""); }
+                Icon { x: (parent.width - self.width) / 2; y: 20px; name: item.icon; size: 20px; lit: item.lit; }
+                Small { x: 5px; y: 48px; width: parent.width - 10px; height: 15px; text: item.icon; font-size: Tokens.font-caption; horizontal-alignment: center; lit: item.lit; }
+            }
+        }
+        if Demo.icons.length == 0: State { width: 100%; height: 100%; icon: "search"; title: "Nothing found"; text: "Try another word, in English."; }
+    }
+}
+
+component Swatch inherits VerticalLayout {
+    in property <string> name;
+    width: 78px;
+    spacing: 6px;
+    HorizontalLayout { alignment: center; Rectangle { width: 54px; height: 54px; @children } }
+    Small { text: root.name; font-size: Tokens.font-caption; horizontal-alignment: center; }
+}
+component Patch inherits Swatch {
+    in property <color> value;
+    Rectangle { border-radius: 12px; background: root.value; border-width: 1px; border-color: Colors.line; }
+}
+
+export component Looks inherits Page {
+    title: "Text and colors";
+    GridLayout {
+        spacing: 12px;
+        Row {
+            Cell { name: "Text"; look: Look.column; VerticalLayout { alignment: center; spacing: 12px; Large { text: "Large"; } Words { text: "Window title"; font-size: Tokens.font-window-title; } Words { text: "Text"; } Words { text: "Text, medium"; strong: true; } Small { text: "Small and quiet"; } } }
+            Cell {
+                name: "Corners";
+                gap: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 18px;
+                    HorizontalLayout { spacing: 6px; Swatch { name: "Window"; Slab { width: 100%; height: 100%; radius: Tokens.radius-window; } } Swatch { name: "Menu, card"; Slab { width: 100%; height: 100%; radius: Tokens.radius-card; } } }
+                    HorizontalLayout { spacing: 6px; Swatch { name: "Row, file"; Slab { width: 100%; height: 100%; radius: Tokens.radius-row; } } Swatch { name: "Button, field"; Slab { width: 100%; height: 100%; } } }
+                }
+            }
+            Cell {
+                name: "Glass";
+                gap: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 18px;
+                    HorizontalLayout { spacing: 6px; Swatch { name: "Slab"; Slab { width: 100%; height: 100%; radius: 12px; } } Swatch { name: "Main slab"; Slab { width: 100%; height: 100%; radius: 12px; main: true; } } }
+                    HorizontalLayout { spacing: 6px; Swatch { name: "On, filled"; Rectangle { border-radius: 12px; background: Colors.ink; } } Swatch { name: "Groove"; Groove { width: 100%; height: 100%; radius: 12px; } } }
+                }
+            }
+        }
+        Row {
+            Cell {
+                name: "Colors";
+                colspan: 3;
+                look: Look.column;
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    Patch { name: "Text"; value: Colors.text; } Patch { name: "Quiet text"; value: Colors.secondary-text; } Patch { name: "Accent"; value: Colors.accent; } Patch { name: "Line"; value: Colors.line; }
+                    Patch { name: "Solid"; value: Colors.solid; } Patch { name: "Red"; value: Colors.status-red; } Patch { name: "Yellow"; value: Colors.status-yellow; } Patch { name: "Green"; value: Colors.status-green; }
+                }
+            }
+        }
+    }
+}

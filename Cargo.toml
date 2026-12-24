@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.10.1"
+version = "0.11.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/porcelain-os/shell"
@@ -14,6 +14,8 @@ rust-version = "1.88"
 [workspace.dependencies]
 porcelain-theme = { path = "crates/porcelain-theme" }
 porcelain-ui = { path = "crates/porcelain-ui" }
+porcelain-kit = { path = "crates/porcelain-kit" }
+porcelain-kit-build = { path = "crates/porcelain-kit-build" }
 anyhow = "1"
 calloop = "0.14"
 calloop-wayland-source = "0.4"
@@ -23,6 +25,8 @@ dbus = "0.9"
 env_logger = { version = "0.11", default-features = false }
 glow = "0.18"
 khronos-egl = { version = "6", features = ["static"] }
+# Icons' lines, as written in SVG files.
+kurbo = "0.13"
 libpulse-binding = { version = "2.30", default-features = false }
 libpulse-sys = { version = "1.23", default-features = false }
 libc = "0.2"
@@ -38,6 +42,8 @@ serde_json = "1"
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit-wayland", "renderer-femtovg", "accessibility"] }
 slint-build = "1.19"
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+# Icons and graphs in the design kit, without the graphics chip.
+tiny-skia = "0.12"
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-egl = "0.32"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
@@ -46,3 +52,13 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 lto = "thin"
 codegen-units = 4
 panic = "abort"
+
+# What draws the kit's glass, icons and windows is too slow for tests without this.
+[profile.dev.package.porcelain-kit]
+opt-level = 2
+[profile.dev.package.tiny-skia]
+opt-level = 2
+[profile.dev.package.i-slint-core]
+opt-level = 2
+[profile.dev.package.i-slint-renderer-software]
+opt-level = 2

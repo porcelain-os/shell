@@ -1,0 +1,185 @@
+// An amount by feel.
+import { Tokens, Colors } from "@porcelain-tokens";
+import { Theme } from "theme.slint";
+import { Glow, Ring } from "base.slint";
+
+// A thin line seen through a clear thumb. It follows the mouse exactly; a click or a key makes it
+// glide. With `stops` it settles on the nearest one when you let go.
+export component Slider inherits Rectangle {
+    in property <string> name;
+    in property <bool> enabled: true;
+    // 0 to 1.
+    in-out property <float> value;
+    in property <int> stops;
+    callback changed-to(value: float);
+    min-width: Tokens.line-shortest;
+    height: Tokens.line-height;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.slider;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-value: root.stops > 0 ? round(root.value * (root.stops - 1)) + 1 : round(root.value * 100);
+    accessible-value-minimum: root.stops > 0 ? 1 : 0;
+    accessible-value-maximum: root.stops > 0 ? root.stops : 100;
+    accessible-action-increment => {
+        root.step(1);
+    }
+    accessible-action-decrement => {
+        root.step(-1);
+    }
+
+    private property <length> knob: Tokens.line-thumb-width;
+    private property <length> room: root.width - root.knob;
+    // Where the mouse holds it, so it doesn't jump when you take it by its side.
+    private property <length> hold;
+    private property <float> dragged;
+    private property <bool> held: touch.pressed;
+    private property <duration> glide: Tokens.control-slide;
+    private property <float> shown: root.held ? root.dragged : root.value;
+    animate shown {
+        duration: Theme.reduce-motion ? 0ms : root.glide;
+        easing: Tokens.motion-glide;
+    }
+    private property <float> strength: root.enabled ? 1 : Tokens.control-disabled;
+
+    pure function snapped(value: float) -> float {
+        return root.stops > 1 ? round(clamp(value, 0, 1) * (root.stops - 1)) / (root.stops - 1) : clamp(value, 0, 1);
+    }
+    function take(value: float) {
+        if root.snapped(value) != root.value {
+            root.value = root.snapped(value);
+            root.changed-to(root.value);
+        }
+    }
+    function step(way: float) {
+        root.glide = Tokens.control-slide;
+        root.take(root.value + way * (root.stops > 1 ? 1 / (root.stops - 1) : Tokens.line-step));
+    }
+
+    forward-focus: focus;
+    focus := FocusScope {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow || event.text == Key.DownArrow {
+                root.step(-1);
+                return accept;
+            }
+            if event.text == Key.RightArrow || event.text == Key.UpArrow {
+                root.step(1);
+                return accept;
+            }
+            if event.text == Key.PageUp || event.text == Key.PageDown {
+                root.step(event.text == Key.PageUp ? 2 : -2);
+                return accept;
+            }
+            if event.text == Key.Home || event.text == Key.End {
+                root.glide = Tokens.control-slide;
+                root.take(event.text == Key.End ? 1 : 0);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    // The line stops at the thumb, so the glass stays clear.
+    Rectangle {
+        x: 0px;
+        width: root.shown * root.room;
+        height: Tokens.line-thickness;
+        border-top-left-radius: self.height / 2;
+        border-bottom-left-radius: self.height / 2;
+        background: Colors.ink;
+        opacity: root.strength;
+    }
+    Rectangle {
+        x: root.shown * root.room + root.knob;
+        width: root.width - self.x;
+        height: Tokens.line-thickness;
+        border-top-right-radius: self.height / 2;
+        border-bottom-right-radius: self.height / 2;
+        background: Colors.groove;
+        opacity: root.strength;
+    }
+    for i in root.stops: Rectangle {
+        x: root.knob / 2 - self.width / 2 + i * root.room / max(root.stops - 1, 1);
+        y: root.height / 2 + Tokens.line-stop-drop;
+        width: Tokens.line-stop;
+        height: Tokens.line-stop;
+        border-radius: self.width / 2;
+        background: Colors.secondary-text;
+        opacity: 0.55 * root.strength;
+    }
+    Rectangle {
+        private property <float> size: root.held && !Theme.reduce-motion ? Tokens.line-thumb-held : 1;
+        animate size {
+            duration: Tokens.motion-hover-out;
+            easing: Tokens.motion-glide;
+        }
+        width: root.knob * self.size;
+        height: Tokens.line-thumb-height * self.size;
+        x: root.shown * root.room + (root.knob - self.width) / 2;
+        Glow {
+            width: 100%;
+            height: 100%;
+            lit: (touch.has-hover || root.held) && root.enabled;
+        }
+        Ring {
+            width: 100%;
+            height: 100%;
+            shown: focus.has-focus && Theme.keyboard;
+        }
+        Rectangle {
+            border-radius: self.height / 2;
+            background: Colors.thumb;
+            opacity: root.strength;
+        }
+        Rectangle {
+            x: -1px;
+            y: -1px;
+            width: parent.width + 2 * 1px;
+            height: parent.height + 2 * 1px;
+            border-radius: self.height / 2;
+            border-width: 1px;
+            border-color: Colors.thumb-edge;
+            opacity: root.strength;
+        }
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                focus.focus();
+                root.hold = self.mouse-x - root.knob / 2 - root.value * root.room;
+                if abs(root.hold / 1px) > root.knob / 1px / 2 {
+                    // Beside the thumb: it glides there first, then follows.
+                    root.hold = 0px;
+                    root.glide = Tokens.control-slide;
+                } else {
+                    root.glide = 0ms;
+                }
+                root.dragged = clamp((self.mouse-x - root.knob / 2 - root.hold) / root.room, 0, 1);
+                root.take(root.dragged);
+            } else if event.kind == PointerEventKind.up {
+                root.glide = Tokens.control-slide;
+            }
+        }
+        moved => {
+            root.glide = 0ms;
+            root.dragged = clamp((self.mouse-x - root.knob / 2 - root.hold) / root.room, 0, 1);
+            root.take(root.dragged);
+        }
+        // Scrolling changes it once you've clicked it, so a page can still scroll past.
+        scroll-event(event) => {
+            if focus.has-focus && root.stops == 0 {
+                root.glide = Tokens.control-slide;
+                root.take(root.value + (event.delta-y + event.delta-x > 0px ? 0.02 : -0.02));
+                return accept;
+            }
+            return reject;
+        }
+    }
+}

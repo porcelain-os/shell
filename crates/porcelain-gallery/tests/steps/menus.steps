@@ -1,0 +1,30 @@
+page 7
+wait 100
+click 370 154
+wait 400
+move 400 200
+wait 300
+shot menu
+key Escape
+wait 300
+click 985 154
+wait 400
+move 1000 232
+wait 500
+shot sub
+key Escape
+key Escape
+wait 300
+click 680 154
+wait 400
+shot sound
+click 900 600
+wait 300
+right 370 280
+wait 400
+shot context
+key Escape
+wait 200
+move 680 280
+wait 900
+shot tip

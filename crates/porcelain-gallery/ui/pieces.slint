@@ -1,0 +1,67 @@
+// What the gallery's pages are made of.
+import { Theme, Tokens, Colors, Card, Small, Scroller, Tips } from "@porcelain";
+
+export enum Look { row, column, flush }
+
+// One element, with its name above it.
+export component Cell inherits Card {
+    in property <string> name;
+    in property <Look> look: Look.row;
+    in property <length> gap: 12px;
+    in property <length> least: 84px;
+    // Equally wide, whatever is in them.
+    min-width: 90px;
+    preferred-width: 90px;
+    horizontal-stretch: 1;
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: 12px;
+            Small {
+                height: 16px;
+                text: root.name;
+                strong: true;
+            }
+        }
+        Rectangle {
+            min-height: root.least;
+            HorizontalLayout {
+                padding: 18px;
+                padding-left: root.look == Look.flush ? 0px : 18px;
+                padding-right: root.look == Look.flush ? 0px : 18px;
+                padding-top: root.look == Look.flush ? 6px : 18px;
+                padding-bottom: root.look == Look.flush ? 6px : 18px;
+                spacing: root.gap;
+                alignment: root.look == Look.row ? center : stretch;
+                @children
+            }
+        }
+    }
+}
+
+export component Page inherits Scroller {
+    in property <string> title;
+    content-height: inside.preferred-height;
+    changed at => {
+        Tips.open = false;
+    }
+    inside := VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: max(self.preferred-height, root.height);
+        padding: 24px;
+        padding-bottom: 12px;
+        spacing: 12px;
+        alignment: start;
+        Text {
+            height: 30px;
+            text: root.title;
+            color: Colors.text;
+            font-size: 22px;
+            font-weight: Theme.medium;
+        }
+        @children
+    }
+}

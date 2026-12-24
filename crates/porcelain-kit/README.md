@@ -1,0 +1,96 @@
+# How to build a screen with the kit
+
+`porcelain-kit` holds every element of Porcelain's interface, ready to use in
+[Slint](https://slint.dev). Look up what you need, use it, and don't draw a new one. To see all of
+them work, open the gallery: `cargo run -p porcelain-gallery`.
+
+## Start
+
+`Cargo.toml` takes `porcelain-kit` and `slint`, and `porcelain-kit-build` as a build dependency.
+
+```rust
+// build.rs
+fn main() { porcelain_kit_build::compile("ui/app.slint"); }
+```
+
+```slint
+// ui/app.slint
+import { PorcelainWindow, Art, Theme, Tokens, Button, Field } from "@porcelain";
+export { Art, Theme }
+
+export component App inherits PorcelainWindow {
+    in-out property <string> name;
+    callback save;
+    VerticalLayout {
+        padding: Tokens.space-huge;
+        spacing: Tokens.space-medium;
+        Field { hint: "Name"; text <=> root.name; }
+        Button { text: "Save"; main: true; clicked => { root.save(); } }
+    }
+}
+```
+
+```rust
+// src/main.rs
+slint::include_modules!();
+fn main() -> Result<(), slint::PlatformError> {
+    let app = App::new()?;
+    porcelain_kit::connect!(&app);     // once, right after creating the window
+    app.global::<Theme>().set_dark(true); // from the user's settings; also solid, reduce-motion
+    app.run()
+}
+```
+
+`PorcelainWindow` fades between light and dark, and draws menus, questions and messages over what
+is inside it.
+
+## Which element
+
+| You need | Use |
+|---|---|
+| Something happens | `Button`; `main` for the one main action, `red` when it can't be undone |
+| It takes a moment | `WorkButton` with `working` |
+| A small action with a well-known icon | `IconButton`; several that belong together: `Joined` |
+| More ways to do it | `Split`; a list of actions: `MenuButton`; new things: `Bud` |
+| On or off | `Toggle` in a `ListRow`; in the control center `Tile` |
+| One of a few / of many | `Segments`, `Radio`, or `Picture` / `Dropdown` |
+| Several from a list | `Check`; to narrow down: `Chip` |
+| A number | `Stepper`; an amount: `Slider` |
+| Words | `Field`; longer `Area`; with help `Suggest`; labels `TagsField`; find and replace `Finder` |
+| A day, a time | `DateField` or `Calendar`, `TimeField` |
+| Rows | `ListRow` in a `Card`, with a `Line` between; a sidebar: `Picks`; to put in order: `Sortable` |
+| Hundreds of things or more | `LongList`; several facts each: `Table`; inside each other: `Tree`; files: `Files` |
+| Something that scrolls | `Scroller` |
+| A menu where the mouse is | `Menus.show(...)`; with a slider or switches in it: `Popover` |
+| It just happened | `Toasts.say("…", "Undo")` |
+| It can't wait | `Dialogs.ask(...)`, only when there is no way back |
+| It's about this window | `Banner`; nothing to show, or it failed: `State` |
+| Waiting | `Dots` next to words, `Loader` alone, `Progress`, `Incoming`, or `Placeholder` before a list |
+| Parts of a window | `Toolbar`, `PathBar`, `Tabs`, `Divider`, `StatusBar` |
+| A graph | `Meter`, `Graph`, `Bars`, `Parts` |
+| Words on the window | `Words`, `Small`, `Large`, `Heading` |
+
+What each one can be told is at its top in `ui/`, with a line about anything that isn't plain.
+
+## Rules
+
+- **No color, size or time of your own.** They are `Colors.*` and `Tokens.*`, made from the design
+  repo's `tokens.toml`. Gaps are `Tokens.space-*`: tight 3, small 6, snug 9, medium 12, roomy 15,
+  large 18, huge 24. Something missing? Add it there. A test fails on numbers typed into a screen.
+- **One main button** on a screen or in a question. Its words say what happens: "Save", not "OK".
+- **Everything works with the keyboard.** The elements do; give `name` to those without words, for
+  screen readers.
+- **Leave 12px of room** around what glows when hovered.
+- **Nothing runs while nothing changes.** No timers that look for news: let the news come.
+- **Never put thousands of rows in a layout.** `LongList` makes only those you can see.
+- **Icons by name,** from `icons/icons.txt`. A missing one is a line more in that file, from
+  Feather or Lucide.
+
+Nothing fits? Ask before making something new, then add it to the kit, the gallery and the design
+page.
+
+## How it works
+
+Slint draws boxes and words. What it can't draw comes from the Rust code here as small pictures,
+made once and kept: icons, glows, the light on an edge, liquid shapes, and the glass behind menus.
+The kit needs no graphics chip. `ui/` has the elements, `src/` the drawing.

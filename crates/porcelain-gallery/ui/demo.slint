@@ -1,0 +1,69 @@
+// What the demos need from Rust: lists that change.
+import { File, SortItem, TableRow, TreeItem, Day } from "@porcelain";
+
+export struct News {
+    id: int,
+    icon: string,
+    title: string,
+    text: string,
+    action: string,
+}
+
+export struct Bit {
+    text: string,
+    // 1 when it was found, 2 when it is the one shown.
+    mark: int,
+}
+
+export global Demo {
+    in property <[Bit]> bits;
+    in property <int> found;
+    in property <int> found-at;
+    callback find(text: string);
+    callback find-step(way: int);
+    callback replace(with: string, all: bool);
+
+    in property <bool> has-pictures;
+    in property <image> light-picture;
+    in property <image> dark-picture;
+    in property <[image]> photos;
+    // The desktop as it looks through a window's glass, at a size.
+    pure callback scene(width: length, height: length, dark: bool, scale: float) -> image;
+    in property <Day> today;
+
+    in property <[SortItem]> order;
+    callback reorder(from: int, to: int);
+
+    in property <[TableRow]> table;
+    callback sort(column: int, down: bool);
+
+    in property <[TreeItem]> tree;
+    callback turn(index: int, open: bool);
+
+    in property <[File]> files;
+    in property <int> chosen-files;
+    callback choose(index: int, more: bool, range: bool);
+    callback box(from-x: int, to-x: int, from-y: int, to-y: int, across: int);
+    callback choose-none;
+    callback choose-all;
+    callback drop(folder: int);
+    callback undo-drop;
+
+    in property <[string]> cities;
+    callback look-up(text: string);
+
+    in property <[string]> tags;
+    callback add-tag(text: string);
+    callback remove-tag(index: int);
+
+    in property <[string]> tabs;
+    callback add-tab;
+    callback close-tab(index: int);
+
+    in property <[News]> news;
+    callback tell(icon: string, title: string, text: string, action: string);
+    callback told(id: int);
+
+    in property <[string]> icons;
+    callback find-icon(text: string);
+}

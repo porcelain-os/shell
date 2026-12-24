@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.10.1
+Version:        0.11.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -70,7 +70,8 @@ cat %{SOURCE2} >> .cargo/config.toml
 # profile instead.
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
-cargo build --release --frozen --offline
+# Only what is installed: the gallery stays out.
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
@@ -104,6 +105,11 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Wed Dec 23 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.11.0-1
+- New colors in light mode: the accent is a quiet green-blue, and small text a
+  touch cooler
+- Settings' window is clearer glass in light mode (44%)
+
 * Wed Dec 23 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.10.1-1
 - Sound: HDMI and DisplayPort outputs with no screen plugged in are hidden, and
   appear as soon as one is. They show the screen's name, or "HDMI"
