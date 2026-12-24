@@ -1,0 +1,49 @@
+import { ListRow, Line, Dropdown, Segments, State } from "@porcelain";
+import { Page, Group } from "page.slint";
+import { Settings } from "state.slint";
+
+export component DisplaysPage inherits Page {
+    if Settings.screens.length == 0: State {
+        icon: "monitor";
+        title: "No displays found";
+    }
+    for screen in Settings.screens: Group {
+        name: screen.name;
+        ListRow {
+            text: "Resolution";
+            Dropdown {
+                name: "Resolution";
+                choices: screen.resolutions;
+                current <=> screen.resolution;
+                picked(index) => {
+                    Settings.set-resolution(screen.id, index);
+                }
+            }
+        }
+        Line { }
+        ListRow {
+            text: "Refresh rate";
+            Dropdown {
+                name: "Refresh rate";
+                choices: screen.rates;
+                current <=> screen.rate;
+                picked(index) => {
+                    Settings.set-rate(screen.id, index);
+                }
+            }
+        }
+        Line { }
+        ListRow {
+            text: "Size";
+            under: "How big text and windows are";
+            Segments {
+                name: "Size";
+                choices: screen.sizes;
+                current <=> screen.size;
+                picked(index) => {
+                    Settings.set-size(screen.id, index);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,105 @@
+import { Tokens, Colors, Large, Small, Words, ListRow, Line, Icon, IconButton, Middle } from "@porcelain";
+import { Page, Group } from "page.slint";
+import { Settings } from "state.slint";
+
+// A name, and what it is.
+component FactRow inherits ListRow {
+    in property <string> value;
+    height: Tokens.settings-fact-row-height;
+    accessible-value: root.value;
+    Words {
+        text: root.value;
+        quiet: true;
+        horizontal-alignment: right;
+    }
+}
+
+export component AboutPage inherits Page {
+    callback credits;
+    VerticalLayout {
+        spacing: Tokens.settings-logo-gap;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: Settings.logo(Tokens.settings-logo, 1px / 1phx);
+                width: Tokens.settings-logo;
+                height: Tokens.settings-logo;
+                colorize: Colors.text;
+            }
+        }
+        Large {
+            text: "Porcelain OS";
+            horizontal-alignment: center;
+        }
+        if Settings.version != "": Small {
+            text: "Version " + Settings.version;
+            horizontal-alignment: center;
+        }
+    }
+    Group {
+        for fact in Settings.facts: VerticalLayout {
+            FactRow {
+                text: fact.name;
+                value: fact.value;
+            }
+            Line { }
+        }
+        ListRow {
+            height: Tokens.settings-fact-row-height;
+            text: "Credits";
+            presses: true;
+            clicked => {
+                root.credits();
+            }
+            Icon {
+                name: "chevron-right";
+                size: Tokens.settings-small-icon;
+            }
+        }
+    }
+}
+
+// Opened from About. The one place that names what Porcelain is built on.
+export component CreditsPage inherits Page {
+    callback back;
+    init => {
+        away.take-focus();
+    }
+    HorizontalLayout {
+        spacing: Tokens.space-small;
+        away := IconButton {
+            icon: "chevron-left";
+            name: "Back to About";
+            clicked => {
+                root.back();
+            }
+            key(event) => {
+                if event.text == Key.Escape {
+                    root.back();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        Words {
+            text: "Credits";
+            strong: true;
+        }
+    }
+    Group {
+        for credit[i] in [
+            { name: "Fedora Linux", value: "The system Porcelain is built on" },
+            { name: "niri", value: "The window system ours grew from" },
+            { name: "Slint", value: "Draws Porcelain's apps" },
+            { name: "Feather", value: "Icons" },
+            { name: "Lucide", value: "The wired network icon" },
+            { name: "Red Hat Display and Mono", value: "Fonts" },
+        ]: VerticalLayout {
+            if i > 0: Line { }
+            FactRow {
+                text: credit.name;
+                value: credit.value;
+            }
+        }
+    }
+}

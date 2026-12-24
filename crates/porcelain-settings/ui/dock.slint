@@ -1,0 +1,28 @@
+import { Sortable, AddApp, Line } from "@porcelain";
+import { Page, Group } from "page.slint";
+import { Settings } from "state.slint";
+
+export component DockPage inherits Page {
+    Group {
+        name: "Apps in the dock";
+        note: "Drag to change the order.";
+        Sortable {
+            removes: true;
+            items: Settings.dock;
+            moved(from, to) => {
+                Settings.move-app(from, to);
+            }
+            removed(index) => {
+                Settings.remove-app(index);
+            }
+        }
+        if Settings.dock.length > 0: Line { }
+        AddApp {
+            names: Settings.more-names;
+            apps: Settings.more-apps;
+            picked(index) => {
+                Settings.add-app(index);
+            }
+        }
+    }
+}

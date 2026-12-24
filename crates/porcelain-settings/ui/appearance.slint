@@ -1,0 +1,92 @@
+import { Tokens, Theme, Picture, ListRow, Line, Toggle } from "@porcelain";
+import { Page, Group } from "page.slint";
+import { Settings } from "state.slint";
+
+// A small desktop in light or dark mode: the bar, a window with some words, and the dock.
+component Desktop inherits Picture {
+    in property <bool> dark;
+    private property <color> ink: root.dark ? Tokens.dark-text : Tokens.light-text;
+    high: Tokens.settings-preview-height;
+    Rectangle {
+        y: 0px;
+        height: Tokens.settings-preview-bar;
+        background: root.dark ? Tokens.dark-glass-tint : Tokens.light-glass-tint;
+    }
+    Rectangle {
+        y: Tokens.settings-preview-window-top;
+        width: parent.width * Tokens.settings-preview-window-width;
+        height: Tokens.settings-preview-window-height;
+        border-radius: Tokens.settings-preview-window-radius;
+        background: root.dark ? Tokens.dark-solid : Tokens.light-solid;
+        for line[i] in [
+            { long: Tokens.settings-preview-line-first, strength: Tokens.settings-preview-heading-strength },
+            { long: Tokens.settings-preview-line-second, strength: Tokens.settings-preview-text-strength },
+            { long: Tokens.settings-preview-line-third, strength: Tokens.settings-preview-text-strength },
+        ]: Rectangle {
+            x: Tokens.settings-preview-line-inset;
+            y: Tokens.settings-preview-line-top + i * Tokens.settings-preview-line-step;
+            width: line.long;
+            height: Tokens.settings-preview-line-height;
+            border-radius: self.height / 2;
+            background: root.ink.with-alpha(line.strength);
+        }
+    }
+    Rectangle {
+        y: root.high - self.height - Tokens.settings-preview-dock-bottom;
+        width: Tokens.settings-preview-dock-width;
+        height: Tokens.settings-preview-dock-height;
+        border-radius: Tokens.settings-preview-dock-radius;
+        background: root.dark ? Tokens.dark-preview-dock : Tokens.light-preview-dock;
+    }
+}
+
+export component AppearancePage inherits Page {
+    pictures := HorizontalLayout {
+        private property <length> half: (self.width - Tokens.settings-preview-gap) / 2;
+        spacing: Tokens.settings-preview-gap;
+        Desktop {
+            width: pictures.half;
+            text: "Light";
+            source: Settings.light-wallpaper;
+            on: !Theme.dark;
+            clicked => {
+                Settings.set-dark(false);
+            }
+        }
+        Desktop {
+            width: pictures.half;
+            text: "Dark";
+            dark: true;
+            source: Settings.dark-wallpaper;
+            on: Theme.dark;
+            clicked => {
+                Settings.set-dark(true);
+            }
+        }
+    }
+    Group {
+        ListRow {
+            text: "Reduce transparency";
+            under: "Solid windows and menus instead of glass";
+            Toggle {
+                name: "Reduce transparency";
+                on <=> Theme.solid;
+                toggled(on) => {
+                    Settings.set-solid(on);
+                }
+            }
+        }
+        Line { }
+        ListRow {
+            text: "Reduce motion";
+            under: "Short fades instead of slides";
+            Toggle {
+                name: "Reduce motion";
+                on <=> Theme.reduce-motion;
+                toggled(on) => {
+                    Settings.set-reduce-motion(on);
+                }
+            }
+        }
+    }
+}

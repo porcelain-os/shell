@@ -1,0 +1,42 @@
+// What the pages show, and what they ask for. src/window.rs owns all of it.
+import { Segment, SortItem, Fact } from "@porcelain";
+
+export struct Screen {
+    // The name niri knows it by, and the one people see.
+    id: string,
+    name: string,
+    resolutions: [string],
+    resolution: int,
+    rates: [string],
+    rate: int,
+    sizes: [Segment],
+    size: int,
+}
+
+export global Settings {
+    // Appearance. What is on now is in the kit's Theme.
+    callback set-dark(on: bool);
+    callback set-solid(on: bool);
+    callback set-reduce-motion(on: bool);
+    in property <image> light-wallpaper;
+    in property <image> dark-wallpaper;
+
+    // Displays
+    in-out property <[Screen]> screens;
+    callback set-resolution(screen: string, index: int);
+    callback set-rate(screen: string, index: int);
+    callback set-size(screen: string, index: int);
+
+    // Dock: the apps in it, and those that could be.
+    in property <[SortItem]> dock;
+    in property <[string]> more-names;
+    in property <[string]> more-apps;
+    callback move-app(from: int, to: int);
+    callback remove-app(index: int);
+    callback add-app(index: int);
+
+    // About
+    in property <string> version;
+    in property <[Fact]> facts;
+    pure callback logo(size: length, scale: float) -> image;
+}

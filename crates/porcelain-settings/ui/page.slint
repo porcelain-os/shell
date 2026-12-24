@@ -1,0 +1,26 @@
+// What every page is made of: groups, one under the other.
+import { Tokens, Card, Heading, Small } from "@porcelain";
+
+export component Page inherits VerticalLayout {
+    spacing: Tokens.settings-section-gap;
+    alignment: start;
+}
+
+// Rows in a card, with a name above it and a few words under it if they help.
+export component Group inherits VerticalLayout {
+    in property <string> name;
+    in property <string> note;
+    spacing: Tokens.settings-heading-gap;
+    if root.name != "": Heading {
+        text: root.name;
+    }
+    Card {
+        VerticalLayout {
+            @children
+        }
+    }
+    if root.note != "": Small {
+        height: Tokens.settings-heading-height;
+        text: root.note;
+    }
+}

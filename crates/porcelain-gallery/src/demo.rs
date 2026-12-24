@@ -39,6 +39,7 @@ fn sorting(demo: &Demo) {
     let item = |(icon, text): (&str, &str)| SortItem {
         icon: icon.into(),
         text: text.into(),
+        app: SharedString::new(),
     };
     let apps = [
         ("folder", "Files"),
@@ -47,9 +48,15 @@ fn sorting(demo: &Demo) {
     ];
     let order = list(apps.map(item));
     demo.set_order(order.clone().into());
-    demo.on_reorder(move |from, to| {
-        let moved = order.remove(from as usize);
-        order.insert(to as usize, moved);
+    demo.on_reorder({
+        let order = order.clone();
+        move |from, to| {
+            let moved = order.remove(from as usize);
+            order.insert(to as usize, moved);
+        }
+    });
+    demo.on_take_out(move |at| {
+        order.remove(at as usize);
     });
 }
 

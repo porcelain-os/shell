@@ -11,7 +11,6 @@ use anyhow::Context as _;
 use porcelain_settings::displays::{self, Output};
 use porcelain_ui::apps::{self, App, Picture};
 use porcelain_ui::config::{self, Settings};
-use porcelain_ui::paint;
 use porcelain_ui::theme::token::settings as token;
 use rustix::event::{PollFd, PollFlags, poll};
 use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel, Weak};
@@ -40,7 +39,7 @@ struct State {
     more: Vec<String>,
     pictures: Rc<Pictures>,
     screen_rows: Rc<VecModel<ui::Screen>>,
-    dock_rows: Rc<VecModel<ui::App>>,
+    dock_rows: Rc<VecModel<ui::SortItem>>,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -57,6 +56,7 @@ pub fn run() -> anyhow::Result<()> {
 
     let window = ui::SettingsWindow::new().context("can't open a window")?;
     slint::set_xdg_app_id(APP_ID)?;
+    connect_kit(&window);
 
     let state = Rc::new(RefCell::new(State {
         settings,
@@ -76,34 +76,25 @@ pub fn run() -> anyhow::Result<()> {
     connect_changes(&window, &state);
     show_about(&window, &state);
     show(&window, &state);
-    // The first picture is dark or solid at once; only later changes fade.
-    let appearance = state.borrow().settings.appearance;
-    let theme = window.global::<ui::Theme>();
-    theme.set_dark_amount(f32::from(u8::from(appearance.dark_mode)));
-    theme.set_solid_amount(f32::from(u8::from(appearance.reduce_transparency)));
 
     // Keeps the file's list of displays complete, for whoever edits it by hand.
     change(&window, &state, |_| {});
 
     watch(&window, &state)?;
     load_wallpapers(&window);
-    in_window(&window.as_weak(), |window| {
-        window.global::<ui::Theme>().set_fades(true);
-    })?;
     window.run().context("the window stopped")
 }
 
+/// What the design kit draws by itself: icons, glows, edges, menus' glass.
+fn connect_kit(window: &ui::SettingsWindow) {
+    use ui::{Art, Theme};
+    porcelain_kit::connect!(window);
+}
+
+/// The pictures of other apps.
 fn connect_pictures(window: &ui::SettingsWindow, state: &Shared) {
     let art = window.global::<ui::Art>();
     let pictures = state.borrow().pictures.clone();
-    let p = pictures.clone();
-    art.on_icon(move |name, size, scale| p.icon(&name, size.into(), scale.into()));
-    let p = pictures.clone();
-    art.on_glow(move |name, size, scale| p.glow(&name, size.into(), scale.into()));
-    let p = pictures.clone();
-    art.on_shape_glow(move |width, height, radius, scale| {
-        p.shape_glow(width.into(), height.into(), radius.into(), scale.into())
-    });
     let s = state.clone();
     art.on_app(move |id, size, scale| {
         let app = s.borrow().apps.get(id.as_str()).cloned();
@@ -116,15 +107,14 @@ fn connect_pictures(window: &ui::SettingsWindow, state: &Shared) {
             Picture::Glyph(_)
         )
     });
-    art.on_glow_reach(|scale| paint::glow_margin(scale.into()) as f32);
 }
 
 fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
     /// Wraps what a callback does to the settings: write it, then show it.
     macro_rules! on {
-        ($global:ident . $callback:ident, |$settings:ident, $state:ident $(, $arg:ident)*| $body:expr) => {{
+        ($callback:ident, |$settings:ident, $state:ident $(, $arg:ident)*| $body:expr) => {{
             let (weak, shared) = (window.as_weak(), state.clone());
-            window.global::<ui::$global>().$callback(move |$($arg),*| {
+            window.global::<ui::Settings>().$callback(move |$($arg),*| {
                 let Some(window) = weak.upgrade() else { return };
                 let snapshot = shared.borrow().shown();
                 change(&window, &shared, |$settings| {
@@ -134,19 +124,31 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
             });
         }};
     }
-    on!(Settings.on_set_dark, |settings, _state, on| {
+    on!(on_set_dark, |settings, _state, on| {
         settings.appearance.dark_mode = on
     });
-    on!(Settings.on_set_solid, |settings, _state, on| {
+    on!(on_set_solid, |settings, _state, on| {
         settings.appearance.reduce_transparency = on
     });
-    on!(Settings.on_set_reduce_motion, |settings, _state, on| {
+    on!(on_set_reduce_motion, |settings, _state, on| {
         settings.appearance.reduce_motion = on
     });
-    on!(Settings.on_set_size, |settings, state, id, index| {
-        state.pick(settings, "size", &id, index as usize)
+    on!(on_set_resolution, |settings, state, id, index| {
+        state.pick(settings, &id, |screen, display| {
+            screen.pick_resolution(index as usize, display);
+        })
     });
-    on!(Settings.on_move_app, |settings, state, from, to| {
+    on!(on_set_rate, |settings, state, id, index| {
+        state.pick(settings, &id, |screen, display| {
+            screen.pick_rate(index as usize, display);
+        })
+    });
+    on!(on_set_size, |settings, state, id, index| {
+        state.pick(settings, &id, |screen, display| {
+            screen.pick_scale(index as usize, display);
+        })
+    });
+    on!(on_move_app, |settings, state, from, to| {
         move_app(
             &mut settings.dock.pinned,
             &state.dock,
@@ -154,31 +156,20 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
             to as usize,
         )
     });
-    on!(Settings.on_remove_app, |settings, state, index| {
+    on!(on_remove_app, |settings, state, index| {
         if let Some((_, id)) = state.dock.get(index as usize) {
             settings.dock.pinned.retain(|p| p != id);
         }
     });
-    on!(Dropdown.on_picked, |settings, state, owner, index| {
-        if owner == "add-app" {
-            if let Some(id) = state.more.get(index as usize) {
-                settings.dock.pinned.push(id.clone());
-            }
-        } else if let Some((what, id)) = owner.split_once(':') {
-            state.pick(settings, what, id, index as usize);
-        }
-    });
-
-    let weak = window.as_weak();
-    window.global::<ui::Page>().on_reveal(move |y, height| {
-        if let Some(window) = weak.upgrade() {
-            window.invoke_reveal(y, height);
+    on!(on_add_app, |settings, state, index| {
+        if let Some(id) = state.more.get(index as usize) {
+            settings.dock.pinned.push(id.clone());
         }
     });
 
     // A display may have been plugged in, or an app installed, since the window opened.
     let (weak, shared) = (window.as_weak(), state.clone());
-    window.on_page_opened(move |_| {
+    window.on_page_opened(move || {
         let Some(window) = weak.upgrade() else { return };
         if let Ok(outputs) = displays::outputs() {
             shared.borrow_mut().outputs = outputs;
@@ -207,16 +198,14 @@ impl State {
 
 impl Shown {
     /// Applies a choice from the Displays page.
-    fn pick(&self, settings: &mut Settings, what: &str, id: &str, index: usize) {
-        let Some(screen) = self.screens.iter().find(|s| s.id == id) else {
-            return;
-        };
-        let display = settings.displays.entry(id.to_owned()).or_default();
-        match what {
-            "resolution" => screen.pick_resolution(index, display),
-            "rate" => screen.pick_rate(index, display),
-            "size" => screen.pick_scale(index, display),
-            _ => {}
+    fn pick(
+        &self,
+        settings: &mut Settings,
+        id: &str,
+        choose: impl FnOnce(&Screen, &mut config::Display),
+    ) {
+        if let Some(screen) = self.screens.iter().find(|s| s.id == id) {
+            choose(screen, settings.displays.entry(id.to_owned()).or_default());
         }
     }
 }
@@ -261,6 +250,8 @@ fn change(window: &ui::SettingsWindow, state: &Shared, edit: impl FnOnce(&mut Se
     {
         log::error!("can't save the settings: {err:#}");
         settings = before;
+        // The window already shows the choice that didn't work out.
+        state.borrow_mut().screens = None;
     }
     state.borrow_mut().settings = settings;
     show(window, state);
@@ -285,11 +276,8 @@ fn update<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
     }
 }
 
-fn choices(labels: &[String]) -> ModelRc<ui::Choice> {
-    list(labels.iter().map(|label| ui::Choice {
-        text: label.into(),
-        app: SharedString::new(),
-    }))
+fn words<'a>(words: impl IntoIterator<Item = &'a String>) -> ModelRc<SharedString> {
+    list(words.into_iter().map(SharedString::from))
 }
 
 fn index(index: Option<usize>) -> i32 {
@@ -320,11 +308,14 @@ fn show(window: &ui::SettingsWindow, state: &Shared) {
         let rows = screens.iter().map(|s| ui::Screen {
             id: s.id.as_str().into(),
             name: s.name.as_str().into(),
-            resolutions: choices(&s.resolution_labels),
+            resolutions: words(&s.resolution_labels),
             resolution: index(s.resolution),
-            rates: choices(&s.rate_labels),
+            rates: words(&s.rate_labels),
             rate: index(s.rate),
-            sizes: list(s.scale_labels().iter().map(SharedString::from)),
+            sizes: list(s.scale_labels().iter().map(|label| ui::Segment {
+                text: label.into(),
+                ..Default::default()
+            })),
             size: index(s.scale),
         });
         update(&state.screen_rows, rows.collect());
@@ -346,16 +337,15 @@ fn show(window: &ui::SettingsWindow, state: &Shared) {
     more.sort_by_key(|app| (app.name.to_lowercase(), app.id.clone()));
     let more: Vec<String> = more.into_iter().map(|app| app.id.clone()).collect();
     if state.dock.as_ref() != Some(&dock) || state.more != more {
-        let name = |id: &String| SharedString::from(&state.apps[id].name);
-        let rows = dock.iter().map(|(_, id)| ui::App {
-            id: id.into(),
-            name: name(id),
+        let name = |id: &String| &state.apps[id].name;
+        let rows = dock.iter().map(|(_, id)| ui::SortItem {
+            app: id.into(),
+            text: name(id).into(),
+            ..Default::default()
         });
         update(&state.dock_rows, rows.collect());
-        page.set_more_apps(list(more.iter().map(|id| ui::Choice {
-            text: name(id),
-            app: id.into(),
-        })));
+        page.set_more_names(words(more.iter().map(name)));
+        page.set_more_apps(words(&more));
         state.dock = Some(dock);
         state.more = more;
     }

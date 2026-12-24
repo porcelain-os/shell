@@ -155,7 +155,7 @@ export component Lists inherits Page {
                     ListRow { height: 42px; icon: "printer"; text: "Printers"; Badge { text: "2"; main: true; } }
                 }
             }
-            Cell { name: "Drag to sort"; look: Look.flush; VerticalLayout { alignment: start; Sortable { row-height: 42px; items: Demo.order; moved(a, b) => { Demo.reorder(a, b); } } } }
+            Cell { name: "Drag to sort"; look: Look.flush; VerticalLayout { alignment: start; Sortable { row-height: 42px; removes: true; items: Demo.order; moved(a, b) => { Demo.reorder(a, b); } removed(i) => { Demo.take-out(i); } } } }
             Cell {
                 name: "Long list: 10 000 rows";
                 look: Look.flush;

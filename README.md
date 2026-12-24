@@ -175,8 +175,8 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
 - Appearance: light or dark, Reduce transparency, Reduce motion.
 - Displays: each connected display's resolution, refresh rate and size. Sizes that would leave
   no room for this window aren't offered.
-- Dock: the pinned apps. Drag them into order (or Alt with the arrow keys), remove them, and add
-  others.
+- Dock: the pinned apps. Drag them into order (or Alt with the arrow keys), remove them (the x,
+  or Delete), and add others.
 - About: the version, the computer, and Credits.
 
 There is no Save button: every change is written at once to
@@ -212,10 +212,12 @@ bigger: 1.25 is 125%), and dark mode to the apps that don't read this file:
 A resolution the display doesn't offer, or a scale outside 0.5 to 4, is skipped, so a typo
 never leaves the screen black. The dock follows `pinned` as soon as the file is saved.
 
-The window is in `crates/porcelain-settings/ui`. Its colors, sizes and timings are the design
-tokens, which `build.rs` writes into a Slint file, so nothing there is a value of its own
-(`tests/design_values.rs` checks that too). Its icons are drawn by the same code as the bar's
-and the dock's. Everything can be done with the keyboard, and screen readers get every control.
+The window is in `crates/porcelain-settings/ui`, made of the parts in
+[`crates/porcelain-kit`](crates/porcelain-kit/README.md): no control is drawn here, and no color,
+size or time is a value of its own (`tests/design_values.rs` checks that). Everything can be done
+with the keyboard, and screen readers get every control. A new page is a file with a `Page` in
+it, plus its name and icon and one line that shows it in `settings.slint`; what it reads and
+changes goes in `state.slint`.
 
 Behind the window, niri blurs what the glass shows:
 

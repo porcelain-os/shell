@@ -20,10 +20,10 @@ release
 wait 200
 page 6
 wait 200
-press 870 383
-move 870 420
+press 566 383
+move 566 420
 wait 100
-move 870 440
+move 566 440
 wait 200
 shot sorting
 release
