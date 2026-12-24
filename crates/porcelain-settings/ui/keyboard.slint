@@ -1,4 +1,4 @@
-import { Tokens, Colors, Card, ListRow, Line, LongList, Dropdown, Sortable, Field, State } from "@porcelain";
+import { Tokens, Colors, Card, ListRow, Line, LongList, Dropdown, Sortable, Field, State, Info, Middle } from "@porcelain";
 import { Page, Group, SlideRow, BackRow } from "page.slint";
 import { Settings } from "state.slint";
 
@@ -37,13 +37,24 @@ export component KeyboardPage inherits Page {
             Line { }
             ListRow {
                 text: "Switch language with";
-                under: Settings.shortcut-note;
-                Dropdown {
-                    name: "Switch language with";
-                    choices: Settings.shortcuts;
-                    current <=> Settings.shortcut;
-                    picked(index) => {
-                        Settings.set-shortcut(index);
+                HorizontalLayout {
+                    spacing: Tokens.settings-small-icon-gap;
+                    // On the left, so nothing moves when it's gone.
+                    if Settings.engine-key != "": Middle {
+                        Info {
+                            name: "What is the Engine key?";
+                            text: Settings.engine-key;
+                        }
+                    }
+                    Middle {
+                        Dropdown {
+                            name: "Switch language with";
+                            choices: Settings.shortcuts;
+                            current <=> Settings.shortcut;
+                            picked(index) => {
+                                Settings.set-shortcut(index);
+                            }
+                        }
                     }
                 }
             }

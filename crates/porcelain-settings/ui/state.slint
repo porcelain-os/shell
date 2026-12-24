@@ -95,7 +95,8 @@ export global Settings {
     in property <[string]> found-languages;
     in property <[string]> shortcuts;
     in-out property <int> shortcut;
-    in property <string> shortcut-note;
+    // Says what the Engine key is, the first few times.
+    in property <string> engine-key;
     callback find-language(words: string);
     callback add-language(index: int);
     callback move-language(from: int, to: int);

@@ -1,7 +1,6 @@
 // Only for tests (headless.rs). First, the edges of slabs at all kinds of places between pixels.
 import {
-    PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow,
-} from "@porcelain";
+    PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow, Info, Tips } from "@porcelain";
 
 export component Edges inherits Window {
     background: white;
@@ -54,6 +53,7 @@ export component Keys inherits PorcelainWindow {
     in-out property <int> value;
     in property <[SortItem]> items;
     out property <length> scrolled: view.at;
+    out property <bool> explains: Tips.open;
     callback moved(from: int, to: int);
     callback removed(index: int);
     callback added(index: int);
@@ -67,6 +67,7 @@ export component Keys inherits PorcelainWindow {
             Sortable { removes: true; items: root.items; moved(a, b) => { root.moved(a, b); } removed(i) => { root.removed(i); } }
             AddApp { names: ["A", "B", "C"]; apps: ["a", "b", "c"]; picked(i) => { root.added(i); } }
             ListRow { text: "Last"; presses: true; clicked => { root.last(); } }
+            Info { name: "What is it?"; text: "One line.\nAnd another."; }
         }
     }
 }

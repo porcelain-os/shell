@@ -11,7 +11,7 @@ here=$(dirname "$(realpath "$0")")
 dir=$(mktemp -d)
 pictures=${2:-$dir}
 mkdir -p "$pictures" "$dir/porcelain"
-export XDG_RUNTIME_DIR=$dir/run HOME=$dir XDG_CONFIG_HOME=$dir
+export XDG_RUNTIME_DIR=$dir/run HOME=$dir XDG_CONFIG_HOME=$dir XDG_STATE_HOME=$dir/.local/state
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
@@ -83,6 +83,9 @@ page() { # which one, counted from 0
   pid=$!
   wait_for window some
   sleep 1
+  # wtype brings a keymap of its own for each key. A new window only learns of it when it changes,
+  # and would take the same key as the last one for another.
+  press Shift_L
   for _ in $(seq "$1"); do press Down; done
 }
 press() { # keys
@@ -163,8 +166,27 @@ press Return
 say "added a language" .input.keyboard.layouts '[{"layout":"us","variant":""},{"layout":"cz","variant":"qwerty"}]'
 follows '["English (US)","Czech (QWERTY)"]'
 picture keyboard
-# Both languages, the row that adds one, and then the shortcut.
+# The Engine key is explained by the first three windows that show it. Both languages come first,
+# then the row that adds one, the explanation, and the shortcut.
+seen=$HOME/.local/state/porcelain/engine-key-seen
+explained() { # how many times
+  for _ in $(seq 30); do [ "$(cat "$seen")" = "$1" ] && break; sleep 0.1; done
+  [ "$(cat "$seen")" = "$1" ] || fail "the Engine key was explained $(cat "$seen") times, not $1"
+  echo "explained $1 of 3 times: ok"
+}
+explained 1
 page 6
+explained 2
+press Tab Tab Tab Tab
+picture engine-key-icon
+press Return
+picture engine-key
+cmp -s "$pictures/engine-key-icon.png" "$pictures/engine-key.png" && fail "nothing explains the Engine key"
+press Escape
+page 6
+explained 3
+page 6
+explained 3
 press Tab Tab Tab Tab Return Down Return
 say "Alt + Shift" .input.keyboard.switch_shortcut '"alt_shift"'
 press Return Down Return

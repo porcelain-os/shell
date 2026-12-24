@@ -45,10 +45,11 @@ pub fn read() -> About {
     }
 }
 
+/// Porcelain's own version. `VERSION_ID` is not it: that one stays what the system's tools need.
 fn version(os_release: &str) -> String {
     os_release
         .lines()
-        .find_map(|line| line.strip_prefix("VERSION_ID="))
+        .find_map(|line| line.strip_prefix("IMAGE_VERSION="))
         .unwrap_or_default()
         .trim_matches('"')
         .to_owned()
@@ -456,7 +457,12 @@ mod tests {
 
     #[test]
     fn the_version_comes_from_os_release() {
-        assert_eq!(version("NAME=\"Porcelain OS\"\nVERSION_ID=\"45\"\n"), "45");
+        let os_release = "NAME=\"Porcelain OS\"\nVERSION_ID=45\n";
+        assert_eq!(version(os_release), "");
+        assert_eq!(
+            version(&format!("{os_release}IMAGE_VERSION=\"0.1\"\n")),
+            "0.1"
+        );
         assert_eq!(version(""), "");
     }
 

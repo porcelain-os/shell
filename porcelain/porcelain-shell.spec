@@ -119,7 +119,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 - Settings has new pages: Night light, Mouse, Touchpad, Keyboard and Power. Only
   what works on the computer is there
 - About shows more: the computer's name, graphics, storage, and the day the
-  system is from
+  system is from. The version is Porcelain's own
 - New in the settings file, applied at once:
   mouse, touchpad and keyboard (with a niri that has SetInput), night light, and
   when the screen turns off and the computer goes to sleep

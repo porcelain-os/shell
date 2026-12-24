@@ -1,7 +1,7 @@
 // Fields, lists, menus and messages.
 import {
     Tokens, Colors, Finder, Field, Button, Area, Suggest, TagsField, Code, Small, Words, Icon, Middle, Joined, Picks, ListRow, Line, Toggle, Badge,
-    Unfold, Sortable, LongList, Avatar, IconButton, WorkButton, Table, Tree, MenuButton, Menus, KeyCap, Banner, Kind, State, Steps, Dialogs, Toasts, Popover, Heading,
+    Unfold, Sortable, LongList, Avatar, IconButton, Info, WorkButton, Table, Tree, MenuButton, Menus, KeyCap, Banner, Kind, State, Steps, Dialogs, Toasts, Popover, Heading,
 } from "@porcelain";
 import { Cell, Look, Page } from "pieces.slint";
 import { WithNumber } from "first.slint";
@@ -261,7 +261,7 @@ export component MenusPage inherits Page {
                     }
                 }
             }
-            Cell { name: "Name label: rest the mouse"; Middle { IconButton { icon: "star"; name: "Favorite"; } } Middle { IconButton { icon: "eye"; name: "Preview"; } } Middle { IconButton { icon: "info"; name: "Details"; } } }
+            Cell { name: "Name label: rest the mouse"; Middle { IconButton { icon: "star"; name: "Favorite"; } } Middle { IconButton { icon: "eye"; name: "Preview"; } } Middle { Info { name: "What is this?"; text: "Explains a word nobody can know yet.\nIn one or two short lines."; } } }
             Cell { name: "Keys"; gap: 6px; Middle { KeyCap { text: "Ctrl"; } } Middle { KeyCap { text: "Shift"; } } Middle { KeyCap { text: "N"; } } }
         }
     }

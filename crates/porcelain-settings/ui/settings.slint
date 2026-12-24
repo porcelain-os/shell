@@ -2,7 +2,7 @@
 //
 // A new page takes three things: its own file next to this one, a line in `pages` (src/pages.rs),
 // and a line under "The pages". What it shows and asks for goes into `Settings` (state.slint).
-import { PorcelainWindow, Art, Theme, Tokens, Picks, Choice, Scroller, UprightLine } from "@porcelain";
+import { PorcelainWindow, Art, Theme, Tokens, Picks, Choice, Scroller, UprightLine, Tips } from "@porcelain";
 import { Settings } from "state.slint";
 import { AppearancePage } from "appearance.slint";
 import { DisplaysPage } from "displays.slint";
@@ -40,6 +40,8 @@ export component SettingsWindow inherits PorcelainWindow {
     }
     function show(inner: string) {
         root.inner = inner;
+        // What it named is gone.
+        Tips.open = false;
         view.at = 0px;
         root.page-opened();
     }

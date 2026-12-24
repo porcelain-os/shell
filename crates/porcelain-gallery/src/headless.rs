@@ -544,5 +544,31 @@ mod tests {
             press(None, Key::Backtab);
         }
         assert_eq!(keys.get_scrolled(), 0.);
+        // An explanation opens and closes with the keyboard, and closes when the keyboard leaves.
+        for _ in 0..4 {
+            press(None, Key::Tab);
+        }
+        assert!(!keys.get_explains());
+        for (key, want) in [
+            (Key::Return, true),
+            (Key::Return, false),
+            (Key::Space, true),
+            (Key::Escape, false),
+            (Key::Return, true),
+            (Key::Backtab, false),
+        ] {
+            press(None, key);
+            assert_eq!(keys.get_explains(), want);
+        }
+        // With the mouse: by resting on it, and by a click, which doesn't take it away again.
+        press(None, Key::Tab);
+        mouse(15., 130., None);
+        assert!(keys.get_explains());
+        mouse(300., 20., None);
+        assert!(!keys.get_explains());
+        for pressed in [None, Some(true), Some(false)] {
+            mouse(15., 130., pressed);
+        }
+        assert!(keys.get_explains());
     }
 }

@@ -51,6 +51,7 @@ is inside it.
 | Something happens | `Button`; `main` for the one main action, `red` when it can't be undone |
 | It takes a moment | `WorkButton` with `working` |
 | A small action with a well-known icon | `IconButton`; several that belong together: `Joined` |
+| A word that needs explaining | `Info` next to it |
 | More ways to do it | `Split`; a list of actions: `MenuButton`; new things: `Bud` |
 | On or off | `Toggle` in a `ListRow`; in the control center `Tile` |
 | One of a few / of many | `Segments`, `Radio`, or `Picture` / `Dropdown` |

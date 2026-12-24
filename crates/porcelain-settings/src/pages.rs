@@ -174,9 +174,10 @@ pub const SHORTCUTS: [(SwitchShortcut, &str); 4] = [
     (SwitchShortcut::None, "No shortcut"),
 ];
 
-/// Nobody knows this name yet. The key is there on every PC keyboard: some have Fn next to it on
-/// its other side, or left of Ctrl.
-pub const ENGINE_KEY: &str = "The Engine key is just to the left of Alt";
+/// Nobody knows this name yet. The key is left of Alt on every PC keyboard; Fn is on its other
+/// side, or left of Ctrl.
+pub const ENGINE_KEY: &str = "Porcelain's name for the key just left of Alt.\n\
+    Many keyboards have a small window on it.";
 
 /// The shortcut chosen in the installer, from xkb's options; `None` for one we don't offer.
 pub fn installed_shortcut(options: &str) -> Option<SwitchShortcut> {

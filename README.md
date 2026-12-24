@@ -183,7 +183,8 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
   a rest while typing.
 - Keyboard: up to four languages, in order, from a list with a search; the shortcut that switches
   between them; how long a key is held before it repeats, and how fast then. People see the Super
-  key as the Engine key.
+  key as the Engine key; an info icon explains it the first three times (counted in
+  `~/.local/state/porcelain/engine-key-seen`).
 - Power: when the screen turns off and the computer sleeps, on battery and plugged in. Sleep never
   comes before the screen's time, so neither setting is without effect.
 - About: the version, the computer (its name, device, processor, graphics, memory, storage, and

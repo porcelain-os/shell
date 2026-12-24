@@ -19,6 +19,7 @@ use rustix::event::{PollFd, PollFlags, poll};
 use slint::{ComponentHandle, Model as _, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 
 use crate::controls::{Controls, Pointer};
+use crate::hints;
 use crate::pages::{self, Times};
 use crate::pictures::{self, Pictures};
 use crate::screens::{self, Screen};
@@ -59,6 +60,8 @@ struct State {
     /// Every language there is, once the Keyboard page needs them.
     all_languages: Vec<Choice>,
     keyboard: Option<Keyboard>,
+    /// Whether this window explains the Engine key, once the Keyboard page showed it.
+    explains: Option<bool>,
     /// The languages that the search found.
     found: Vec<Layout>,
     /// Each with its times for the screen and for sleep: on battery, plugged in.
@@ -108,6 +111,7 @@ pub fn run() -> anyhow::Result<()> {
         night: Timer::default(),
         all_languages: Vec::new(),
         keyboard: None,
+        explains: None,
         found: Vec::new(),
         power: None,
         pictures: Rc::default(),
@@ -647,9 +651,14 @@ fn show_settings(window: &ui::SettingsWindow, state: &mut State) {
             }
             page.set_shortcuts(list(shortcuts.into_iter().map(SharedString::from)));
             page.set_shortcut(chosen.unwrap_or(pages::SHORTCUTS.len()) as i32);
-            page.set_shortcut_note(match keyboard.shortcut {
-                Some(SwitchShortcut::SuperSpace) => pages::ENGINE_KEY.into(),
-                _ => SharedString::new(),
+            // It's only there to see with two languages.
+            let named = keyboard.shortcut == Some(SwitchShortcut::SuperSpace)
+                && keyboard.languages.len() > 1;
+            let explains = named && *state.explains.get_or_insert_with(hints::engine_key);
+            page.set_engine_key(if explains {
+                pages::ENGINE_KEY.into()
+            } else {
+                SharedString::new()
             });
             state.keyboard = Some(keyboard);
         }

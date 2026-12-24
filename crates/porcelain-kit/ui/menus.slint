@@ -508,14 +508,16 @@ export component MenuLayer inherits Rectangle {
     Opening {
         open: Tips.open;
         width: ceil(tip.preferred-width / 1px) * 1px + 2 * Tokens.dock-label-padding;
-        height: Tokens.dock-label-height;
+        // More than one line gets room above and below, and a menu's corners.
+        private property <bool> tall: tip.preferred-height > Tokens.dock-label-height;
+        height: self.tall ? ceil(tip.preferred-height / 1px) * 1px + 2 * Tokens.space-small : Tokens.dock-label-height;
         private property <bool> above: Tips.top > root.height / 2;
         x: clamp(Tips.middle - self.width / 2, root.room, root.width - self.width - root.room);
         y: self.above ? Tips.top - self.height - Tokens.space-small : Tips.bottom + Tokens.space-small;
         OverGlass {
             width: 100%;
             height: 100%;
-            radius: Tokens.radius-control;
+            radius: parent.tall ? Tokens.radius-card : Tokens.radius-control;
         }
         tip := Small {
             x: Tokens.dock-label-padding;
