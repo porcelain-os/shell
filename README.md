@@ -11,7 +11,8 @@ compositors.
 One program draws the wallpaper, the top bar and the dock. They share one Wayland connection, one GPU
 context, one niri event stream and one settings watcher, so together they cost one process's
 memory. Each is still its own set of layer surfaces with its own namespace
-(`porcelain-wallpaper`, `porcelain-bar`, `porcelain-dock`), so niri styles them apart.
+(`porcelain-wallpaper`, `porcelain-bar`, `porcelain-dock`, `porcelain-banner`), so niri styles them
+apart.
 
 ```kdl
 spawn-at-startup "porcelain-shell"
@@ -134,6 +135,36 @@ with sample content into a PNG, without a compositor. Previews are a development
 left out of the RPM: run them with
 `cargo run -p porcelain-shell --features preview -- --preview bar.png`. The package's
 `porcelain-shell --preview` draws a small check image of the bar's pieces instead.
+
+## The banner
+
+A small pill at the bottom of the screen that shows for a moment what a key changed: the volume,
+the sound off, the microphone off or on, the screen's brightness, or the keyboard language with
+all of them side by side and the new one filled.
+
+<img src="docs/banner-light.png" width="49%" alt="Keyboard language, light"> <img src="docs/banner-dark.png" width="49%" alt="Volume, dark">
+
+- It shows for keys only. A change in a menu, in Settings or by an app doesn't show it.
+- Pressing again changes the banner that is there, and it stays 1.2 s from the last press.
+- It sits 96 px above the screen's edge, whether the dock is there or not, and 24 px over a
+  full-screen window. Clicks go through it and it never takes the keyboard.
+- It exists only while it shows: at rest there is no surface and no timer.
+
+The volume, microphone and brightness keys come from niri (`shell-key`, a Porcelain addition),
+over a connection of their own. The shell makes the change itself, so a held key loses no steps
+and the banner shows also when it's already at 100%. Each bind has a command too, which niri runs
+while no shell is listening, so the keys work without it:
+
+```kdl
+XF86AudioRaiseVolume allow-when-locked=true { shell-key "volume-up" "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "0.1+" "-l" "1.0"; }
+```
+
+The names are `volume-up`, `volume-down`, `mute`, `microphone-mute`, `brightness-up` and
+`brightness-down`. The language needs no bind of its own: niri reports it when a key switches it.
+
+It is a popup of an invisible surface on the overlay layer, so niri draws its glass and its motion
+as for menus. `banner::Panel::show` takes what to show. With `RUST_LOG=debug`, the shell logs how long
+after the key each banner was drawn.
 
 ## The dock
 

@@ -1,10 +1,12 @@
-//! The Wayland side shared by the wallpaper, the top bar and the dock: one connection, one GPU, one seat. The
+//! The Wayland side shared by the wallpaper, the top bar, the dock and the banner: one connection, one GPU, one seat. The
 //! Wayland handlers live here, once, and pass each event to the panel whose surface it's for.
 
 use std::rc::Rc;
 
-use calloop::LoopHandle;
+use calloop::generic::Generic;
+use calloop::{Interest, LoopHandle, Mode, PostAction};
 use porcelain_ui::niri;
+use porcelain_ui::paint::Icon;
 use porcelain_ui::render::Gpu;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::dispatch2::Dispatch2;
@@ -41,7 +43,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::shell::client::xdg_wm_base;
 
 use crate::wallpaper::Wallpaper;
-use crate::{bar, dock};
+use crate::{banner, bar, dock};
 
 /// One of the two panels: the one with the keyboard, or that an event is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +66,12 @@ pub struct Shell {
     wallpaper: Wallpaper,
     pub bar: bar::Panel,
     pub dock: dock::Panel,
+    pub banner: banner::Panel,
+    pub keys: banner::keys::Keys,
+    /// niri's layout, for the banner.
+    niri: niri::State,
+    /// niri was asked for the volume, microphone and brightness keys.
+    listening: bool,
 }
 
 impl Shell {
@@ -87,7 +95,8 @@ impl Shell {
             sound,
             handle.clone(),
         )?;
-        let dock = dock::Panel::new(globals, qh, conn, gpu, handle.clone())?;
+        let dock = dock::Panel::new(globals, qh, conn, gpu.clone(), handle.clone())?;
+        let banner = banner::Panel::new(globals, qh, gpu, handle.clone())?;
         Ok(Self {
             registry_state: RegistryState::new(globals),
             seat_state: SeatState::new(globals, qh),
@@ -102,6 +111,10 @@ impl Shell {
             wallpaper,
             bar,
             dock,
+            banner,
+            keys: Default::default(),
+            niri: Default::default(),
+            listening: false,
         })
     }
 
@@ -122,10 +135,70 @@ impl Shell {
         }
     }
 
-    /// niri's workspaces or windows changed.
+    /// niri's workspaces, windows or keyboard languages changed.
     pub fn niri_changed(&mut self, state: niri::State) {
+        let switched = state.layouts.switches > self.niri.layouts.switches;
+        self.niri = state.clone();
+        if switched {
+            let niri::Layouts { names, current, .. } = state.layouts.clone();
+            let content = banner::Content::Languages { names, current };
+            self.banner.show(content, &self.niri);
+        }
         self.bar.niri_changed(state.clone());
         self.dock.set_niri(state);
+    }
+
+    /// A volume, microphone or brightness key was pressed.
+    pub fn key_pressed(&mut self, name: &str) {
+        let bar = &self.bar;
+        let content = self
+            .keys
+            .press(name, bar.sound(), |command| bar.send_sound(command));
+        if let Some(content) = content {
+            self.banner.show(content, &self.niri);
+        }
+    }
+
+    /// News from the threads that follow the system.
+    pub fn handle(&mut self, message: bar::Message) {
+        if let bar::Message::Microphone(muted) = message {
+            let icon = if muted { Icon::MicOff } else { Icon::Mic };
+            self.banner.show(banner::Content::Icon(icon), &self.niri);
+            return;
+        }
+        let ready = matches!(message, bar::Message::Audio(_));
+        self.bar.handle(message);
+        // Until the volume is known, niri's own commands change it.
+        if ready && !self.listening {
+            self.listening = true;
+            if let Err(err) = self.listen_to_keys() {
+                log::warn!("no banner for the volume and brightness keys: {err:#}");
+            }
+        }
+    }
+
+    /// Takes over the volume, microphone and brightness keys. If the shell ends, niri runs its own
+    /// commands for them again.
+    fn listen_to_keys(&self) -> anyhow::Result<()> {
+        let keys = Generic::new(niri::Keys::listen()?, Interest::READ, Mode::Level);
+        self.handle
+            .insert_source(keys, |_, keys, shell: &mut Shell| {
+                // SAFETY: only read from; the source keeps the socket.
+                match unsafe { keys.get_mut() }.pressed() {
+                    Ok(names) => {
+                        for name in names {
+                            shell.key_pressed(&name);
+                        }
+                        Ok(PostAction::Continue)
+                    }
+                    Err(err) => {
+                        log::warn!("no banner for the volume and brightness keys: {err:#}");
+                        Ok(PostAction::Remove)
+                    }
+                }
+            })
+            .map_err(|err| anyhow::anyhow!("{}", err.error))?;
+        Ok(())
     }
 
     /// The settings file changed: the appearance, or the dock's pinned apps.
@@ -134,6 +207,7 @@ impl Shell {
         self.bar.reload_appearance();
         self.dock.reload_config();
         self.dock.reload_appearance();
+        self.banner.reload_appearance();
     }
 
     /// Gives both panels the seat and the pointer.
@@ -173,6 +247,7 @@ impl CompositorHandler for Shell {
     ) {
         self.bar.scale_factor_changed(surface, factor);
         self.dock.scale_factor_changed(surface, factor);
+        self.banner.scale_factor_changed(surface, factor);
     }
 
     fn transform_changed(
@@ -195,6 +270,7 @@ impl CompositorHandler for Shell {
             Some(Focus::Bar) => self.bar.frame(surface),
             Some(Focus::Dock) => self.dock.frame(surface),
             None if self.wallpaper.owns(surface) => self.wallpaper.frame(),
+            None if self.banner.owns(surface) => self.banner.frame(),
             None => {}
         }
     }
@@ -258,6 +334,7 @@ impl LayerShellHandler for Shell {
         self.wallpaper.layer_closed(layer);
         self.bar.layer_closed(layer);
         self.dock.layer_closed(layer);
+        self.banner.layer_closed(layer);
     }
 
     fn configure(
@@ -271,6 +348,7 @@ impl LayerShellHandler for Shell {
         match self.owner(layer.wl_surface()) {
             Some(Focus::Bar) => self.bar.layer_configure(layer, configure),
             Some(Focus::Dock) => self.dock.layer_configure(layer, configure),
+            None if self.banner.owns(layer.wl_surface()) => self.banner.layer_configure(layer),
             None => self.wallpaper.layer_configure(layer, configure),
         }
     }
@@ -287,13 +365,14 @@ impl PopupHandler for Shell {
         match self.owner(popup.wl_surface()) {
             Some(Focus::Bar) => self.bar.popup_configure(popup, config),
             Some(Focus::Dock) => self.dock.popup_configure(popup, config),
-            None => {}
+            None => self.banner.popup_configure(popup, config),
         }
     }
 
     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
         self.bar.popup_done(popup);
         self.dock.popup_done(popup);
+        self.banner.popup_done(popup);
     }
 }
 
@@ -587,6 +666,7 @@ impl Dispatch2<WpFractionalScaleV1, Shell> for ScaleData {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
             shell.bar.set_fractional_scale(&self.0, scale);
             shell.dock.set_fractional_scale(&self.0, scale);
+            shell.banner.set_fractional_scale(&self.0, scale);
         }
     }
 }

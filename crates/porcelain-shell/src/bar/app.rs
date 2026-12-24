@@ -226,6 +226,15 @@ impl Panel {
         })
     }
 
+    /// The default output, as last heard.
+    pub fn sound(&self) -> Option<sound::Sound> {
+        self.model.sound
+    }
+
+    pub fn send_sound(&self, command: sound::Command) {
+        self.sound.send(command);
+    }
+
     /// niri's workspaces or windows changed.
     pub fn niri_changed(&mut self, state: niri::State) {
         let before = self.model.clone();
@@ -258,6 +267,8 @@ impl Panel {
                 self.model.sound = audio.sound;
                 self.model.outputs = audio.outputs;
             }
+            // The banner's, not the bar's.
+            Message::Microphone(_) => {}
         }
         self.model_changed(&before);
     }

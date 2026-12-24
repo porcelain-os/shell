@@ -1,5 +1,5 @@
 //! The built-in screen's brightness, from the kernel's backlight. Only used while the control
-//! center is open: then inotify says when something else (the brightness keys) changes it.
+//! center or the brightness banner shows: inotify says when something else changes it.
 //! logind sets it, so it needs no special rights.
 
 use std::fs;

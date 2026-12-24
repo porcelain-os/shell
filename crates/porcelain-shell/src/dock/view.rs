@@ -703,6 +703,7 @@ mod tests {
             workspace_id: Some(1),
             is_focused: false,
             is_maximized: false,
+            is_fullscreen: false,
         }
     }
 

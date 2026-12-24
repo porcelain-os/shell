@@ -9,7 +9,7 @@ use std::time::Instant;
 /// The tokens themselves, for values that have no shell name here.
 pub use porcelain_theme as token;
 use porcelain_theme::{
-    bar, control_center, dock, font, glass, icon, menu, motion, slider, workspaces,
+    bar, control_center, dock, font, glass, icon, menu, motion, notice, slider, workspaces,
 };
 
 pub use porcelain_theme::{Color, Palette};
@@ -128,6 +128,26 @@ pub const CONTROL_INSET: f64 = control_center::INSET;
 pub const CONTROL_ITEM_GAP: f64 = control_center::ITEM_GAP;
 /// Room for a slider's percentage.
 pub const PERCENT_WIDTH: f64 = control_center::PERCENT_WIDTH;
+/// The banner that shows what a key changed: one pill of the windows' glass.
+pub const BANNER_WIDTH: f64 = notice::VOLUME_WIDTH;
+pub const BANNER_HEIGHT: f64 = notice::VOLUME_HEIGHT;
+pub const BANNER_RADIUS: f64 = token::radius::CONTROL;
+/// From the screen's bottom edge, and over a full-screen window.
+pub const BANNER_BOTTOM: f64 = notice::VOLUME_BOTTOM;
+pub const BANNER_BOTTOM_FULL_SCREEN: f64 = notice::VOLUME_BOTTOM_FULL_SCREEN;
+pub const BANNER_STAY_MS: u64 = notice::VOLUME_STAY_MS as u64;
+/// From its ends to the icon and the line, and between those.
+pub const BANNER_PADDING: f64 = token::space::LARGE;
+pub const BANNER_GAP: f64 = token::space::MEDIUM;
+pub const BANNER_LINE: f64 = token::line::THICKNESS;
+/// The languages: around each name, and where the name is cut off.
+pub const BANNER_NAME_INSET: f64 = token::space::SMALL;
+pub const BANNER_NAME_PADDING: f64 = token::space::MEDIUM;
+pub const BANNER_NAME_WIDEST: f64 = notice::LANGUAGE_WIDEST;
+/// Its soft shadow: how far it spreads, and how far down it sits.
+pub const BANNER_SHADOW_BLUR: f64 = token::menu_glass::SHADOW_BLUR;
+pub const BANNER_SHADOW_DROP: f64 = token::menu_glass::SHADOW_DROP;
+
 /// The spacing grid.
 pub const GRID: f64 = token::space::GRID;
 
