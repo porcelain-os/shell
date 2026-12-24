@@ -6,8 +6,9 @@
 //!   for open connections too. Only the computer's talk with itself stays. Then NetworkManager
 //!   lets go of every device, and every radio is turned off. Only an administrator can turn
 //!   those on again.
-//! - Camera and microphone: their device files move out of reach, and a udev rule does the same
-//!   with those plugged in later before anyone can open them. What is recording is cut off.
+//! - Camera and microphone, and the switch of the radios: their device files move out of reach,
+//!   and a udev rule does the same with those plugged in later before anyone can open them. What
+//!   is recording is cut off.
 //!   (Only taking away the right to open a microphone would silence the speakers as well:
 //!   PipeWire drops a sound card with any file it may not open.)
 //! - Location: the location service can't start.
@@ -49,6 +50,7 @@ polkit.addRule(function (action) {
 /// kernel then still knows them as its own.
 const AWAY: &str = "/dev/.porcelain-lockdown";
 const FIREWALL: &str = "porcelain_lockdown";
+const RADIOS: &str = "/dev/rfkill";
 /// Would turn a radio that is plugged in back on, as it was the last time.
 const RADIO_MEMORY: [&str; 2] = ["systemd-rfkill.socket", "systemd-rfkill.service"];
 const LOCATION: &str = "geoclue.service";
@@ -239,7 +241,7 @@ fn serve_off() -> anyhow::Result<ExitCode> {
     }
     report("the radios' memory", units("unmask", &RADIO_MEMORY));
     // Without a radio, systemd would wait a minute and a half for one.
-    if system::exists("/dev/rfkill") {
+    if system::exists(RADIOS) {
         let start = ["start", "--no-block", RADIO_MEMORY[0]];
         report(
             "the radios' memory",
@@ -402,7 +404,8 @@ fn set_radio(number: u32, off: bool) -> anyhow::Result<()> {
 /// `struct rfkill_event`: number, kind (0 is every kind), what to do, soft and hard block.
 fn tell_radios(number: u32, what: u8, off: bool) -> anyhow::Result<()> {
     // Without a radio, the kernel's part for them isn't even loaded.
-    let mut radios = match File::options().write(true).open("/dev/rfkill") {
+    let open = |path: &str| File::options().write(true).open(path);
+    let mut radios = match open(RADIOS).or_else(|_| open(&format!("{AWAY}/rfkill"))) {
         Ok(radios) => radios,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err.into()),
@@ -419,10 +422,15 @@ fn tell_radios(number: u32, what: u8, off: bool) -> anyhow::Result<()> {
 enum Kind {
     Camera,
     Microphone,
+    /// The switch of all radios, which whoever sits at the computer may use.
+    Radios,
 }
 
-/// What a device file is, by its name: "video0", "pcmC0D0c" (c is for capture).
+/// What a device file is, by its name: "video0", "pcmC0D0c" (c is for capture), "rfkill".
 fn kind(name: &str) -> Option<Kind> {
+    if name == "rfkill" {
+        return Some(Kind::Radios);
+    }
     let number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
     if name.strip_prefix("video").is_some_and(number) {
         return Some(Kind::Camera);
@@ -438,12 +446,13 @@ fn class(kind: Kind) -> &'static str {
     match kind {
         Kind::Camera => "/sys/class/video4linux",
         Kind::Microphone => "/sys/class/sound",
+        Kind::Radios => "/sys/class/misc",
     }
 }
 
 fn home(kind: Kind) -> &'static str {
     match kind {
-        Kind::Camera => "/dev",
+        Kind::Camera | Kind::Radios => "/dev",
         Kind::Microphone => "/dev/snd",
     }
 }
@@ -470,7 +479,7 @@ fn records(name: &str) -> bool {
 fn hide(path: &Path) -> anyhow::Result<()> {
     let name = path.file_name().and_then(|name| name.to_str());
     let name = name.context("not a device")?;
-    let kind = kind(name).with_context(|| format!("{name} is no camera or microphone"))?;
+    let kind = kind(name).with_context(|| format!("{name} isn't one to hide"))?;
     if kind == Kind::Camera && !records(name) {
         return Ok(());
     }
@@ -494,7 +503,8 @@ fn devices_off() -> anyhow::Result<()> {
     };
     let camera = rule("SUBSYSTEM==\"video4linux\", KERNEL==\"video[0-9]*\"");
     let microphone = rule("SUBSYSTEM==\"sound\", KERNEL==\"pcmC*D*c\"");
-    replace(Path::new(RULES), &format!("{camera}{microphone}"))?;
+    let radios = rule("KERNEL==\"rfkill\"");
+    replace(Path::new(RULES), &format!("{camera}{microphone}{radios}"))?;
     report(
         "udev",
         system::output("udevadm", &["control", "--reload"]).map(drop),
@@ -517,16 +527,25 @@ fn devices_off() -> anyhow::Result<()> {
             report("a camera", replug(path));
         }
     }
-    let numbers = hidden.iter().map(|(.., numbers)| *numbers).collect();
-    cut_off(&numbers)
+    let (radios, recorders): (Vec<_>, Vec<_>) =
+        hidden.iter().partition(|(kind, ..)| *kind == Kind::Radios);
+    let numbers =
+        |list: Vec<&(Kind, PathBuf, u64)>| list.iter().map(|(.., number)| *number).collect();
+    // The system's own programs only follow the radios.
+    report(
+        "the radios",
+        cut_off(&numbers(radios), |pid| !is_admins(pid)),
+    );
+    cut_off(&numbers(recorders), |_| true)
 }
 
 /// Whoever still has one of these open is ended. For microphones that is the sound server,
 /// which starts again by itself, without them.
-fn cut_off(numbers: &BTreeSet<u64>) -> anyhow::Result<()> {
+fn cut_off(numbers: &BTreeSet<u64>, counts: impl Fn(i32) -> bool) -> anyhow::Result<()> {
     let start = Instant::now();
     loop {
-        let users = users(numbers);
+        let mut users = users(numbers);
+        users.retain(|pid| counts(*pid));
         if users.is_empty() {
             return Ok(());
         }
@@ -540,6 +559,10 @@ fn cut_off(numbers: &BTreeSet<u64>) -> anyhow::Result<()> {
         }
         thread::sleep(STEP);
     }
+}
+
+fn is_admins(pid: i32) -> bool {
+    fs::metadata(format!("/proc/{pid}")).is_ok_and(|meta| meta.uid() == 0)
 }
 
 /// The processes with one of these devices open, or its memory mapped.
@@ -596,7 +619,6 @@ fn devices_on() -> anyhow::Result<()> {
         "udev",
         system::output("udevadm", &["control", "--reload"]).map(drop),
     );
-    report("the radios", update_radio_file());
     // One that was being hidden just now is waited for.
     let _ = system::output("udevadm", &["settle", "--timeout=5"]);
     let hidden = files(AWAY);
@@ -611,6 +633,7 @@ fn devices_on() -> anyhow::Result<()> {
     }
     fs::remove_dir(AWAY).or_else(missing)?;
     if !hidden.is_empty() {
+        report("the radios", update_radio_file());
         // udev gives the rights back, and tells the sound server.
         let subsystems = ["--subsystem-match=video4linux", "--subsystem-match=sound"];
         let trigger = [&["trigger", "--action=change", "--settle"], &subsystems[..]].concat();
@@ -623,14 +646,13 @@ fn devices_on() -> anyhow::Result<()> {
 /// A sound server that started without the microphones wouldn't look for them again. systemd
 /// starts it anew.
 fn restart_sound() {
-    let made = |path: &str| fs::metadata(path).and_then(|meta| meta.modified());
-    let Ok(since) = made(lockdown::FILE) else {
+    let on = fs::metadata(lockdown::FILE).and_then(|meta| meta.modified());
+    let Some(on) = on.ok().and_then(|at| at.elapsed().ok()) else {
         return;
     };
     for pid in system::processes() {
-        let started_since = made(&format!("/proc/{pid}")).is_ok_and(|started| started >= since);
-        if started_since
-            && system::program(pid).is_some_and(|program| program == "pipewire")
+        if system::program(pid).is_some_and(|program| program == "pipewire")
+            && age(pid).is_none_or(|age| age <= on)
             && let Some(pid) = Pid::from_raw(pid)
         {
             let _ = kill_process(pid, Signal::KILL);
@@ -638,9 +660,26 @@ fn restart_sound() {
     }
 }
 
+/// How long a process has been running.
+fn age(pid: i32) -> Option<Duration> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // After the name, which can hold anything: the 20th word, in ticks since the start.
+    let start: f64 = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()?;
+    let start = start / rustix::param::clock_ticks_per_second() as f64;
+    let uptime = fs::read_to_string("/proc/uptime").ok()?;
+    let uptime: f64 = uptime.split_whitespace().next()?.parse().ok()?;
+    Some(Duration::from_secs_f64((uptime - start).max(0.)))
+}
+
 /// Lets udev set the rights of the radios' file again.
 fn update_radio_file() -> anyhow::Result<()> {
-    if !system::exists("/dev/rfkill") {
+    if !system::exists(RADIOS) {
         return Ok(());
     }
     let trigger = [
@@ -679,6 +718,7 @@ mod tests {
     fn knows_cameras_and_microphones() {
         assert_eq!(kind("video0"), Some(Kind::Camera));
         assert_eq!(kind("video12"), Some(Kind::Camera));
+        assert_eq!(kind("rfkill"), Some(Kind::Radios));
         assert_eq!(kind("pcmC0D0c"), Some(Kind::Microphone));
         assert_eq!(kind("pcmC1D13c"), Some(Kind::Microphone));
         for other in [
@@ -691,6 +731,13 @@ mod tests {
         ] {
             assert_eq!(kind(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn knows_how_long_a_process_runs() {
+        let age = age(std::process::id().cast_signed()).unwrap();
+        assert!(age < Duration::from_secs(600), "{age:?}");
+        assert!(super::age(1).unwrap() >= age);
     }
 
     #[test]

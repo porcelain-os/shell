@@ -488,8 +488,8 @@ def lockdown():
 
     # What someone at the computer could try.
     user("nmcli networking on; nmcli radio wifi on; systemctl --no-ask-password stop porcelain-lockdown.service")
-    if Path("/dev/rfkill").exists():
-        check("  a user can't switch the radios", user("test -w /dev/rfkill").returncode != 0, rights())
+    check("  a user can't switch the radios", not Path("/dev/rfkill").exists()
+          and "0" not in root("cat /sys/class/rfkill/*/soft").stdout.split())
     check("  a user can't undo it", all(state().values()) and not online()
           and root("nmcli networking").stdout.strip() == "disabled", state())
     check("  location can't start", root("systemctl start geoclue.service").returncode != 0)
