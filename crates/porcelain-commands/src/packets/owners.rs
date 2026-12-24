@@ -62,18 +62,20 @@ impl Owners {
     pub fn find(&mut self, flow: &Flow) -> Option<String> {
         let (inode, user) = socket(flow)?;
         let link = format!("socket:[{inode}]");
+        // Whoever just started may be gone in a moment, and comes first; then who had a
+        // connection before.
+        let me = std::process::id().cast_signed();
+        let (mut new, others): (Vec<_>, Vec<_>) = system::processes().partition(|pid| *pid > me);
+        new.sort_unstable_by(|a, b| b.cmp(a));
         let known = self.known.iter().copied();
-        let pid = known
-            .clone()
-            .find(|pid| *pid != 1 && holds(*pid, &link))
-            .or_else(|| {
-                // systemd keeps those it handed over; the other one uses it.
-                let holders: Vec<i32> = system::processes()
-                    .filter(|pid| holds(*pid, &link))
-                    .collect();
-                let other = holders.iter().find(|pid| **pid != 1);
-                other.or(holders.first()).copied()
-            })
+        // systemd keeps those it handed over; the other one uses it.
+        let pid = new
+            .into_iter()
+            .chain(known.clone())
+            .chain(others)
+            .filter(|pid| *pid != 1)
+            .find(|pid| holds(*pid, &link))
+            .or_else(|| holds(1, &link).then_some(1))
             // Closed already. A service with a user of its own is still known by that.
             .or_else(|| {
                 let mut owned = known.filter(|pid| owner(*pid) == Some(user));
