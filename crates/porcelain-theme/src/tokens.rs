@@ -26,14 +26,28 @@ pub mod font {
 pub struct Palette {
     /// Main text, and icons on the focused window.
     pub text: crate::Color,
-    /// Quieter text; title bar text and window controls on windows that aren't focused, and
-    /// window controls at rest.
+    /// Quieter text on windows; title bar text and window controls on windows that aren't focused, and
+    /// window controls at rest. (The top bar, the dock and their menus: color.bar-secondary-text.)
     pub secondary_text: crate::Color,
-    /// The accent: the text caret, highlights. In light mode it is the quiet green-blue that thick
+    /// Quiet text in a groove or on a chosen row, which are a little darker than the window.
+    pub groove_text: crate::Color,
+    /// The accent: words you can press, the text caret, highlights. In light mode it is the quiet green-blue that thick
     /// glass has along its edge.
     pub accent: crate::Color,
     /// The color of the soft glow around a hovered icon. Its strength is icon.glow-strength.
     pub glow: crate::Color,
+    /// The top bar, the dock, their menus and the control center keep these until they are made of the
+    /// kit's parts: quiet text, the accent, the glow and separator lines.
+    pub bar_secondary_text: crate::Color,
+    /// The top bar, the dock, their menus and the control center keep these until they are made of the
+    /// kit's parts: quiet text, the accent, the glow and separator lines.
+    pub bar_accent: crate::Color,
+    /// The top bar, the dock, their menus and the control center keep these until they are made of the
+    /// kit's parts: quiet text, the accent, the glow and separator lines.
+    pub bar_glow: crate::Color,
+    /// The top bar, the dock, their menus and the control center keep these until they are made of the
+    /// kit's parts: quiet text, the accent, the glow and separator lines.
+    pub bar_line: crate::Color,
     /// Glass: the white tint laid over the blurred background, for the top bar, the dock and menus.
     /// Windows have their own, color.window-tint.
     pub glass_tint: crate::Color,
@@ -194,9 +208,14 @@ pub struct Palette {
 /// The light mode's colors.
 pub const LIGHT: Palette = Palette {
     text: crate::Color::hex(0x223149),
-    secondary_text: crate::Color::hex(0x536470),
-    accent: crate::Color::hex(0x38606F),
+    secondary_text: crate::Color::hex(0x3D4E5C),
+    groove_text: crate::Color::hex(0x354451),
+    accent: crate::Color::hex(0x30525F),
     glow: crate::Color::hex(0x38606F),
+    bar_secondary_text: crate::Color::hex(0x516078),
+    bar_accent: crate::Color::hex(0x35577F),
+    bar_glow: crate::Color::hex(0x35577F).with_alpha(0.6),
+    bar_line: crate::Color::hex(0x223149).with_alpha(0.1),
     glass_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.55),
     solid: crate::Color::hex(0xF7F9FC),
     clear_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.28),
@@ -264,7 +283,7 @@ pub const LIGHT: Palette = Palette {
     selection: crate::Color::hex(0x386E82).with_alpha(0.18),
     ring: crate::Color::hex(0x386E82).with_alpha(0.36),
     scroll_thumb: crate::Color::hex(0x203848).with_alpha(0.26),
-    red_words: crate::Color::hex(0xB0434C),
+    red_words: crate::Color::hex(0x97353E),
     status_red: crate::Color::hex(0xED6666),
     status_yellow: crate::Color::hex(0xEDC266),
     status_green: crate::Color::hex(0x66C78F),
@@ -274,8 +293,13 @@ pub const LIGHT: Palette = Palette {
 pub const DARK: Palette = Palette {
     text: crate::Color::hex(0xFFFFFF),
     secondary_text: crate::Color::hex(0xFFFFFF).with_alpha(0.85),
+    groove_text: crate::Color::hex(0xFFFFFF).with_alpha(0.85),
     accent: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
     glow: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
+    bar_secondary_text: crate::Color::hex(0xFFFFFF).with_alpha(0.85),
+    bar_accent: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
+    bar_glow: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
+    bar_line: crate::Color::hex(0xFFFFFF).with_alpha(0.1),
     glass_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.08),
     solid: crate::Color::hex(0x2E2F34),
     clear_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.07),
@@ -353,8 +377,13 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
     Palette {
         text: a.text.mix(b.text, t),
         secondary_text: a.secondary_text.mix(b.secondary_text, t),
+        groove_text: a.groove_text.mix(b.groove_text, t),
         accent: a.accent.mix(b.accent, t),
         glow: a.glow.mix(b.glow, t),
+        bar_secondary_text: a.bar_secondary_text.mix(b.bar_secondary_text, t),
+        bar_accent: a.bar_accent.mix(b.bar_accent, t),
+        bar_glow: a.bar_glow.mix(b.bar_glow, t),
+        bar_line: a.bar_line.mix(b.bar_line, t),
         glass_tint: a.glass_tint.mix(b.glass_tint, t),
         solid: a.solid.mix(b.solid, t),
         clear_tint: a.clear_tint.mix(b.clear_tint, t),
@@ -451,11 +480,17 @@ pub mod glass {
     pub const LIGHT_HOLD_FROM: f64 = 0.2;
     /// The same in light mode, for how dark the blurred background may get: the top bar, the dock and
     /// menus.
-    pub const LIGHT_HOLD_MAX: f64 = 0.28;
-    /// Glass with less tint, so windows and clear glass, holds back more in light mode.
+    pub const LIGHT_HOLD_MAX: f64 = 0.3;
+    /// Clear glass has less tint, so in light mode it holds back more.
     pub const CLEAR_LIGHT_HOLD_FROM: f64 = 0.12;
-    /// Glass with less tint, so windows and clear glass, holds back more in light mode.
+    /// Clear glass has less tint, so in light mode it holds back more.
     pub const CLEAR_LIGHT_HOLD_MAX: f64 = 0.18;
+    /// Windows hold back less, so that you see more of what is behind them. That is why quiet text on
+    /// windows is darker than on the top bar.
+    pub const WINDOW_LIGHT_HOLD_FROM: f64 = 0.27;
+    /// Windows hold back less, so that you see more of what is behind them. That is why quiet text on
+    /// windows is darker than on the top bar.
+    pub const WINDOW_LIGHT_HOLD_MAX: f64 = 0.4;
     /// Fine grain over the blur, so the glass doesn't band.
     pub const NOISE: f64 = 0.02;
     /// In light mode, windows, the top bar and the dock are clearer glass: a much smaller blur, less

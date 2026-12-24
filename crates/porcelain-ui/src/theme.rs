@@ -170,13 +170,17 @@ pub const SEARCH_FONT_SIZE: f64 = font::INTERFACE;
 pub const DARK_MODE_FADE_MS: u64 = motion::DARK_MODE_FADE_MS as u64;
 pub const SOLID_FADE_MS: u64 = motion::SOLID_FADE_MS as u64;
 
-/// The light and dark palettes, with the hover glow at its strength.
-pub const LIGHT: Palette = with_glow_strength(token::LIGHT);
-pub const DARK: Palette = with_glow_strength(token::DARK);
+/// The light and dark palettes of the bar, the dock and their menus. They keep colors of their own
+/// for quiet text, the accent, lines and the glow until they are made of the kit's parts.
+pub const LIGHT: Palette = bar_colors(token::LIGHT);
+pub const DARK: Palette = bar_colors(token::DARK);
 
-const fn with_glow_strength(palette: Palette) -> Palette {
+const fn bar_colors(palette: Palette) -> Palette {
     Palette {
-        glow: palette.glow.fade(GLOW_STRENGTH),
+        secondary_text: palette.bar_secondary_text,
+        accent: palette.bar_accent,
+        line: palette.bar_line,
+        glow: palette.bar_glow.fade(GLOW_STRENGTH),
         ..palette
     }
 }

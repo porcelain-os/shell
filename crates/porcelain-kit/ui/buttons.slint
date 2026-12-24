@@ -626,6 +626,8 @@ export component Tile inherits Press {
 // Words you can press, inside a line of text or a message.
 export component Link inherits Press {
     in property <string> text;
+    // It lies in a groove.
+    in property <bool> grooved;
     width: ceil(words.preferred-width / 1px) * 1px;
     height: Tokens.button-height;
     horizontal-stretch: 0;
@@ -640,7 +642,7 @@ export component Link inherits Press {
         height: 100%;
         text: root.text;
         strong: true;
-        color: Colors.accent;
+        color: root.grooved ? Colors.main-text : Colors.accent;
         lit: root.lit;
         overflow: clip;
     }

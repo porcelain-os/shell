@@ -623,6 +623,7 @@ export component Table inherits Rectangle {
                 width: root.columns[c].share * root.share;
                 text: cell;
                 quiet: c > 0;
+                grooved: touch.chosen;
                 lit: touch.has-hover && c == 0;
                 horizontal-alignment: root.columns[c].end ? right : left;
             }

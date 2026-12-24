@@ -13,5 +13,8 @@ and try. It is not part of Porcelain OS's image.
   mistakes the tests can't.
 - **On another computer:** every pull request's RPM run leaves a ready-made program,
   `porcelain-gallery-x86_64`. It runs from anywhere, without installing it.
+- **With the desktop's own glass:** add `--real-glass` at the end, on Porcelain. niri needs a window
+  rule with `background-effect` for the app ID `porcelain-gallery`; without `--real-glass` the
+  gallery draws a desktop of its own.
 - **Against the design page:** `kit/check.sh` in the design repo draws every section and compares
   it with the page's pictures.

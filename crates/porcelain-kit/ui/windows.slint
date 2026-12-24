@@ -289,7 +289,7 @@ component Tab inherits Rectangle {
         text: root.text;
         strong: true;
         font-size: Tokens.control-text;
-        color: root.chosen || touch.has-hover || close.hovered ? Colors.text : Colors.secondary-text;
+        color: root.chosen || touch.has-hover || close.hovered ? Colors.text : Colors.groove-text;
         lit: touch.has-hover && !root.chosen;
     }
     close := Press {

@@ -341,7 +341,7 @@ export component Segments inherits Press {
         }
         words-color := Text {
             visible: false;
-            color: i == root.current || over ? Colors.text : Colors.secondary-text;
+            color: i == root.current || over ? Colors.text : Colors.groove-text;
             animate color {
                 duration: Tokens.motion-hover-out;
                 easing: Tokens.motion-glide;

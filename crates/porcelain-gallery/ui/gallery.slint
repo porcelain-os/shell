@@ -21,7 +21,7 @@ export component Gallery inherits PorcelainWindow {
     min-height: 540px;
 
     in-out property <int> page;
-    // The desktop, blurred, as the window's glass shows it. On Porcelain the real one shows.
+    // The desktop, blurred, as the window's glass shows it. With `--real-glass` the real one shows.
     in property <bool> own-desktop: true;
     in property <image> glass;
     in property <bool> has-pictures;

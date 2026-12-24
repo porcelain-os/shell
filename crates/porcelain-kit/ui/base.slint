@@ -203,9 +203,11 @@ export component UprightLine inherits Rectangle {
 export component Words inherits Text {
     in property <bool> strong;
     in property <bool> quiet;
+    // It lies in a groove or on a chosen row: quiet words are a little darker there.
+    in property <bool> grooved;
     // The soft glow of something hovered that has no icon.
     in property <bool> lit;
-    color: root.quiet ? Colors.secondary-text : Colors.text;
+    color: !root.quiet ? Colors.text : root.grooved ? Colors.groove-text : Colors.secondary-text;
     font-size: Tokens.font-interface;
     font-weight: root.strong ? Theme.medium : 400;
     vertical-alignment: center;

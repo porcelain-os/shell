@@ -429,12 +429,14 @@ export component Banner inherits Rectangle {
             Words {
                 text: root.text;
                 quiet: true;
+                grooved: true;
                 horizontal-stretch: 1;
             }
         }
         if root.action != "": Middle {
             Link {
                 text: root.action;
+                grooved: true;
                 clicked => {
                     root.acted();
                 }

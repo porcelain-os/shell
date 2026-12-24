@@ -67,7 +67,7 @@ fn put(window: &Gallery, desktop: Rc<Desktop>) {
                 return;
             };
             let (size, scale) = (window.window().size(), window.window().scale_factor());
-            if size.width == 0 || size.height == 0 {
+            if size.width == 0 || size.height == 0 || !window.get_own_desktop() {
                 return;
             }
             let dark = window.global::<Theme>().get_dark();
@@ -94,7 +94,12 @@ fn put(window: &Gallery, desktop: Rc<Desktop>) {
 }
 
 fn main() -> Result<(), PlatformError> {
-    let given: Vec<String> = std::env::args().skip(1).collect();
+    let mut given: Vec<String> = std::env::args().skip(1).collect();
+    // On Porcelain, with a window rule that puts glass behind this name.
+    let real_glass = given.last().is_some_and(|last| last == "--real-glass");
+    if real_glass {
+        given.pop();
+    }
     if let [mode, steps, to] = &given[..]
         && mode == "--steps"
     {
@@ -108,8 +113,9 @@ fn main() -> Result<(), PlatformError> {
         std::process::exit(if fine { 0 } else { 1 });
     }
     // Drawn by the processor: light on memory. Not on a Mac, where it would have to draw the whole
-    // window again for every small change.
-    let renderer = if cfg!(target_os = "macos") {
+    // window again for every small change, and not with real glass: its windows can't be
+    // see-through. That is how Porcelain's own apps are drawn, too.
+    let renderer = if cfg!(target_os = "macos") || real_glass {
         "femtovg"
     } else {
         "software"
@@ -117,7 +123,9 @@ fn main() -> Result<(), PlatformError> {
     slint::BackendSelector::new()
         .renderer_name(renderer.into())
         .select()?;
+    slint::set_xdg_app_id("porcelain-gallery")?;
     let gallery = open()?;
+    gallery.set_own_desktop(!real_glass);
     if let [mode, to] = &given[..]
         && mode == "--try"
     {
