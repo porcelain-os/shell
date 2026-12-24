@@ -61,6 +61,10 @@ struct Pill {
     size: (u32, u32),
     configured: bool,
     frame_pending: bool,
+    /// It's still moving: draw again after that frame.
+    moving: bool,
+    /// The key press whose picture is on its way to the screen.
+    on_its_way: Option<Instant>,
     dirty: bool,
     reposition_token: u32,
 }
@@ -143,6 +147,11 @@ impl Panel {
                 self.open_pill();
             }
         }
+        self.stay();
+    }
+
+    /// Keeps the banner for its full time from now on.
+    fn stay(&mut self) {
         self.end_after(Duration::from_millis(BANNER_STAY_MS), |shell| {
             shell.banner.fade_out();
         });
@@ -268,6 +277,8 @@ impl Panel {
             size,
             configured: false,
             frame_pending: false,
+            moving: false,
+            on_its_way: None,
             dirty: true,
             reposition_token: 0,
         });
@@ -340,7 +351,8 @@ impl Panel {
         let xdg_surface = pill.popup.xdg_surface().clone();
         let size = pill.size;
         let qh = self.qh.clone();
-        let mut wants_frame = false;
+        let asked = shown.asked.take();
+        let (mut still_moving, mut wants_frame) = (false, false);
         let target = pill.target.as_ref().expect("created above");
         let result = pill.view.render(
             &self.gpu,
@@ -354,17 +366,20 @@ impl Panel {
                     None => surface.set_buffer_scale((scale.round() as i32).max(1)),
                 }
                 xdg_surface.set_window_geometry(margin, margin, size.0 as i32, size.1 as i32);
-                if moving {
+                still_moving = moving;
+                if moving || asked.is_some() {
                     surface.frame(&qh, FrameCallbackData(surface.clone()));
                     wants_frame = true;
                 }
             },
         );
+        pill.moving = still_moving;
         pill.frame_pending = wants_frame;
         match result {
             Ok(()) => {
-                if let Some(asked) = shown.asked.take() {
+                if let Some(asked) = asked {
                     log::debug!("banner drawn {:.1?} after the key", asked.elapsed());
+                    pill.on_its_way = Some(asked);
                 }
             }
             Err(err) => log::error!("can't draw the banner: {err:#}"),
@@ -458,12 +473,19 @@ impl Panel {
         (&pill.popup == popup).then_some(pill)
     }
 
+    /// niri put the last picture on the screen.
     pub fn frame(&mut self) {
-        if let Some(pill) = self.shown.as_mut().and_then(|s| s.pill.as_mut()) {
-            pill.frame_pending = false;
-            pill.dirty = true;
-            self.draw();
+        let Some(pill) = self.shown.as_mut().and_then(|s| s.pill.as_mut()) else {
+            return;
+        };
+        pill.frame_pending = false;
+        pill.dirty |= pill.moving;
+        if let Some(asked) = pill.on_its_way.take() {
+            log::debug!("niri showed the banner {:.1?} after the key", asked.elapsed());
+            // Its time counts from here: the first picture can take a while.
+            self.stay();
         }
+        self.draw();
     }
 
     pub fn set_fractional_scale(&mut self, surface: &ObjectId, scale120: u32) {
