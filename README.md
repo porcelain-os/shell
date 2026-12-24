@@ -230,31 +230,6 @@ bigger: 1.25 is 125%), and dark mode to the apps that don't read this file:
 A resolution the display doesn't offer, or a scale outside 0.5 to 4, is skipped, so a typo
 never leaves the screen black. The dock follows `pinned` as soon as the file is saved.
 
-The daemon also does what needs someone there all the time. It sleeps until something happens;
-nothing polls.
-
-- Mouse, touchpad and keyboard: `input` goes to niri (`SetInput`; a niri without it only costs a
-  line in the log). Without `layouts`, the keyboard layout chosen in the installer stays. There
-  can be four, which `switch_shortcut` goes through: `super_space`, `alt_shift`, `caps_lock` or
-  `none`. Until one is picked, the installer's shortcut stays too, or it's Super+Space for layouts
-  set here.
-- Night light: the displays get warmer between `start` and `end` (the same time is all day), up
-  to 2500 K at strength 100. It fades in and out over five minutes, and within a second when it's
-  changed by hand. It follows the clock and the time zone, and a display that is plugged in
-  later. It uses niri's gamma control, which only real displays have.
-- Screen and sleep: after this many minutes without anyone using the computer (or `"never"`), the
-  screen turns off and the computer goes to sleep, with separate times on battery and on the
-  charger. Apps that keep the screen on, such as video players, are respected, through Wayland,
-  `org.freedesktop.ScreenSaver` or logind.
-- Lock: the screen is locked before every sleep, whatever caused it (a closed lid, the power
-  button, the time above), and by `loginctl lock-session`. The lock screen is swaylock in
-  Porcelain's colors.
-
-What the settings can't do on this computer is in `$XDG_RUNTIME_DIR/porcelain/status.json`
-(`porcelain_settings::status`): `night_light` tells for each display whether it can be tinted,
-`input` whether niri takes the settings, `battery` whether there is one, and `sleep` whether the
-computer can. `porcelain_settings::layouts` lists the keyboard layouts with their names.
-
 The window is in `crates/porcelain-settings/ui`. Its colors, sizes and timings are the design
 tokens, which `build.rs` writes into a Slint file, so nothing there is a value of its own
 (`tests/design_values.rs` checks that too). Its icons are drawn by the same code as the bar's
@@ -271,6 +246,35 @@ window-rule {
     }
 }
 ```
+
+## The settings daemon
+
+Besides passing settings on, it does what needs someone there all the time. It sleeps until
+something happens; nothing polls.
+
+- Mouse, touchpad and keyboard: `input` goes to niri (`SetInput`; a niri without it only costs a
+  line in the log). Without `layouts`, the keyboard layout chosen in the installer stays. There
+  can be four, which `switch_shortcut` goes through: `super_space`, `alt_shift`, `caps_lock` or
+  `none`. Until one is picked, the installer's shortcut stays too, or it's Super+Space for layouts
+  set here.
+- Night light: the displays get warmer between `start` and `end` (the same time is all day), up
+  to 2500 K at strength 100. It fades in and out over five minutes, and within a second when it's
+  changed by hand. It follows the clock and the time zone, and a display that is plugged in
+  later. By day, a newly chosen strength shows for two seconds. It uses niri's gamma control,
+  which only real displays have.
+- Screen and sleep: after this many minutes without anyone using the computer (or `"never"`), the
+  screen turns off and the computer goes to sleep, with separate times on battery and on the
+  charger. Apps that keep the screen on, such as video players, are respected, through Wayland,
+  `org.freedesktop.ScreenSaver` or logind.
+- Lock: the screen is locked before every sleep, whatever caused it (a closed lid, the power
+  button, the time above), and by `loginctl lock-session`. The lock screen is swaylock in
+  Porcelain's colors.
+
+What the settings can't do on this computer is in `$XDG_RUNTIME_DIR/porcelain/status.json`
+(`porcelain_settings::status`): `night_light` tells for each display whether it can be tinted,
+`input` whether niri takes the settings, `battery` whether there is one, `touchpad` whether there
+is one now, and `sleep` whether the computer can. `porcelain_settings::layouts` lists the keyboard
+layouts with their names.
 
 ## Building
 

@@ -17,9 +17,11 @@ mod clock;
 mod lock;
 mod night_light;
 mod system;
+mod touchpad;
 mod wayland;
 
-use std::time::Duration;
+use std::os::fd::AsFd as _;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use porcelain_settings::status::{self, Status};
@@ -32,7 +34,11 @@ use serde_json::json;
 use clock::Alarm;
 use lock::{Ended, Lock};
 use system::System;
+use touchpad::Touchpads;
 use wayland::{Wait, Wayland};
+
+/// Editors save in a few steps (write a copy, rename it): let them finish.
+const SAVING: Duration = Duration::from_millis(100); // not a design value
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -52,10 +58,18 @@ struct Daemon {
     wayland: Option<Wayland>,
     /// logind and UPower; `None` without a system bus.
     system: Option<System>,
+    /// `None` if they can't be watched.
+    touchpads: Option<Touchpads>,
     alarm: Alarm,
     lock: Lock,
     /// How warm the displays are now, 0 to 1.
     warmth: f64,
+    /// When the next step of a quick change of the warmth is due.
+    step: Option<Instant>,
+    /// Until when the displays show the strength that was just chosen, whatever the time is.
+    preview: Option<Instant>,
+    /// When to read the settings file, which was just saved.
+    reload: Option<Instant>,
     /// What is due since nobody uses the computer, but held off by an app.
     held: Vec<Wait>,
     status: Status,
@@ -77,9 +91,13 @@ impl Daemon {
             input: None,
             wayland: None,
             system: None,
+            touchpads: None,
             alarm: Alarm::new().context("can't make a timer")?,
             lock: Lock::default(),
             warmth: 0.,
+            step: None,
+            preview: None,
+            reload: None,
             held: Vec::new(),
             status: Status::default(),
             saved_status: None,
@@ -118,6 +136,13 @@ impl Daemon {
             }
             Err(err) => log::warn!("no sleep, and no lock before it: {err:#}"),
         }
+        match Touchpads::new() {
+            Ok(touchpads) => {
+                self.status.touchpad = touchpads.any();
+                self.touchpads = Some(touchpads);
+            }
+            Err(err) => log::warn!("can't look for touchpads: {err}"),
+        }
         match Wayland::connect() {
             Ok(wayland) => {
                 if !wayland.can_wait() {
@@ -144,7 +169,11 @@ impl Daemon {
                     }
                 }
             }
-            let fading = self.set_night_light();
+            if self.reload.is_some_and(|at| at <= Instant::now()) {
+                self.reload = None;
+                self.reload();
+            }
+            self.set_night_light();
             self.save_status();
 
             let guard = match &mut self.wayland {
@@ -163,10 +192,14 @@ impl Daemon {
             fds.extend(self.system.as_ref().map(|system| readable(system.fd())));
             fds.extend(self.lock.fd().map(readable));
             fds.extend(self.alarm.fds().map(readable));
-            let timeout = fading.then(|| Timespec {
-                tv_sec: 0,
-                tv_nsec: night_light::QUICK_STEP.subsec_nanos().into(),
-            });
+            let touchpads = fds.len();
+            fds.extend(self.touchpads.as_ref().map(|pads| readable(pads.as_fd())));
+            // At rest there is none of these, and it waits for something to happen.
+            let next = [self.step, self.preview, self.reload].into_iter().flatten();
+            let timeout = next
+                .min()
+                .map(|at| Timespec::try_from(at.saturating_duration_since(Instant::now())))
+                .transpose()?;
             match poll(&mut fds, timeout.as_ref()) {
                 Ok(_) | Err(rustix::io::Errno::INTR) => {}
                 Err(err) => return Err(err).context("can't wait"),
@@ -174,6 +207,7 @@ impl Daemon {
             let woke = |fd: &PollFd| !fd.revents().is_empty();
             let saved = woke(&fds[0]);
             let from_niri = guard.is_some() && woke(&fds[1]);
+            let plugged = fds.get(touchpads).is_some_and(woke);
             drop(fds);
             if let Some(guard) = guard
                 && from_niri
@@ -184,15 +218,29 @@ impl Daemon {
             }
             self.alarm.drain();
             if saved {
-                // Editors save in a few steps (write a copy, rename it): let them finish.
-                std::thread::sleep(Duration::from_millis(100)); // not a design value
                 watcher.drain();
-                let before = self.settings.power.clone();
-                self.load();
-                if self.settings.power != before {
-                    self.wait_for_idle();
-                }
+                self.reload.get_or_insert_with(|| Instant::now() + SAVING);
             }
+            if plugged && let Some(touchpads) = &self.touchpads {
+                touchpads.drain();
+                self.status.touchpad = touchpads.any();
+            }
+        }
+    }
+
+    /// Applies the file after it was saved.
+    fn reload(&mut self) {
+        let before = self.settings.clone();
+        self.load();
+        if self.settings.power != before.power {
+            self.wait_for_idle();
+        }
+        // By day a new strength would show nothing, so show it for a moment.
+        let light = &self.settings.night_light;
+        if !light.enabled {
+            self.preview = None;
+        } else if before.night_light.enabled && light.strength != before.night_light.strength {
+            self.preview = Some(Instant::now() + night_light::PREVIEW);
         }
     }
 
@@ -315,21 +363,30 @@ impl Daemon {
     }
 
     /// Shows the warmth that is right for this moment, and sets the alarm for the next change.
-    /// Returns whether it's in the middle of a quick change.
-    fn set_night_light(&mut self) -> bool {
+    fn set_night_light(&mut self) {
+        let now = Instant::now();
+        self.preview = self.preview.filter(|until| *until > now);
         let Some(wayland) = &mut self.wayland else {
-            return false;
+            return;
         };
         let light = &self.settings.night_light;
         let plan = night_light::plan(clock::now(), light, clock::local);
-        let target = plan.level * f64::from(light.strength.min(100)) / 100.;
-        self.warmth = night_light::approach(self.warmth, target);
+        let level = if self.preview.is_some() {
+            1.
+        } else {
+            plan.level
+        };
+        let target = level * f64::from(light.strength.min(100)) / 100.;
+        // Whatever else wakes the daemon meanwhile doesn't make it faster.
+        if self.step.is_none_or(|at| at <= now) {
+            self.warmth = night_light::approach(self.warmth, target);
+            self.step = (self.warmth != target).then(|| now + night_light::QUICK_STEP);
+        }
         wayland.tint((self.warmth > 0.).then(|| night_light::white(self.warmth)));
         self.status.night_light = wayland.night_light();
         if let Err(err) = self.alarm.set(plan.next) {
             log::warn!("can't set the time for night light: {err}");
         }
-        self.warmth != target
     }
 
     fn save_status(&mut self) {

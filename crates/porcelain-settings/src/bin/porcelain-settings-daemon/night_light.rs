@@ -18,6 +18,9 @@ const STEP: Moment = 5;
 pub const QUICK_STEP: Duration = Duration::from_millis(33); // not a design value
 const QUICK_STEPS: f64 = 30.; // not a design value
 
+/// How long a newly chosen strength is shown outside the hours of the night.
+pub const PREVIEW: Duration = Duration::from_secs(2); // not a design value
+
 /// The color temperatures at no and at full strength, in kelvin. 6500 K is what screens are
 /// made for.
 const NEUTRAL: f64 = 6500.; // not a design value

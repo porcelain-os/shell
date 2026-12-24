@@ -19,6 +19,8 @@ pub struct Status {
     pub input: bool,
     /// Whether the computer has a battery.
     pub battery: bool,
+    /// Whether there is a touchpad now. It changes when one is plugged in or out.
+    pub touchpad: bool,
     /// Whether the computer can sleep.
     pub sleep: bool,
 }

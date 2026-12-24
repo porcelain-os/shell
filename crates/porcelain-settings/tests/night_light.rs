@@ -353,6 +353,69 @@ fn leaves_the_day_alone() {
 }
 
 #[test]
+fn a_new_strength_shows_by_day_for_a_moment() {
+    let strength =
+        |n: u8| format!(r#"{{"enabled":true,"start":"20:00","end":"07:00","strength":{n}}}"#);
+    let session = Session::start(
+        &[("eDP-1", true)],
+        r#"{"enabled":false}"#,
+        Some(&zone(12, 0, 0)),
+    );
+    wait_for("status", 10, || session.status().contains("eDP-1"));
+    // Nothing shows while it's off, nor when it's only turned on.
+    session.set(r#"{"enabled":false,"strength":90}"#);
+    thread::sleep(Duration::from_millis(500));
+    session.set(&strength(90));
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(session.history("eDP-1"), [None]);
+
+    // A slider that moves for longer than the moment lasts: the display follows it all along.
+    let mut last = Instant::now();
+    for n in 10..=40 {
+        session.set(&strength(2 * n));
+        last = Instant::now();
+        thread::sleep(Duration::from_millis(100));
+        assert!(n < 15 || session.now("eDP-1").is_some(), "{n}");
+    }
+    thread::sleep(Duration::from_millis(700));
+    let shown = session.now("eDP-1").unwrap()[2];
+
+    // Two seconds after the last change it goes back, gently.
+    let steps = session.history("eDP-1").len();
+    wait_for("change back", 5, || {
+        session.now("eDP-1").is_none_or(|white| white[2] > shown)
+    });
+    let after = last.elapsed();
+    assert!(
+        (Duration::from_millis(1900)..Duration::from_millis(3200)).contains(&after),
+        "{after:?}"
+    );
+    wait_for("end of the tint", 5, || session.now("eDP-1").is_none());
+    assert!(session.history("eDP-1").len() - steps > 10);
+
+    // What it showed is what the night will bring at that strength.
+    session.set(r#"{"enabled":true,"start":"20:00","end":"13:00","strength":80}"#);
+    wait_for("tint", 5, || session.now("eDP-1").is_some());
+    assert_eq!(session.settled("eDP-1").unwrap()[2], shown);
+
+    // Turning it off ends it at once.
+    session.set(&strength(80));
+    wait_for("end of the tint", 5, || session.now("eDP-1").is_none());
+    session.set(&strength(100));
+    wait_for("tint", 5, || session.now("eDP-1").is_some());
+    session.set(r#"{"enabled":false,"strength":100}"#);
+    let off = Instant::now();
+    wait_for("end of the tint", 5, || session.now("eDP-1").is_none());
+    assert!(off.elapsed() < Duration::from_millis(1800));
+
+    // And then it's quiet again.
+    session.settled("eDP-1");
+    let before = session.naps();
+    thread::sleep(Duration::from_secs(4));
+    assert!(session.naps() - before <= 1);
+}
+
+#[test]
 fn comes_on_by_itself_at_the_start_time() {
     let session = Session::start(&[("eDP-1", true)], NIGHT, Some(&zone(19, 59, 56)));
     wait_for("status", 3, || session.status().contains("eDP-1"));
