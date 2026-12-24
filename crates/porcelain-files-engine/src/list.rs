@@ -6,7 +6,8 @@ use std::fs::File;
 use std::io;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 use rustix::fs::{AtFlags, Dir, FileType, OFlags, StatxFlags, statx};
@@ -16,8 +17,8 @@ use crate::{Control, Fault, parts};
 
 /// Handed over at once. Small enough that the first ones are there right away.
 const BATCH: usize = 512;
-/// Asking about a file mostly waits for the disk, which answers several at a time.
-const ASKERS: usize = 8;
+/// More make no disk faster.
+const ASKERS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -87,17 +88,21 @@ pub fn list(
         got(ask(&folder, first));
         return Ok(());
     }
+    // Alone, so that there is something to see as early as can be.
+    let turns = Turns::new(&folder);
+    got(turns.ask(&folder, first));
     thread::scope(|scope| {
         let (to_ask, waiting) = mpsc::sync_channel::<Vec<(OsString, FileType)>>(ASKERS * 2);
         let (answer, answers) = mpsc::channel();
-        let waiting = std::sync::Arc::new(std::sync::Mutex::new(waiting));
-        for _ in 0..ASKERS {
-            let (waiting, answer, folder) = (waiting.clone(), answer.clone(), &folder);
+        let waiting = Arc::new(Mutex::new(waiting));
+        for _ in 0..turns.askers {
+            let (waiting, answer) = (waiting.clone(), answer.clone());
+            let (folder, turns) = (&folder, &turns);
             scope.spawn(move || {
                 loop {
                     let batch = waiting.lock().unwrap().recv();
                     let Ok(batch) = batch else { return };
-                    if answer.send(ask(folder, batch)).is_err() {
+                    if answer.send(turns.ask(folder, batch)).is_err() {
                         return;
                     }
                 }
@@ -105,18 +110,69 @@ pub fn list(
         }
         drop((answer, waiting));
         let reader = scope.spawn(move || {
-            let mut batch = first;
-            while !batch.is_empty() {
-                if to_ask.send(batch).is_err() {
-                    break;
+            loop {
+                let batch = names.batch(control)?;
+                if batch.is_empty() || to_ask.send(batch).is_err() {
+                    return Ok(());
                 }
-                batch = names.batch(control)?;
             }
-            Ok(())
         });
         answers.into_iter().for_each(&mut got);
         reader.join().expect("the reader doesn't panic")
     })
+}
+
+/// Asking several things at once is faster on ext4 and btrfs, and on every disk once the answers are
+/// in memory. While xfs still has to read, though, it gets 5 times slower, because all wait for each
+/// other. So there, and where we don't know, it is one at a time until nothing waits. And exFAT gets
+/// 25 times slower if it isn't asked in the order in which it listed them.
+struct Turns {
+    /// Whether the last one had to wait for the disk.
+    waits: AtomicBool,
+    turn: Mutex<()>,
+    all_at_once: bool,
+    askers: usize,
+}
+
+impl Turns {
+    fn new(folder: &File) -> Self {
+        const EXT4: u32 = 0xef53;
+        const BTRFS: u32 = 0x9123_683e;
+        const EXFAT: u32 = 0x2011_bab0;
+        const FAT: u32 = 0x4d44;
+        let kind = rustix::fs::fstatfs(folder).map_or(0, |stat| stat.f_type as u32);
+        Self {
+            waits: AtomicBool::new(true),
+            turn: Mutex::new(()),
+            all_at_once: matches!(kind, EXT4 | BTRFS),
+            askers: match kind {
+                EXFAT | FAT => 1,
+                _ => ASKERS,
+            },
+        }
+    }
+
+    fn ask(&self, folder: &File, names: Vec<(OsString, FileType)>) -> Vec<Entry> {
+        if self.all_at_once {
+            return ask(folder, names);
+        }
+        let waits = self.waits.load(Relaxed);
+        let _turn = waits.then(|| self.turn.lock().unwrap());
+        let before = times_waited();
+        let entries = ask(folder, names);
+        self.waits.store(times_waited() != before, Relaxed);
+        entries
+    }
+}
+
+/// How often this thread had to wait for something so far.
+fn times_waited() -> i64 {
+    // SAFETY: all of it is numbers, for which 0 is fine, and it is there for the call.
+    unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        libc::getrusage(libc::RUSAGE_THREAD, &mut usage);
+        usage.ru_nvcsw as i64
+    }
 }
 
 struct Names(Dir);
@@ -199,6 +255,10 @@ pub fn sort(entries: &[Entry], order: Order) -> Vec<u32> {
                 .collect()
         })
     };
+    let endings: Vec<_> = match order.by {
+        By::Kind => entries.iter().map(ending).collect(),
+        _ => Vec::new(),
+    };
     let by_name = |a: usize, b: usize| {
         keys[a]
             .cmp(&keys[b])
@@ -214,7 +274,7 @@ pub fn sort(entries: &[Entry], order: Order) -> Vec<u32> {
             By::Name => turned(by_name(a, b)),
             By::Size => turned(one.size.cmp(&other.size)).then_with(|| by_name(a, b)),
             By::Modified => turned(one.modified.cmp(&other.modified)).then_with(|| by_name(a, b)),
-            By::Kind => turned(ending(one).cmp(&ending(other))).then_with(|| by_name(a, b)),
+            By::Kind => turned(endings[a].cmp(&endings[b])).then_with(|| by_name(a, b)),
         })
     });
     sorted

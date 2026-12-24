@@ -14,6 +14,19 @@ uid=$(id -u "$user") gid=$(id -g "$user")
 kinds=("$@")
 [ $# -gt 0 ] || kinds=(ext4 xfs btrfs vfat exfat ntfs3)
 
+# Lets go of all of it, also when stopped halfway: disks that stay would fill the memory.
+clean() {
+  trap - EXIT
+  pkill -P $$ || true
+  mount | grep -o "$root/[^ ]*" | sort -r | xargs -r -n1 umount -l || true
+  dmsetup ls | grep -o "^porcelain-[a-z0-9]*-$$" | xargs -r -n1 dmsetup --noudevsync remove -f || true
+  losetup -nO NAME,BACK-FILE | grep -E "/(breaks|disk|small)\.img" | cut -d' ' -f1 |
+    xargs -r -n1 losetup -d || true
+  umount -l "$root" || true
+}
+trap 'clean 2>/dev/null' EXIT
+trap 'exit 130' INT TERM
+
 make() { # kind size-in-MB file
   truncate -s "${2}M" "$3"
   case $1 in
@@ -53,12 +66,13 @@ unmount() {
   umount "$1"
 }
 
+# `discard` gives the memory of deleted files back: all kinds at once take a lot of it.
 usual() { # kind name tests
   local at=$root/$1/$2
   mkdir -p "$at"/{disk,home}
   chown "$uid:$gid" "$at/home"
   make "$1" 400 "$at/disk.img"
-  mount -t "$1" -o "loop,$(options "$1")" "$at/disk.img" "$at/disk"
+  mount -t "$1" -o "loop,discard,$(options "$1")" "$at/disk.img" "$at/disk"
   chown "$uid:$gid" "$at/disk" 2>/dev/null || true
   FILES_TEST_DISK=$at/disk FILES_TEST_HOME=$at/home FILES_TEST_ROUNDS=30 FILES_TEST_KILLS=12 \
     HOME=$at/home as_user "$3" >>"$root/$1/log" 2>&1
@@ -71,18 +85,18 @@ one_kind() { # kind
   mkdir -p "$at"/{disk,small,home}
   chown "$uid:$gid" "$at/home"
 
-  # Both at once, each with a disk and a home of its own.
+  # All at once, each with a disk and a home of its own.
   usual "$kind" copy_move "$copy_move" &
   local first=$!
-  usual "$kind" trash_undo "$trash_undo"
-  wait $first
+  usual "$kind" trash_undo "$trash_undo" &
+  local second=$!
 
   # As small as that kind can be.
   local size=40
   case $kind in xfs) size=300 ;; btrfs) size=110 ;; esac
   if [ "$size" = 40 ]; then
     make "$kind" $size "$at/small.img"
-    mount -t "$kind" -o "loop,$(options "$kind")" "$at/small.img" "$at/small"
+    mount -t "$kind" -o "loop,discard,$(options "$kind")" "$at/small.img" "$at/small"
     chown "$uid:$gid" "$at/small" 2>/dev/null || true
     FILES_TEST_DISK=$at/small FILES_TEST_HOME=$at/home HOME=$at/home \
       as_user "$bad_disks" --exact a_full_disk --ignored >>"$at/log" 2>&1
@@ -124,6 +138,8 @@ END
   unmount "$at/disk"
   dmsetup --noudevsync remove "$name"
   losetup -d "$loop"
+  wait $first
+  wait $second
 }
 
 copy_move=$(binary copy_move) trash_undo=$(binary trash_undo) bad_disks=$(binary bad_disks)
@@ -144,7 +160,7 @@ for kind in "${kinds[@]}"; do
   else
     failed=1
     echo "$kind: FAILED"
-    grep -vE '^test .* ok$|^$' "$root/$kind/log" | cut -c1-700 | head -30
+    grep -vE '^test .* ok$|^$' "$root/$kind/log" | cut -c1-500 | head -14
   fi
 done
 exit $failed

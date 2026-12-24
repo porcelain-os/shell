@@ -1,4 +1,7 @@
 //! How long the engine takes. `measure <folder>` makes what it needs in there and removes it.
+//! `measure check <folder>` fails if it takes much longer than it should.
+//! `measure list <folder>` only lists what is there, once, for a disk that was just mounted, and
+//! `measure move <from> <folder>` moves something, for two disks.
 //!
 //! Run it with `--release`, and on the disk it is about.
 
@@ -36,11 +39,52 @@ fn memory() -> f64 {
 }
 
 fn main() {
-    let folder = std::env::args().nth(1).expect("measure <folder> [files]");
-    let count: usize = std::env::args()
-        .nth(2)
-        .map_or(100_000, |n| n.parse().unwrap());
-    let base = Path::new(&folder).join(format!("measure-{}", std::process::id()));
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let start = Instant::now();
+    let took = || start.elapsed().as_secs_f64() * 1000.0;
+    match args[..] {
+        ["list", folder] => {
+            let (mut count, mut first) = (0, 0.0);
+            let got = |batch: Vec<_>| {
+                if count == 0 {
+                    first = took();
+                }
+                count += batch.len();
+            };
+            list(Path::new(folder), &Control::new(), got).unwrap();
+            println!(
+                "{count} files: first names after {first:.1} ms, all after {:.0} ms",
+                took()
+            );
+        }
+        ["move", from, to] => {
+            let from = [PathBuf::from(from)];
+            let report = move_to(&from, Path::new(to), &Control::new(), &mut Quiet);
+            assert!(
+                report.is_whole(),
+                "{:?} {:?}",
+                report.ended,
+                report.problems
+            );
+            println!("moved in {:.2} s", took() / 1000.0);
+        }
+        ["check", folder] => all(folder, true),
+        [folder] => all(folder, false),
+        _ => panic!("measure [check|list|move <from>] <folder>"),
+    }
+}
+
+fn all(folder: &str, check: bool) {
+    let count = 100_000;
+    // What it may take at most, on a slow computer too. Only looked at if asked.
+    let most = |what: &str, took: f64, most: f64| {
+        assert!(
+            !check || took <= most,
+            "{what}: {took:.1}, may be {most} at most"
+        );
+    };
+    let base = Path::new(folder).join(format!("measure-{}", std::process::id()));
     let many = base.join("many");
     fs::create_dir_all(&many).unwrap();
     for n in 0..count {
@@ -69,14 +113,16 @@ fn main() {
         .unwrap();
     });
     println!("list: first names after {first:.1} ms, all after {all:.0} ms");
+    most("ms to the first names", first, 10.0);
+    most("ms to list", all, 150.0);
     for by in [By::Name, By::Size, By::Modified, By::Kind] {
         let order = Order { by, down: false };
-        println!(
-            "sort by {by:?}: {:.0} ms",
-            time(9, || drop(sort(&entries, order)))
-        );
+        let took = time(9, || drop(sort(&entries, order)));
+        println!("sort by {by:?}: {took:.0} ms");
+        most("ms to sort", took, 250.0);
     }
     println!("{:.0} MB of memory at most", memory());
+    most("MB of memory", memory(), 60.0);
 
     let small = base.join("small");
     fs::create_dir(&small).unwrap();
@@ -85,6 +131,7 @@ fn main() {
     }
     let little = time(50, || list(&small, &control, |_| {}).unwrap());
     println!("a folder of 100: {little:.2} ms");
+    most("ms for a small folder", little, 1.0);
 
     let quiet = &mut Quiet;
     let from = [many.clone()];

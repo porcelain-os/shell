@@ -104,6 +104,33 @@ jobs:
           dnf5 -y install tzdata
           cargo test --locked -p porcelain-settings --test night_light -- --ignored
 
+  # Files' engine on real disks: every kind, full ones, and one that is pulled out in the middle.
+  files:
+    name: Files on real disks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - name: Install the kinds of disks
+        run: |
+          options=(-o Acquire::Retries=5 -o Acquire::http::Timeout=20)
+          sudo apt-get "${options[@]}" update -qq
+          sudo apt-get "${options[@]}" install -y -qq --no-install-recommends \
+            "linux-modules-extra-$(uname -r)" btrfs-progs dmsetup dosfstools exfatprogs ntfs-3g xfsprogs
+
+      - name: Try it on every kind
+        run: |
+          sudo env PATH="$PATH" HOME="$HOME" FILES_TEST_USER="$USER" CARGO_ARGS=--locked \
+            crates/porcelain-files-engine/tests/disks.sh
+
+      - name: 100,000 files in no time
+        run: |
+          sudo chown -R "$USER" target
+          cargo run --release --locked -p porcelain-files-engine --example measure -- check /dev/shm
+
   rpm:
     strategy:
       fail-fast: false
@@ -252,7 +279,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, rpm, commands]
+    needs: [test, files, rpm, commands]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
