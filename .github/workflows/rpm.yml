@@ -137,12 +137,74 @@ jobs:
           porcelain-shell --preview /tmp/preview.png
           porcelain-shell --preview /tmp/preview-dark.png --dark
           porcelain-settings --version
+          about
+          for command in brew ereset lockdown open packets speed stimulant unupdate update; do
+            [ "$(readlink -f "$(command -v $command)")" = /usr/libexec/porcelain-commands ]
+          done
+          systemd-analyze verify /usr/lib/systemd/system/porcelain-{lockdown,lockdown-restore,update}.service
 
       - uses: actions/upload-artifact@v7
         with:
           name: porcelain-shell-rpm-${{ matrix.arch }}
           path: porcelain/rpmbuild/RPMS/*/porcelain-shell-*.rpm
           if-no-files-found: error
+
+  # What the Terminal commands really do, in the published Porcelain OS with this package, in a
+  # virtual machine. x86 only: GitHub's arm64 runners have no KVM.
+  commands:
+    needs: rpm
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [desktop, update]
+    name: Terminal commands (${{ matrix.what }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      # For its virtual machine.
+      - uses: actions/checkout@v6
+        with:
+          repository: porcelain-os/porcelain-os
+          path: image
+          show-progress: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: porcelain-shell-rpm-x86_64
+          path: rpm
+
+      - name: Install QEMU
+        run: |
+          options=(-o Acquire::Retries=5 -o Acquire::http::Timeout=20)
+          sudo apt-get "${options[@]}" update -qq
+          sudo apt-get "${options[@]}" install -y -qq --no-install-recommends \
+            qemu-system-x86 qemu-system-gui qemu-system-modules-opengl ovmf xvfb libgl1-mesa-dri libegl1 python3-pil
+          sudo chmod 666 /dev/kvm
+
+      - name: Install Porcelain OS with this package on a disk
+        run: |
+          sudo tests/commands/make-disks.sh "$(find rpm -name 'porcelain-shell-*.x86_64.rpm')" "$RUNNER_TEMP/disk.raw"
+          sudo chmod 666 "$RUNNER_TEMP/disk.raw"
+
+      - name: Try every command
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 1
+          SDL_VIDEODRIVER: x11
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" tests/commands/vm.py --boot-test image/tests/boot \
+            --disk "$RUNNER_TEMP/disk.raw" --out results ${{ matrix.what }}
+
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: commands-${{ matrix.what }}
+          path: |
+            results/*
+            !results/*.sock
 
   # The design kit's gallery, to try on a real computer. Never on main or a tag, so it can't get
   # into a release: it isn't part of Porcelain OS.
@@ -173,7 +235,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, rpm]
+    needs: [test, rpm, commands]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

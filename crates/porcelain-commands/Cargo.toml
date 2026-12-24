@@ -1,0 +1,20 @@
+[package]
+name = "porcelain-commands"
+description = "Porcelain OS's own Terminal commands"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+porcelain-ui.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+dbus.workspace = true
+libc.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wayland-client.workspace = true
+wayland-protocols-wlr.workspace = true

@@ -3617,6 +3617,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "porcelain-commands"
+version = "0.12.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dbus",
+ "libc",
+ "porcelain-ui",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "wayland-client",
+ "wayland-protocols-wlr",
+]
+
+[[package]]
 name = "porcelain-gallery"
 version = "0.12.0"
 dependencies = [

@@ -1,0 +1,9 @@
+# Runs when someone types `update`. The state goes to /run/porcelain/update.json.
+[Unit]
+Description=Porcelain OS update
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/porcelain-commands update --service

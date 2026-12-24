@@ -295,6 +295,47 @@ What the settings can't do on this computer is in `$XDG_RUNTIME_DIR/porcelain/st
 is one now, and `sleep` whether the computer can. `porcelain_settings::layouts` lists the keyboard
 layouts with their names.
 
+## The Terminal commands
+
+`crates/porcelain-commands` is one small program, `/usr/libexec/porcelain-commands`, installed
+under each command's name. Nothing of it runs when no command does. The commands say little: the
+result, the state or what is wrong, and never what a flag does.
+
+| Command | What it does |
+| --- | --- |
+| `about` | Porcelain's version and the computer, the same as Settings' About |
+| `stimulant` | Keeps the computer awake |
+| `ereset` | Restarts the bar, the dock and the settings daemon. `ereset all` restarts niri, and so closes every app |
+| `speed` | Download and upload speed |
+| `lockdown` | No network, camera, microphone or location, until `lockdown off` |
+| `packets` | Which app talks to which address, live |
+| `update`, `unupdate` | bootc's upgrade and rollback |
+| `open` | Opens files, folders and links in the right app |
+| `brew` | Homebrew, installed the first time |
+
+`stimulant` has the flags of macOS's caffeinate, and times in words (`2h`, `until 18:00`). It holds
+logind's locks, which the settings daemon follows. What differs: `-s` also holds with the lid
+closed, and only while charging; `-m` has no effect, because Porcelain never turns disks off, and
+says so.
+
+`lockdown` is `porcelain-lockdown.service`: starting it turns lockdown on, which everyone at the
+computer may do, and stopping it turns it off, which needs an administrator. It survives a restart.
+Other programs use `porcelain_ui::lockdown`: `load()` says whether it's on and what is really off
+(checked after switching, not assumed), and `watcher()` wakes when it changes. Bluetooth keyboards
+and mice stop working, so the command asks first. Programs that already run as root could undo it.
+
+`packets` sees the first bytes of each packet, finds the owner in `/proc`, and takes names from
+systemd-resolved. An app that looks up names by itself shows with plain addresses.
+
+`update` starts `porcelain-update.service`, whose progress is in `/run/porcelain/update.json`.
+`unupdate` leaves `/var/lib/porcelain/updates-held`, which keeps the system from updating by
+itself until the next `update`.
+
+`speed` moves at most 100 MB each way, to and from speed.cloudflare.com.
+
+`tests/commands/check.py` checks what each command really does, in a running Porcelain OS.
+CI runs it in a virtual machine (`tests/commands/vm.py`).
+
 ## Building
 
 Needs Rust and the development files for cairo, pango, EGL, Wayland, xkbcommon, libpulse and
