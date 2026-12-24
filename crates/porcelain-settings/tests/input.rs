@@ -117,7 +117,7 @@ fn defaults() -> Value {
             "natural_scroll": true, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false,
             "tap_to_click": true, "ignore_while_typing": true
         },
-        "keyboard": { "switch_shortcut": "super_space", "repeat_delay": 600, "repeat_rate": 25 }
+        "keyboard": { "repeat_delay": 600, "repeat_rate": 25 }
     })
 }
 
@@ -138,6 +138,7 @@ fn every_setting_reaches_niri() {
         ("touchpad", "left_handed", json!(true)),
         ("touchpad", "tap_to_click", json!(false)),
         ("touchpad", "ignore_while_typing", json!(false)),
+        ("keyboard", "switch_shortcut", json!("super_space")),
         ("keyboard", "switch_shortcut", json!("alt_shift")),
         ("keyboard", "switch_shortcut", json!("caps_lock")),
         ("keyboard", "switch_shortcut", json!("none")),
@@ -153,6 +154,10 @@ fn every_setting_reaches_niri() {
         // The one before is back at its default.
         let mut wanted = defaults();
         wanted[device][setting] = value;
+        // New layouts need a shortcut; the installer's keep theirs.
+        if setting == "layouts" {
+            wanted["keyboard"]["switch_shortcut"] = json!("super_space");
+        }
         assert_eq!(session.request(), wanted, "{device} {setting}");
     }
 

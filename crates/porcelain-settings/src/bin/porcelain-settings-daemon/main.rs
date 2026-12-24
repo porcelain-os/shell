@@ -363,6 +363,10 @@ impl Daemon {
             }
             input.keyboard.layouts.truncate(config::MAX_LAYOUTS);
         }
+        // The installer's layouts keep the installer's shortcut, until another one is picked.
+        if !input.keyboard.layouts.is_empty() {
+            input.keyboard.switch_shortcut.get_or_insert_default();
+        }
         let reply = niri::request(&json!({ "SetInput": input }));
         self.status.input = reply.is_ok();
         if let Err(err) = reply {

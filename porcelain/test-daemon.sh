@@ -83,17 +83,12 @@ is_off() {
   sleep 0.3
   $off
 }
-# Each wlrctl plugs a mouse in, moves it and unplugs it again, sometimes too fast for niri to
-# see: so more than once.
+# The mouse is niri's own virtual one: moved in sway, it would be gone before niri sees it.
 wake_with_mouse() {
-  for _ in $(seq 10); do
-    for step in 5 -5 5 -5; do
-      WAYLAND_DISPLAY=wayland-1 wlrctl pointer move $step $step
-      sleep 0.05
-    done
-    is_off || return 0
-  done
-  fail "the mouse didn't bring the screen back"
+  wlrctl pointer move 5 5
+  sleep 0.3
+  is_off && fail "the mouse didn't bring the screen back"
+  return 0
 }
 power() { # battery: screen_off sleep, charger: screen_off sleep; in minutes
   printf '{"appearance":{"dark_mode":%s},"power":{"battery":{"screen_off":%s,"sleep":%s},"charger":{"screen_off":%s,"sleep":%s}}}' \

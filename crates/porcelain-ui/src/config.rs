@@ -231,7 +231,10 @@ pub struct Keyboard {
     /// installer; at most [`MAX_LAYOUTS`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub layouts: Vec<Layout>,
-    pub switch_shortcut: SwitchShortcut,
+    /// Until one is picked, the one chosen in the installer stays; with `layouts` set here, it's
+    /// Super+Space.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch_shortcut: Option<SwitchShortcut>,
     /// Within [`REPEAT_DELAY`].
     pub repeat_delay: u16,
     /// Within [`REPEAT_RATE`].
@@ -242,7 +245,7 @@ impl Default for Keyboard {
     fn default() -> Self {
         Self {
             layouts: Vec::new(),
-            switch_shortcut: SwitchShortcut::default(),
+            switch_shortcut: None,
             repeat_delay: 600,
             repeat_rate: 25,
         }
@@ -667,9 +670,7 @@ mod tests {
                     "natural_scroll": true, "speed": 0.0, "scroll_speed": 1.0,
                     "left_handed": false, "tap_to_click": true, "ignore_while_typing": true
                 },
-                "keyboard": {
-                    "switch_shortcut": "super_space", "repeat_delay": 600, "repeat_rate": 25
-                }
+                "keyboard": { "repeat_delay": 600, "repeat_rate": 25 }
             })
         );
     }

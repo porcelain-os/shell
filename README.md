@@ -215,7 +215,7 @@ displays in it, with the resolutions they offer.
 }
 ```
 
-Every field can be left out; except for `layouts`, these are the defaults.
+Every field can be left out; except for `layouts` and `switch_shortcut`, these are the defaults.
 
 `porcelain-settings --daemon` runs with the session (as `porcelain-settings-daemon`, a small
 program without the window) and applies the file at login and each time
@@ -236,7 +236,8 @@ nothing polls.
 - Mouse, touchpad and keyboard: `input` goes to niri (`SetInput`; a niri without it only costs a
   line in the log). Without `layouts`, the keyboard layout chosen in the installer stays. There
   can be four, which `switch_shortcut` goes through: `super_space`, `alt_shift`, `caps_lock` or
-  `none`.
+  `none`. Until one is picked, the installer's shortcut stays too, or it's Super+Space for layouts
+  set here.
 - Night light: the displays get warmer between `start` and `end` (the same time is all day), up
   to 2500 K at strength 100. It fades in and out over five minutes, and within a second when it's
   changed by hand. It follows the clock and the time zone, and a display that is plugged in
