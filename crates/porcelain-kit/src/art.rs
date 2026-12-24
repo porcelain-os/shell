@@ -124,17 +124,12 @@ pub(crate) fn cover(distance: f32) -> f32 {
 
 // ---- Icons
 
-/// An icon's lines and filled shapes, as SVG path data on a 24 x 24 grid.
-fn shapes(name: &str) -> Option<(&'static str, &'static str)> {
-    ICONS.lines().find_map(|line| {
-        let mut parts = line.split('\t');
-        (parts.next() == Some(name)).then(|| {
-            (
-                parts.next().unwrap_or_default(),
-                parts.next().unwrap_or_default(),
-            )
-        })
-    })
+/// An icon's lines, as SVG path data on a 24 x 24 grid.
+fn lines(name: &str) -> Option<&'static str> {
+    ICONS
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(of, lines)| (of == name).then_some(lines))
 }
 
 /// The names of every icon there is.
@@ -146,9 +141,15 @@ pub fn icon_names() -> impl Iterator<Item = &'static str> {
         .filter(|name| !name.is_empty())
 }
 
-/// SVG path data in pixels. Every corner sits on whole pixels, so thin lines stay crisp; the
-/// curves between them move along.
-fn outline(data: &str, size: f32, stroke: f32, margin: f32) -> Option<tiny_skia::Path> {
+/// SVG path data in pixels. With `whole`, every corner sits on whole pixels, so thin lines stay
+/// crisp; the curves between them move along.
+fn outline(
+    data: &str,
+    size: f32,
+    stroke: f32,
+    margin: f32,
+    whole: bool,
+) -> Option<tiny_skia::Path> {
     let path = BezPath::from_svg(data).ok()?;
     let odd = stroke % 2. == 1.;
     let middle = if odd {
@@ -161,7 +162,9 @@ fn outline(data: &str, size: f32, stroke: f32, margin: f32) -> Option<tiny_skia:
         (at(p.x), at(p.y))
     };
     let snap = |v: f32| {
-        if odd {
+        if !whole {
+            v
+        } else if odd {
             (v - 0.5).round() + 0.5
         } else {
             v.round()
@@ -213,7 +216,7 @@ fn outline(data: &str, size: f32, stroke: f32, margin: f32) -> Option<tiny_skia:
 
 /// Draws an icon in white with lines `stroke` wide, `margin` pixels from the picture's edge.
 fn draw_icon(name: &str, size: f32, scale: f32, wider: f32, margin: usize) -> Option<Pixmap> {
-    let (lines, filled) = shapes(name)?;
+    let lines = lines(name)?;
     let pixels = (size * scale).round().max(1.);
     let stroke = (icon_tokens::STROKE as f32 * scale).round().max(1.);
     let side = pixels as u32 + 2 * margin as u32;
@@ -221,7 +224,9 @@ fn draw_icon(name: &str, size: f32, scale: f32, wider: f32, margin: usize) -> Op
     let mut paint = Paint::default();
     paint.set_color(tiny_skia::Color::WHITE);
     paint.anti_alias = true;
-    if let Some(path) = outline(lines, pixels, stroke, margin as f32) {
+    // The gear's teeth are smaller than a pixel: moved to whole ones, they would bend.
+    let whole = name != "settings";
+    if let Some(path) = outline(lines, pixels, stroke, margin as f32, whole) {
         let stroke = Stroke {
             width: stroke + wider,
             line_cap: LineCap::Round,
@@ -229,17 +234,6 @@ fn draw_icon(name: &str, size: f32, scale: f32, wider: f32, margin: usize) -> Op
             ..Stroke::default()
         };
         map.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-    }
-    if !filled.is_empty()
-        && let Some(path) = outline(filled, pixels, stroke, margin as f32)
-    {
-        map.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
     }
     Some(map)
 }

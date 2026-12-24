@@ -327,13 +327,14 @@ Release with a `SHA256SUMS` file; porcelain-os pins the release in its `build_fi
 
 The code is GPL-3.0-or-later ([LICENSE](LICENSE)).
 
-The Porcelain OS name, logo, icons and other artwork (here, the logo and the Settings icon) are
+The Porcelain OS name, logo and other artwork (here, the logo and the pictures in `docs/`) are
 © 2026 Porcelain OS, all rights reserved, and are not covered by the GPL: see
 [ASSETS-LICENSE.md](ASSETS-LICENSE.md).
 
-The status, menu, dock and Settings icons are Feather's (feathericons.com, MIT:
-[LICENSES/feather.txt](LICENSES/feather.txt)); the icons of the wired
-network, the mouse, the touchpad, the keyboard and night light are Lucide's (lucide.dev, ISC: [LICENSES/lucide.txt](LICENSES/lucide.txt)).
+The icons are Feather's (feathericons.com, MIT: [LICENSES/feather.txt](LICENSES/feather.txt));
+those of the wired network, the mouse, the touchpad and the keyboard are Lucide's (lucide.dev, ISC:
+[LICENSES/lucide.txt](LICENSES/lucide.txt)). None is our own: tests compare each with its original
+in [icons/](icons/README.md).
 
 Settings uses Slint under its GPL-3.0-only option, so the `porcelain-settings` program as a
 whole is under GPL version 3.
