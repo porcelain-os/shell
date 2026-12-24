@@ -6,6 +6,7 @@
 
 use anyhow::ensure;
 use cairo::{Context, Format, ImageSurface, LineCap, LineJoin, LinearGradient, Operator};
+use kurbo::{BezPath, PathEl};
 use pango::FontDescription;
 
 use crate::theme::{
@@ -164,8 +165,7 @@ pub enum Icon {
     Bell,
     /// The Terminal's icon in the dock.
     Terminal,
-    /// Settings: two horizontal sliders, as in the deck's dock.
-    Sliders,
+    Settings,
     Search,
     /// An app without an icon.
     Square,
@@ -610,6 +610,33 @@ impl<'a> Pen<'a> {
         self.cr.arc(x, y, r, 0., std::f64::consts::TAU);
     }
 
+    /// SVG path data as it is, for shapes with details smaller than a pixel: moved to whole
+    /// pixels, those would bend.
+    fn path(&self, data: &str) {
+        let Ok(path) = BezPath::from_svg(data) else {
+            return;
+        };
+        for part in path.elements() {
+            match *part {
+                PathEl::MoveTo(p) => {
+                    let (x, y) = self.raw(p.x, p.y);
+                    self.cr.move_to(x, y);
+                }
+                PathEl::LineTo(p) => {
+                    let (x, y) = self.raw(p.x, p.y);
+                    self.cr.line_to(x, y);
+                }
+                PathEl::CurveTo(a, b, p) => {
+                    let [(ax, ay), (bx, by), (x, y)] = [a, b, p].map(|p| self.raw(p.x, p.y));
+                    self.cr.curve_to(ax, ay, bx, by, x, y);
+                }
+                // No icon has one.
+                PathEl::QuadTo(..) => {}
+                PathEl::ClosePath => self.close(),
+            }
+        }
+    }
+
     /// A round dot (Feather's zero-length line with round caps).
     fn dot(&self, x: f64, y: f64) {
         let (x, y) = self.point(x, y);
@@ -652,6 +679,9 @@ fn svg_arc(cr: &Context, p1: (f64, f64), p2: (f64, f64), r: f64, large: bool, sw
     }
 }
 
+/// The outline of Feather's "settings".
+const GEAR: &str = "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z";
+
 /// Feather's paths, in absolute grid coordinates.
 fn draw_feather(p: &Pen, icon: Icon) {
     let speaker = || {
@@ -683,18 +713,9 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.polyline(&[(4., 17.), (10., 11.), (4., 5.)]);
             p.line(12., 19., 20., 19.);
         }
-        Icon::Sliders => {
-            // The top knob on the right, the bottom one on the left.
-            p.line(3., 8., 13., 8.);
-            p.line(19., 8., 21., 8.);
-            p.move_to(19., 8.);
-            p.arc_to(3., false, true, 13., 8.);
-            p.arc_to(3., false, true, 19., 8.);
-            p.line(3., 16., 5., 16.);
-            p.line(11., 16., 21., 16.);
-            p.move_to(11., 16.);
-            p.arc_to(3., false, true, 5., 16.);
-            p.arc_to(3., false, true, 11., 16.);
+        Icon::Settings => {
+            p.circle(12., 12., 3.);
+            p.path(GEAR);
         }
         Icon::Search => {
             p.move_to(19., 11.);

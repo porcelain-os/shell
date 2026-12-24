@@ -13,3 +13,6 @@ porcelain-theme.workspace = true
 kurbo.workspace = true
 slint = { workspace = true, default-features = false, features = ["std", "compat-1-2"] }
 tiny-skia.workspace = true
+
+[dev-dependencies]
+roxmltree = "0.21"

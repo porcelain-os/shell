@@ -11,16 +11,16 @@ itself, without written permission from Porcelain OS.
 ## Porcelain OS artwork in this repository
 
 - `data/logo.png`: the logo, on the dock's launcher button
-- `data/porcelain-settings.svg`: the Settings icon
 - `docs/settings-light.png`, `docs/settings-dark.png`: pictures of the Settings window
 - `docs/banner-light.png`, `docs/banner-dark.png`: pictures of the banner
 
 ## Other people's work in this repository
 
-- **Feather icons** (feathericons.com): the paths of the status, menu, dock and Settings icons drawn by
-  `crates/porcelain-ui`, and most icons in `crates/porcelain-kit/icons`. © 2013-2023 Cole Bemis, MIT license: [LICENSES/feather.txt](LICENSES/feather.txt).
-- **Lucide icons** (lucide.dev): the wired network and keyboard icons, and the other icons in
-  `crates/porcelain-kit/icons`. © Lucide Icons and
+- **Feather icons** (feathericons.com): `icons/feather`, the icons drawn from them by `crates/porcelain-ui`
+  and `crates/porcelain-kit`, and the Settings app's icon, `data/porcelain-settings.svg`.
+  © 2013-2023 Cole Bemis, MIT license: [LICENSES/feather.txt](LICENSES/feather.txt).
+- **Lucide icons** (lucide.dev): `icons/lucide`, and the icons drawn from them (wired network, keyboard,
+  mouse, touchpad). © Lucide Icons and
   Contributors, ISC license: [LICENSES/lucide.txt](LICENSES/lucide.txt).
 - **Red Hat Display** (the gallery's copy, `crates/porcelain-gallery/fonts`): © Red Hat, SIL Open Font
   License 1.1: [OFL.txt](crates/porcelain-gallery/fonts/OFL.txt).

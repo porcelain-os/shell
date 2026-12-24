@@ -372,7 +372,7 @@ impl ControlView {
                         scale,
                     );
                     let icon = Piece::Icon {
-                        icon: Icon::Sliders,
+                        icon: Icon::Settings,
                         color: palette.text,
                         fill: None,
                     };

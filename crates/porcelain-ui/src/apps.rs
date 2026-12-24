@@ -43,7 +43,7 @@ pub enum Picture {
 fn glyph(icon: &str) -> Option<Icon> {
     match icon {
         "porcelain-terminal" => Some(Icon::Terminal),
-        "porcelain-settings" => Some(Icon::Sliders),
+        "porcelain-settings" => Some(Icon::Settings),
         _ => None,
     }
 }
