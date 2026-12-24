@@ -270,4 +270,140 @@ mod tests {
             }
         }
     }
+
+    struct Shot {
+        pixels: Vec<PremultipliedRgbaColor>,
+        side: usize,
+    }
+
+    impl Shot {
+        fn at(&self, x: usize, y: usize) -> [u8; 3] {
+            let p = self.pixels[y * self.side + x];
+            [p.red, p.green, p.blue]
+        }
+
+        /// Left, top, right and bottom of what `hit` finds in a square.
+        fn find(
+            &self,
+            from: (usize, usize),
+            size: usize,
+            hit: impl Fn(usize, usize) -> bool,
+        ) -> [usize; 4] {
+            let mut out = [usize::MAX, usize::MAX, 0, 0];
+            for y in from.1..(from.1 + size).min(self.side) {
+                for x in from.0..(from.0 + size).min(self.side) {
+                    if hit(x, y) {
+                        out = [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)];
+                    }
+                }
+            }
+            assert!(out[0] <= out[2], "nothing drawn at {from:?}");
+            out
+        }
+
+        /// How many dark pixels there are from here on, before the first bright one.
+        fn dark(&self, x: usize, y: usize, step: (isize, isize)) -> usize {
+            (0..self.side)
+                .take_while(|&i| {
+                    let (dx, dy) = (step.0 * i as isize, step.1 * i as isize);
+                    self.at(x.strict_add_signed(dx), y.strict_add_signed(dy))[0] < 180
+                })
+                .count()
+        }
+    }
+
+    /// What slides or sits in a track is just as far from its ends as from its top and bottom, on
+    /// every screen and wherever it is. At 125% a gap of 2 pixels used to be 3 on one side and 2
+    /// on the other.
+    #[test]
+    fn insides_sit_in_the_middle_at_every_scale() {
+        const ACROSS: usize = 5;
+        const COUNT: usize = 25;
+        let apart = 291.3_f32;
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let now = Rc::new(Cell::new(Duration::ZERO));
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: now.clone(),
+        }))
+        .expect("no other platform yet");
+        let insides = crate::Insides::new().unwrap();
+        porcelain_kit::connect!(&insides);
+        insides.set_count(COUNT as i32);
+        insides.set_across(ACROSS as i32);
+        insides.set_apart(apart);
+        insides.show().unwrap();
+        let mut wrong = Vec::new();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let side = (apart * ACROSS as f32 * scale).ceil() as usize;
+            window.dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: scale,
+            });
+            window.set_size(PhysicalSize::new(side as u32, side as u32));
+            for (kind, name) in [
+                "two choices",
+                "three choices",
+                "joined",
+                "switch",
+                "round choice",
+                "tabs",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                insides.set_kind(kind as i32);
+                let [off, on] = [0, 1].map(|state| {
+                    insides.set_state(state);
+                    // Until nothing moves any more.
+                    for _ in 0..3 {
+                        now.set(now.get() + Duration::from_secs(2));
+                        slint::platform::update_timers_and_animations();
+                    }
+                    let mut pixels = vec![PremultipliedRgbaColor::default(); side * side];
+                    window.request_redraw();
+                    assert!(window.draw_if_needed(|renderer| {
+                        renderer.render(&mut pixels, side);
+                    }));
+                    Shot { pixels, side }
+                });
+                let cell = (apart * scale) as usize;
+                for i in 0..COUNT {
+                    let corner = |i: usize| (i as f32 * apart * scale) as usize;
+                    let from = (corner(i % ACROSS), corner(i / ACROSS));
+                    let around = on.find(from, cell, |x, y| on.at(x, y) != [255; 3]);
+                    let [left, top, right, bottom] = around;
+                    let middle = top.midpoint(bottom);
+                    let gaps = if kind < 3 || kind == 5 {
+                        let moved = on.find(from, cell, |x, y| on.at(x, y) != off.at(x, y));
+                        let mut gaps = vec![moved[0] - left, moved[1] - top, bottom - moved[3]];
+                        // After the last tab comes the button for a new one.
+                        if kind != 5 {
+                            gaps.push(right - moved[2]);
+                        }
+                        gaps
+                    } else {
+                        let x = right - (bottom - top) / 2;
+                        let mut gaps = vec![
+                            on.dark(x, top, (0, 1)),
+                            on.dark(right, middle, (-1, 0)),
+                            on.dark(x, bottom, (0, -1)),
+                        ];
+                        if kind == 4 {
+                            gaps.push(on.dark(left, middle, (1, 0)));
+                        }
+                        gaps
+                    };
+                    if gaps.iter().any(|gap| *gap != gaps[0]) {
+                        wrong.push(format!("at {scale}, {name} {i}: {gaps:?}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} uneven gaps, such as\n{}",
+            wrong.len(),
+            wrong[..wrong.len().min(12)].join("\n")
+        );
+    }
 }

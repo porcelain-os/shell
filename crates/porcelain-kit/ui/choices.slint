@@ -45,6 +45,12 @@ export component Toggle inherits Press {
         easing: Tokens.motion-glide;
     }
     private property <float> strength: root.enabled ? 1 : Tokens.control-disabled;
+    // The same on the screen: at rest the knob is as far from the end as from the top and bottom.
+    private property <length> gap: track.whole(root.inset);
+    private property <length> knob: track.whole(Tokens.switch-knob-width);
+    private property <float> reach: (track.wide - 2 * root.gap - root.knob) / (root.width - 2 * root.inset - Tokens.switch-knob-width);
+    private property <length> front: root.gap + (root.left - root.inset) * root.reach;
+    private property <length> back: root.gap + root.knob + (root.right - root.inset - Tokens.switch-knob-width) * root.reach;
     Glow {
         width: 100%;
         height: 100%;
@@ -56,31 +62,35 @@ export component Toggle inherits Press {
         height: 100%;
         shown: root.focused;
     }
-    Groove {
+    track := Groove {
         width: 100%;
         height: 100%;
         opacity: root.strength;
     }
     Rectangle {
+        x: track.left;
+        y: track.top;
+        width: track.wide;
+        height: track.high;
         border-radius: self.height / 2;
         background: Colors.switch-on;
         opacity: root.full * root.strength;
     }
     Rectangle {
-        x: root.left;
-        y: root.inset + root.thin;
-        width: root.right - root.left;
-        height: root.height - 2 * self.y;
+        x: track.left + root.front;
+        y: track.top + root.gap + root.thin;
+        width: root.back - root.front;
+        height: track.high - 2 * (root.gap + root.thin);
         border-radius: self.height / 2;
         background: Colors.switch-knob-on.mix(Colors.switch-knob-off, root.full);
         opacity: root.enabled ? 1 : Theme.disabled-on;
         Rectangle {
-            x: -1px;
-            y: -1px;
-            width: parent.width + 2 * 1px;
-            height: parent.height + 2 * 1px;
+            x: -1 * track.hair;
+            y: -1 * track.hair;
+            width: parent.width + 2 * track.hair;
+            height: parent.height + 2 * track.hair;
             border-radius: self.height / 2;
-            border-width: 1px;
+            border-width: track.hair;
             border-color: Colors.switch-knob-edge;
             opacity: root.strength;
         }
@@ -118,8 +128,9 @@ export component Check inherits Press {
     private property <float> strength: root.enabled ? 1 : Tokens.control-disabled;
     Rectangle {
         x: 0px;
-        width: Tokens.check-size;
-        height: Tokens.check-size;
+        // A whole number of screen pixels, so it stays as wide as it is high.
+        width: round(Tokens.check-size / 1phx) * 1phx;
+        height: self.width;
         Glow {
             width: 100%;
             height: 100%;
@@ -133,13 +144,17 @@ export component Check inherits Press {
             radius: Tokens.radius-tile;
             shown: root.focused;
         }
-        Groove {
+        box := Groove {
             width: 100%;
             height: 100%;
             radius: Tokens.radius-tile;
             opacity: root.strength;
         }
         Rectangle {
+            x: box.left;
+            y: box.top;
+            width: box.wide;
+            height: box.high;
             border-radius: Tokens.radius-tile;
             background: Colors.ink;
             opacity: root.full * root.strength;
@@ -199,8 +214,9 @@ export component Radio inherits Press {
     private property <float> strength: root.enabled ? 1 : Tokens.control-disabled;
     Rectangle {
         x: 0px;
-        width: Tokens.check-size;
-        height: Tokens.check-size;
+        // A whole number of screen pixels, so it stays as wide as it is high.
+        width: round(Tokens.check-size / 1phx) * 1phx;
+        height: self.width;
         Glow {
             width: 100%;
             height: 100%;
@@ -212,19 +228,27 @@ export component Radio inherits Press {
             height: 100%;
             shown: root.focused;
         }
-        Groove {
+        ring := Groove {
             width: 100%;
             height: 100%;
             opacity: root.strength;
         }
         Rectangle {
+            x: ring.left;
+            y: ring.top;
+            width: ring.wide;
+            height: ring.high;
             border-radius: self.width / 2;
             background: Colors.ink;
             opacity: root.full * root.strength;
         }
         Rectangle {
-            width: Tokens.check-dot * root.dot;
-            height: self.width;
+            // As far from every side, once it has grown.
+            private property <length> size: (ring.wide - 2 * ring.whole((ring.wide - Tokens.check-dot) / 2)) * root.dot;
+            x: ring.left + (ring.wide - self.size) / 2;
+            y: ring.top + (ring.high - self.size) / 2;
+            width: self.size;
+            height: self.size;
             border-radius: self.width / 2;
             background: Colors.ink-text;
             opacity: root.strength;
@@ -255,8 +279,19 @@ export component Segments inherits Press {
     callback picked(index: int);
     // Every choice is this wide, or as wide as the row lets it be.
     in property <length> each: Tokens.settings-segment-width;
-    private property <length> inset: Tokens.settings-segment-inset;
-    private property <length> step: (root.width - 2 * root.inset) / max(root.choices.length, 1);
+    // Every choice has the same whole number of screen pixels, and the first and the last end just as
+    // far from the groove's ends. When that doesn't come out even, neighbors share a pixel.
+    private property <length> inset: track.whole(Tokens.settings-segment-inset);
+    private property <length> room: track.wide - 2 * root.inset;
+    private property <length> step: ceil(root.room / 1phx / max(root.choices.length, 1) - 0.01) * 1phx;
+    private property <float> place: root.current;
+    animate place {
+        duration: Theme.slide;
+        easing: Tokens.motion-glide;
+    }
+    pure function at(index: float) -> length {
+        return track.left + root.inset + track.whole(index * (root.room - root.step) / max(root.choices.length - 1, 1));
+    }
     width: root.choices.length * root.each + 2 * root.inset;
     height: Tokens.settings-segment-height;
     horizontal-stretch: 0;
@@ -271,7 +306,7 @@ export component Segments inherits Press {
         }
     }
     clicked => {
-        root.pick(clamp(floor((root.mouse-x - root.inset) / root.step), 0, root.choices.length - 1));
+        root.pick(clamp(floor((root.mouse-x - root.inset) * root.choices.length / root.room), 0, root.choices.length - 1));
     }
     key(event) => {
         if event.text == Key.LeftArrow {
@@ -289,29 +324,22 @@ export component Segments inherits Press {
         height: 100%;
         shown: root.focused;
     }
-    Groove {
+    track := Groove {
         width: 100%;
         height: 100%;
     }
-    slab := Rectangle {
-        x: root.inset + root.current * root.step;
-        y: root.inset;
+    Slab {
+        x: root.at(root.place);
+        y: track.top + root.inset;
         width: root.step;
-        height: root.height - 2 * root.inset;
-        border-radius: self.height / 2;
-        background: @linear-gradient(150deg, Colors.segment-start 0%, Colors.segment-end 100%);
-        animate x {
-            duration: Theme.slide;
-            easing: Tokens.motion-glide;
-        }
-        Edge {
-            width: 100%;
-            height: 100%;
-        }
+        height: track.high - 2 * root.inset;
+        face: @linear-gradient(150deg, Colors.segment-start 0%, Colors.segment-end 100%);
     }
     for choice[i] in root.choices: Rectangle {
-        x: root.inset + i * root.step;
+        x: root.at(i);
+        y: track.top;
         width: root.step;
+        height: track.high;
         private property <bool> over: root.hovered && root.mouse-x >= self.x && root.mouse-x < self.x + self.width;
         accessible-role: AccessibleRole.radio-button;
         accessible-label: choice.text != "" ? choice.text : choice.name;
