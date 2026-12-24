@@ -481,7 +481,10 @@ impl Panel {
         pill.frame_pending = false;
         pill.dirty |= pill.moving;
         if let Some(asked) = pill.on_its_way.take() {
-            log::debug!("niri showed the banner {:.1?} after the key", asked.elapsed());
+            log::debug!(
+                "niri showed the banner {:.1?} after the key",
+                asked.elapsed()
+            );
             // Its time counts from here: the first picture can take a while.
             self.stay();
         }
