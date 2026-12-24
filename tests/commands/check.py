@@ -250,6 +250,12 @@ def sleeps():
     return int(root("journalctl -b -u systemd-logind -o cat --no-pager | grep -c \"^Operation 'suspend' finished\"").stdout)
 
 
+def goes_on(process):
+    """Still there, and with nothing more to say."""
+    more = select.select([process.stdout], [], [], 0)[0]
+    return process.poll() is None and not more
+
+
 @contextlib.contextmanager
 def falling_asleep(start):
     """From the moment logind has said that the computer goes to sleep, until it has woken up
@@ -311,7 +317,7 @@ def lid():
             charger(True)
             wait_for("  the charger is back too early", lambda: not on_battery())
             time.sleep(1)
-            check("  stimulant goes on", process.poll() is None, process.poll() is not None and process.stdout.read())
+            check("  stimulant goes on", goes_on(process), process.poll() is not None and process.stdout.read())
         wait_for("  and holds again", lambda: holds() == held)
         slept = sleeps()
         time.sleep(8)
@@ -324,22 +330,39 @@ def lid():
     with running("exec stimulant -s") as process:
         check("stimulant -s waits for the charger", process.stdout.readline() == "Awake once charging\n")
         with falling_asleep(switch.close):
-            check("  stimulant goes on", process.poll() is None)
+            check("  stimulant goes on", goes_on(process))
         switch.open()
         time.sleep(1)
-        check("  and still holds nothing", process.poll() is None and not holds(), holds())
+        check("  and still holds nothing", goes_on(process) and not holds(), holds())
+        with falling_asleep(switch.close):
+            charger(True)
+            wait_for("  the charger comes while it falls asleep", lambda: not on_battery())
+            time.sleep(1)
+            check("  stimulant goes on", goes_on(process) and not holds(), process.poll() is not None and process.stdout.read())
+        wait_for("  and holds after it", lambda: holds() == held)
+        slept = sleeps()
+        time.sleep(8)
+        check("  so it stays awake, the lid still closed", logind_says("LidClosed") and sleeps() == slept and not going_to_sleep())
+        switch.open()
+        wait_for("  the lid is open", lambda: not logind_says("LidClosed"))
+        charger(False)
+        wait_for("  without the charger it lets go", lambda: not holds())
         # One that can't be asked says nothing about the charger.
         (POWER / "broken").touch()
         root("systemctl stop upower")
         time.sleep(1)
         check("UPower doesn't answer", root("busctl call org.freedesktop.UPower /org/freedesktop/UPower "
                                             "org.freedesktop.UPower GetCriticalAction").returncode != 0)
-        check("without an answer about the charger it goes on", process.poll() is None and not holds(), holds())
+        check("without an answer about the charger it goes on", goes_on(process) and not holds(), holds())
         with falling_asleep(switch.close):
-            check("  stimulant goes on", process.poll() is None)
+            # As if something had changed, which can't be asked then.
+            asked = root("busctl emit /org/freedesktop/UPower org.freedesktop.DBus.Properties PropertiesChanged 'sa{sv}as' "
+                         "org.freedesktop.UPower 0 0")
+            time.sleep(1)
+            check("  stimulant goes on", asked.returncode == 0 and goes_on(process), asked)
         switch.open()
         time.sleep(1)
-        check("  and still holds nothing", process.poll() is None and not holds(), holds())
+        check("  and still holds nothing", goes_on(process) and not holds(), holds())
         result = user("timeout 5 stimulant -s")
         check("  a new one says what is wrong", result.returncode == 1 and "charg" in result.stderr, result)
         charger(True)
@@ -354,7 +377,9 @@ def lid():
             with falling_asleep(lambda: root("systemctl suspend --no-block")):
                 process = stack.enter_context(running(f"exec stimulant {flags}"))
                 time.sleep(1)
-                check(f"stimulant {flags or 'alone'} started just then goes on", process.poll() is None and holds() == now, holds())
+                said = process.stdout.readline()
+                check(f"stimulant {flags or 'alone'} started just then goes on", said == "Awake\n" and goes_on(process)
+                      and holds() == now, f"{said} {holds()}")
             wait_for(f"  and holds {', '.join(sorted(after))}", lambda: holds() == after)
         wait_for("  and lets go at the end", lambda: not holds())
 
