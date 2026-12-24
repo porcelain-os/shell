@@ -79,7 +79,7 @@ fn turn_on() -> anyhow::Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
-        system::output("systemctl", &["start", SERVICE])?;
+        system::output("systemctl", &["--no-ask-password", "start", SERVICE])?;
     }
     status()
 }

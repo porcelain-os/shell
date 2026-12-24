@@ -68,7 +68,7 @@ fn follow() -> anyhow::Result<ExitCode> {
     let watcher = Watcher::of(Path::new(DIR)).with_context(|| format!("can't watch {DIR}"))?;
     // Comes back when the update is done. One that is running already is simply followed.
     let service = Command::new("systemctl")
-        .args(["start", SERVICE])
+        .args(["--no-ask-password", "start", SERVICE])
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()

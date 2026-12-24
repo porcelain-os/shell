@@ -30,10 +30,8 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
 }
 
 fn desktop() -> anyhow::Result<ExitCode> {
-    let user = |args: &[&str]| system::output("systemctl", &[&["--user"], args].concat());
-    // One that crashed too often isn't started again until this.
-    let _ = user(&["reset-failed", SHELL]);
-    user(&["restart", SHELL])?;
+    forgive();
+    system::output("systemctl", &["--user", "restart", SHELL])?;
 
     let old = system::running(DAEMON);
     for pid in &old {
@@ -61,10 +59,17 @@ fn desktop() -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// systemd gives up on a program that stopped too often. That includes each time niri went away
+/// under it.
+fn forgive() {
+    let _ = system::output("systemctl", &["--user", "reset-failed", SHELL]);
+}
+
 fn everything() -> anyhow::Result<ExitCode> {
     if !ui::ask("Close all apps and restart the desktop?")? {
         return Ok(ExitCode::FAILURE);
     }
+    forgive();
     // This Terminal goes too, so nobody waits for the end.
     system::output(
         "systemctl",

@@ -274,13 +274,15 @@ def ereset():
     check("  the bar and the dock are there", {"porcelain-bar", "porcelain-dock"} <= layers(), layers())
     check("  niri and the app stay", pids("niri") >= before["niri"] and window("foot"))
     # One that crashed so often that systemd gave up.
-    for _ in range(8):
+    def gave_up():
         user("systemctl --user kill --signal=KILL porcelain-shell.service")
-        time.sleep(0.6)
-    if "failed" in user("systemctl --user is-failed porcelain-shell.service").stdout:
-        ok("the shell crashed for good")
-        result = user("ereset")
-        check("  and ereset brings it back", result.returncode == 0 and "porcelain-bar" in layers(), result)
+        return "start-limit-hit" in user("systemctl --user show -P Result porcelain-shell.service").stdout
+    wait_for("the shell crashes until systemd gives up", gave_up, 30)
+    result = user("ereset")
+    check("  and ereset brings it back", result.returncode == 0 and "porcelain-bar" in layers(), result)
+    for _ in range(4):
+        user("systemctl --user kill --signal=KILL porcelain-shell.service")
+        time.sleep(1.5)
     shown, code = typed("ereset all", [("[y/N]", "\n")])
     check("ereset all asks, and takes no for an answer", code == 1 and window("foot"), shown)
 
@@ -383,12 +385,10 @@ def captures():
 
 
 def nodes(kind):
-    """PipeWire's sources or sinks that are real devices."""
-    said = user("pw-dump", timeout=10).stdout
-    with contextlib.suppress(json.JSONDecodeError):
-        found = [(entry.get("info") or {}).get("props") or {} for entry in json.loads(said)]
-        return {props.get("node.name") for props in found if props.get("media.class") == kind}
-    return set()
+    """The sound server's "Sinks" (speakers) or "Sources" (microphones)."""
+    said = user("wpctl status --name", timeout=10).stdout
+    part = re.search(rf"{kind}:\n(.*?)\n[^\n\w]*\n", said.partition("Audio")[2], re.S)
+    return set(re.findall(r"\d+\. (\S+)", part[1])) - {"auto_null"} if part else set()
 
 
 def turn_off_lockdown():
@@ -416,8 +416,12 @@ def lockdown():
     print(f"    radios: {root('cat /sys/class/rfkill/*/name').stdout.split()}")
     server = bool(root("rpm -q pipewire").returncode == 0)
     if server:
-        wait_for("sound works before", lambda: nodes("Audio/Sink"), 20)
-        sinks, sources = nodes("Audio/Sink"), nodes("Audio/Source")
+        try:
+            wait_for("sound works before", lambda: nodes("Sinks") and nodes("Sources"), 20)
+        except Wrong:
+            print(user("wpctl status --name").stdout)
+            raise
+        sinks, sources = nodes("Sinks"), nodes("Sources")
         print(f"    sinks {sinks}, sources {sources}")
     check("online before", online(10))
 
@@ -450,8 +454,8 @@ def lockdown():
         check("  the program that recorded is cut off", recorder.wait(5) != 0)
     check("  every radio is off", "0" not in root("cat /sys/class/rfkill/*/soft").stdout.split())
     if server:
-        wait_for("  the speakers still work", lambda: nodes("Audio/Sink") >= sinks, 20)
-        check("  the sound server has no microphone", not nodes("Audio/Source"), nodes("Audio/Source"))
+        wait_for("  the speakers still work", lambda: nodes("Sinks") >= sinks, 20)
+        check("  the sound server has no microphone", not nodes("Sources"), nodes("Sources"))
 
     # What someone at the computer could try.
     user("nmcli networking on; nmcli radio wifi on; systemctl --no-ask-password stop porcelain-lockdown.service")
@@ -483,7 +487,7 @@ def lockdown():
           "/run/polkit-1/rules.d /var/lib/porcelain | grep lockdown; systemctl list-unit-files --state=masked-runtime --no-legend").stdout.strip())
     if server:
         wait_for("  the microphone and speakers are back",
-                 lambda: nodes("Audio/Source") >= sources and nodes("Audio/Sink") >= sinks, 20)
+                 lambda: nodes("Sources") >= sources and nodes("Sinks") >= sinks, 20)
     if vhci:
         # What was off before stays off.
         root("rfkill block bluetooth")
@@ -546,6 +550,7 @@ def update():
     start = time.monotonic()
     shown, code = typed("update", [], timeout=600)
     check(f"update, {time.monotonic() - start:.0f} s", code == 0 and "is ready, restart to use it" in shown, shown[-800:])
+    check("  only its own words", "Failed" not in shown, shown[-800:])
     check("  shows how far it is", "%" in shown and " of " in shown, shown[-800:])
     check("  nothing changes before the restart", version() == old)
     check("update again says the same", "is ready, restart to use it" in user("update", timeout=120).stdout)
@@ -578,12 +583,12 @@ def unupdated():
 
 
 def update_offline():
-    root("ip route save default > /tmp/route; ip route del default")
+    root("nmcli networking off")
     try:
         result = user("update", timeout=120)
         check("update without a network says so", result.returncode == 1 and result.stderr == "update: no internet connection\n", result)
     finally:
-        root("ip route restore < /tmp/route")
+        root("nmcli networking on; nm-online -q")
 
 
 PARTS = {name.rstrip("_").replace("_", "-"): part for name, part in list(globals().items())
