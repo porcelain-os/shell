@@ -1,4 +1,4 @@
-//! What the About page says about the OS and the computer. Anything unknown is left out.
+//! What Settings and the Terminal say about the OS and the computer. Anything unknown is left out.
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
