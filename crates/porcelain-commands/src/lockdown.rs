@@ -615,8 +615,27 @@ fn devices_on() -> anyhow::Result<()> {
         let subsystems = ["--subsystem-match=video4linux", "--subsystem-match=sound"];
         let trigger = [&["trigger", "--action=change", "--settle"], &subsystems[..]].concat();
         system::output("udevadm", &trigger)?;
+        restart_sound();
     }
     Ok(())
+}
+
+/// A sound server that started without the microphones wouldn't look for them again. systemd
+/// starts it anew.
+fn restart_sound() {
+    let made = |path: &str| fs::metadata(path).and_then(|meta| meta.modified());
+    let Ok(since) = made(lockdown::FILE) else {
+        return;
+    };
+    for pid in system::processes() {
+        let started_since = made(&format!("/proc/{pid}")).is_ok_and(|started| started >= since);
+        if started_since
+            && system::program(pid).is_some_and(|program| program == "pipewire")
+            && let Some(pid) = Pid::from_raw(pid)
+        {
+            let _ = kill_process(pid, Signal::KILL);
+        }
+    }
 }
 
 /// Lets udev set the rights of the radios' file again.

@@ -394,6 +394,27 @@ def nodes(kind):
     return set(re.findall(r"\d+\. (\S+)", part[1])) - {"auto_null"} if part else set()
 
 
+RECORD = """
+import ctypes
+pulse = ctypes.CDLL("libpulse-simple.so.0")
+class Spec(ctypes.Structure):
+    _fields_ = [("format", ctypes.c_int), ("rate", ctypes.c_uint32), ("channels", ctypes.c_uint8)]
+pulse.pa_simple_new.restype = ctypes.c_void_p
+pulse.pa_simple_new.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p,
+                                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+pulse.pa_simple_read.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
+stream = pulse.pa_simple_new(None, b"test", 2, None, b"test", ctypes.byref(Spec(3, 48000, 1)), None, None, None)
+sound = ctypes.create_string_buffer(48000)
+print("recorded" if stream and pulse.pa_simple_read(stream, sound, 48000, None) == 0 else "nothing")
+"""
+
+
+def records_sound():
+    """Asks the sound server for half a second from the microphone, as an app does."""
+    Path(f"/home/{USER}/record.py").write_text(RECORD)
+    return user("timeout 5 python3 record.py").stdout == "recorded\n"
+
+
 def turn_off_lockdown():
     answers = [("Password: ", f"{PASSWORD}\n")] if PASSWORD else []
     user("sudo -k")
@@ -426,6 +447,7 @@ def lockdown():
             raise
         sinks, sources = nodes("Sinks"), nodes("Sources")
         print(f"    sinks {sinks}, sources {sources}")
+        check("the microphone records", records_sound())
     check("online before", online(10))
 
     # One connection that is open, and one program that records.
@@ -458,7 +480,11 @@ def lockdown():
     check("  every radio is off", "0" not in root("cat /sys/class/rfkill/*/soft").stdout.split())
     if server:
         wait_for("  the speakers still work", lambda: nodes("Sinks") >= sinks, 20)
-        check("  the sound server has no microphone", not nodes("Sources"), nodes("Sources"))
+        check("  an app gets nothing from the microphone", not records_sound())
+        user("systemctl --user restart pipewire.service")
+        time.sleep(3)
+        print(f"    a sound server started now has sinks {nodes('Sinks')}, sources {nodes('Sources')}")
+        check("  nor from a new sound server", not records_sound())
 
     # What someone at the computer could try.
     user("nmcli networking on; nmcli radio wifi on; systemctl --no-ask-password stop porcelain-lockdown.service")
@@ -491,6 +517,7 @@ def lockdown():
     if server:
         wait_for("  the microphone and speakers are back",
                  lambda: nodes("Sources") >= sources and nodes("Sinks") >= sinks, 20)
+        check("  and it records again", records_sound())
     if vhci:
         # What was off before stays off.
         root("rfkill block bluetooth")
