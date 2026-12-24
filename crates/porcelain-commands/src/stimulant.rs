@@ -4,9 +4,11 @@
 //! while the screen may turn off, "idle" keeps the screen on too. They end with the process,
 //! however it ends.
 
+use std::cell::Cell;
 use std::os::fd::{AsFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::{Command, ExitCode};
+use std::rc::Rc;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
@@ -14,7 +16,7 @@ use chrono::Local;
 use dbus::arg::PropMap;
 use dbus::blocking::LocalConnection;
 use dbus::blocking::stdintf::org_freedesktop_dbus::Properties as _;
-use dbus::channel::{BusType, Channel};
+use dbus::channel::{BusType, Channel, MatchingReceiver as _};
 use dbus::message::MatchRule;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
@@ -32,6 +34,11 @@ use crate::{time, ui};
 const USAGE: &str =
     "usage: stimulant [-dimsu] [-t seconds] [-w pid] [2h | until 18:00 | command ...]";
 
+const LOGIND: &str = "org.freedesktop.login1";
+const LOGIND_PATH: &str = "/org/freedesktop/login1";
+const MANAGER: &str = "org.freedesktop.login1.Manager";
+/// logind's answer while the computer goes to sleep.
+const SLEEPING: &str = "org.freedesktop.login1.OperationInProgress";
 const UPOWER: &str = "org.freedesktop.UPower";
 const UPOWER_PATH: &str = "/org/freedesktop/UPower";
 const TIMEOUT: Duration = Duration::from_secs(5); // not a design value
@@ -218,12 +225,16 @@ fn set(timer: &OwnedFd, flags: TimerfdTimerFlags, seconds: i64) -> anyhow::Resul
 /// logind's locks. Closing one lets go of it.
 struct Locks {
     bus: LocalConnection,
+    /// Something happened that can change which locks are due.
+    changed: Rc<Cell<bool>>,
     /// As long as the process runs.
     always: String,
     /// Only while charging: the computer in a bag must be able to sleep.
     charging: bool,
-    held: Vec<dbus::arg::OwnedFd>,
-    held_charging: Vec<dbus::arg::OwnedFd>,
+    /// UPower's last answer.
+    on_battery: bool,
+    held: Option<dbus::arg::OwnedFd>,
+    held_charging: Option<dbus::arg::OwnedFd>,
 }
 
 impl Locks {
@@ -232,14 +243,31 @@ impl Locks {
         // So that it tells which descriptor to wait on.
         channel.set_watch_enabled(true);
         let bus = LocalConnection::from(channel);
+        let changed = Rc::new(Cell::new(true));
+        let note = |changed: &Rc<Cell<bool>>, it_does: bool| {
+            changed.set(changed.get() || it_does);
+            true
+        };
+        // Awake again: what was refused before is possible now.
+        let sleep = MatchRule::new_signal(MANAGER, "PrepareForSleep").with_path(LOGIND_PATH);
+        let it = changed.clone();
+        bus.add_match(sleep, move |(starts,): (bool,), _, _| note(&it, !starts))?;
         if options.system {
-            let changed =
+            let power =
                 MatchRule::new_signal("org.freedesktop.DBus.Properties", "PropertiesChanged");
-            // Any change is a reason to look again.
+            let it = changed.clone();
             bus.add_match(
-                changed.with_path(UPOWER_PATH),
-                |_: (String, PropMap, Vec<String>), _, _| true,
+                power.with_path(UPOWER_PATH),
+                move |_: (String, PropMap, Vec<String>), _, _| note(&it, true),
             )?;
+            // A new UPower says nothing about what changed while there was none. Only its own
+            // coming and going may wake us, which MatchRule can't tell the bus.
+            let it = changed.clone();
+            let owner = MatchRule::new_signal("org.freedesktop.DBus", "NameOwnerChanged");
+            bus.start_receive(owner, Box::new(move |_, _| note(&it, true)));
+            bus.add_match_no_cb(&format!(
+                "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{UPOWER}'"
+            ))?;
         }
         let mut always = Vec::new();
         if options.display || options.active {
@@ -248,55 +276,69 @@ impl Locks {
         if options.idle {
             always.push("sleep");
         }
-        Ok(Self {
+        let mut locks = Self {
             bus,
+            changed,
             always: always.join(":"),
             charging: options.system,
-            held: Vec::new(),
-            held_charging: Vec::new(),
-        })
+            on_battery: false,
+            held: None,
+            held_charging: None,
+        };
+        if locks.charging {
+            locks.on_battery = locks
+                .ask_on_battery()
+                .context("can't tell whether the computer is charging")?;
+        }
+        Ok(locks)
     }
 
     /// Takes the locks that are due, and lets go of the others.
     fn update(&mut self) -> anyhow::Result<()> {
-        if self.held.is_empty() && !self.always.is_empty() {
-            self.held.push(self.lock(&self.always)?);
-        }
-        if !self.charging {
-            return Ok(());
-        }
-        // Without UPower, or without a battery, a computer is always on the charger.
-        let on_battery = self
-            .bus
-            .with_proxy(UPOWER, UPOWER_PATH, TIMEOUT)
-            .get(UPOWER, "OnBattery")
-            .unwrap_or(false);
-        if on_battery {
-            self.held_charging.clear();
-        } else if self.held_charging.is_empty() {
-            self.held_charging
-                .push(self.lock("sleep:handle-lid-switch")?);
+        // What changes during one of these calls is looked at after it.
+        while self.changed.replace(false) {
+            if self.held.is_none() && !self.always.is_empty() {
+                self.held = self.lock(&self.always)?;
+            }
+            if !self.charging {
+                continue;
+            }
+            // No answer is no news: what was true before still counts.
+            self.on_battery = self.ask_on_battery().unwrap_or(self.on_battery);
+            if self.on_battery {
+                self.held_charging = None;
+            } else if self.held_charging.is_none() {
+                self.held_charging = self.lock("sleep:handle-lid-switch")?;
+            }
         }
         Ok(())
     }
 
-    /// Whether nothing is held until the charger comes.
-    fn waiting(&self) -> bool {
-        self.held.is_empty() && self.held_charging.is_empty()
+    /// Never on a computer without a battery.
+    fn ask_on_battery(&self) -> Result<bool, dbus::Error> {
+        self.bus
+            .with_proxy(UPOWER, UPOWER_PATH, TIMEOUT)
+            .get(UPOWER, "OnBattery")
     }
 
-    fn lock(&self, what: &str) -> anyhow::Result<dbus::arg::OwnedFd> {
-        let logind =
-            self.bus
-                .with_proxy("org.freedesktop.login1", "/org/freedesktop/login1", TIMEOUT);
-        let (lock,): (dbus::arg::OwnedFd,) = logind
-            .method_call(
-                "org.freedesktop.login1.Manager",
-                "Inhibit",
-                (what, "stimulant", "Keeping the computer awake", "block"),
-            )
-            .context("can't keep the computer awake")?;
-        Ok(lock)
+    /// Whether nothing is due until the charger comes.
+    fn waiting(&self) -> bool {
+        self.always.is_empty() && self.charging && self.on_battery
+    }
+
+    /// None while the computer goes to sleep. It's asked again when it has woken up.
+    fn lock(&self, what: &str) -> anyhow::Result<Option<dbus::arg::OwnedFd>> {
+        let logind = self.bus.with_proxy(LOGIND, LOGIND_PATH, TIMEOUT);
+        let answer: Result<(dbus::arg::OwnedFd,), dbus::Error> = logind.method_call(
+            MANAGER,
+            "Inhibit",
+            (what, "stimulant", "Keeping the computer awake", "block"),
+        );
+        match answer {
+            Ok((lock,)) => Ok(Some(lock)),
+            Err(err) if err.name() == Some(SLEEPING) => Ok(None),
+            Err(err) => Err(err).context("can't keep the computer awake"),
+        }
     }
 
     /// Sleeps until one of these is readable.

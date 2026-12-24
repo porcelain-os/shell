@@ -9,6 +9,7 @@ Each part prints "ok" lines; the first thing that is wrong ends it.
 
 import argparse
 import contextlib
+import fcntl
 import json
 import os
 import pty
@@ -16,6 +17,7 @@ import re
 import select
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -200,6 +202,166 @@ def stimulant():
         check("stimulant -d doesn't turn it on", not any(screens_on().values()))
         user("stimulant -u true")
         wait_for("stimulant -u turns it on", lambda: all(screens_on().values()), 5)
+
+
+class Lid:
+    """The switch of a laptop's lid."""
+
+    def __init__(self):
+        root("modprobe uinput")
+        self.device = os.open("/dev/uinput", os.O_WRONLY)
+        for request, value in [(0x40045564, 5), (0x4004556D, 0)]:  # UI_SET_EVBIT EV_SW, UI_SET_SWBIT SW_LID
+            fcntl.ioctl(self.device, request, value)
+        fcntl.ioctl(self.device, 0x405C5503, struct.pack("4H80sI", 0x19, 1, 1, 1, b"Test Lid", 0))  # UI_DEV_SETUP
+        fcntl.ioctl(self.device, 0x5501)  # UI_DEV_CREATE
+        root("udevadm settle")
+        time.sleep(1)
+
+    def close(self, closed=True):
+        for event in [(5, 0, int(closed)), (0, 0, 0)]:
+            os.write(self.device, struct.pack("llHHi", 0, 0, *event))
+
+    def open(self):
+        self.close(False)
+
+
+POWER = Path("/var/lib/power-test")
+
+
+def charger(plugged):
+    (POWER / "charger").write_text(str(int(plugged)))
+
+
+def on_battery():
+    return "true" in root("busctl get-property org.freedesktop.UPower /org/freedesktop/UPower org.freedesktop.UPower OnBattery").stdout
+
+
+def logind_says(what):
+    return "true" in root("busctl get-property org.freedesktop.login1 /org/freedesktop/login1 "
+                          f"org.freedesktop.login1.Manager {what}").stdout
+
+
+def going_to_sleep():
+    return logind_says("PreparingForSleep")
+
+
+def sleeps():
+    """How often the computer has slept."""
+    return int(root("journalctl -b -u systemd-logind -o cat --no-pager | grep -c \"^Operation 'suspend' finished\"").stdout)
+
+
+@contextlib.contextmanager
+def falling_asleep(start):
+    """From the moment logind has said that the computer goes to sleep, until it has woken up
+    again. Something that isn't ready to sleep yet makes that moment long enough to look at."""
+    before = sleeps()
+    line = ["systemd-inhibit", "--what=sleep", "--mode=delay", "--who=test", "sleep", "60"]
+    busy = subprocess.Popen(line, stdout=subprocess.DEVNULL, start_new_session=True)
+    try:
+        time.sleep(0.5)
+        start()
+        wait_for("  the computer goes to sleep", going_to_sleep, 20)
+        refused = root("systemd-inhibit --what=sleep true")
+        check("  and refuses locks now", "already running" in refused.stderr, refused)
+        yield
+        check("  still on the way to sleep", going_to_sleep())
+    finally:
+        os.killpg(busy.pid, signal.SIGKILL)
+        busy.wait()
+    wait_for("  it wakes up", lambda: not going_to_sleep(), 30)
+    time.sleep(0.3)
+    check("  it slept once", sleeps() == before + 1, sleeps() - before)
+
+
+def lid():
+    """stimulant when the lid closes, and when the charger comes and goes, with real sleep."""
+    here = Path(__file__).parent
+    POWER.mkdir(exist_ok=True)
+    charger(True)
+    (POWER / "broken").unlink(missing_ok=True)
+    root(f"cp {here}/power.py /usr/libexec/upowerd {POWER}")
+    Path("/run/systemd/system/upower.service").write_text(
+        "[Unit]\nStartLimitIntervalSec=0\n[Service]\nType=dbus\nBusName=org.freedesktop.UPower\n"
+        f"ExecStartPre=/usr/bin/test ! -e {POWER}/broken\n"
+        f"ExecStart=/usr/bin/umockdev-wrapper /usr/bin/python3 {POWER}/power.py {POWER}/upowerd\n")
+    # From when it goes to sleep, the lid counts for nothing for a while, half a minute if we
+    # don't say otherwise. That must be longer than the sleep.
+    Path("/run/systemd/logind.conf.d").mkdir(parents=True, exist_ok=True)
+    Path("/run/systemd/logind.conf.d/test.conf").write_text("[Login]\nHoldoffTimeoutSec=8s\n")
+    started = root("systemctl daemon-reload && systemctl restart upower && systemctl reload systemd-logind")
+    check("a computer with a battery", started.returncode == 0 and not on_battery(), started)
+    if not BARE:
+        # The kernel's own test of sleep: every program is frozen for 5 seconds.
+        Path("/sys/power/pm_test").write_text("freezer")
+    switch = Lid()
+    before, held = locks(), {"sleep", "handle-lid-switch"}
+    holds = lambda: locks() - before
+
+    with running("exec stimulant -s") as process:
+        wait_for("stimulant -s on the charger holds", lambda: holds() == held)
+        check("  and says so", process.stdout.readline() == "Awake\n")
+        slept = sleeps()
+        switch.close()
+        wait_for("  the lid is closed", lambda: logind_says("LidClosed"))
+        time.sleep(4)
+        check("  with the lid closed the computer stays awake", sleeps() == slept and not going_to_sleep())
+        check("  and stimulant holds on", process.poll() is None and holds() == held)
+        with falling_asleep(lambda: charger(False)):
+            check("  without the charger it lets go", not on_battery() or not holds(), holds())
+            charger(True)
+            wait_for("  the charger is back too early", lambda: not on_battery())
+            time.sleep(1)
+            check("  stimulant goes on", process.poll() is None, process.poll() is not None and process.stdout.read())
+        wait_for("  and holds again", lambda: holds() == held)
+        slept = sleeps()
+        time.sleep(8)
+        check("  so it stays awake, the lid still closed", logind_says("LidClosed") and sleeps() == slept and not going_to_sleep())
+        switch.open()
+    wait_for("  and lets go at the end", lambda: not holds())
+
+    charger(False)
+    wait_for("on battery", on_battery)
+    with running("exec stimulant -s") as process:
+        check("stimulant -s waits for the charger", process.stdout.readline() == "Awake once charging\n")
+        with falling_asleep(switch.close):
+            check("  stimulant goes on", process.poll() is None)
+        switch.open()
+        time.sleep(1)
+        check("  and still holds nothing", process.poll() is None and not holds(), holds())
+        # One that can't be asked says nothing about the charger.
+        (POWER / "broken").touch()
+        root("systemctl stop upower")
+        time.sleep(1)
+        check("UPower doesn't answer", root("busctl call org.freedesktop.UPower /org/freedesktop/UPower "
+                                            "org.freedesktop.UPower GetCriticalAction").returncode != 0)
+        check("without an answer about the charger it goes on", process.poll() is None and not holds(), holds())
+        with falling_asleep(switch.close):
+            check("  stimulant goes on", process.poll() is None)
+        switch.open()
+        time.sleep(1)
+        check("  and still holds nothing", process.poll() is None and not holds(), holds())
+        result = user("timeout 5 stimulant -s")
+        check("  a new one says what is wrong", result.returncode == 1 and "charg" in result.stderr, result)
+        charger(True)
+        (POWER / "broken").unlink()
+        root("systemctl start upower")
+        wait_for("  with an answer again it holds", lambda: holds() == held)
+    wait_for("  and lets go at the end", lambda: not holds())
+
+    for flags, now, after in [("", set(), {"sleep"}), ("-i", set(), {"sleep"}), ("-d", {"idle"}, {"idle"}),
+                              ("-di", set(), {"idle", "sleep"}), ("-s", set(), held)]:
+        with contextlib.ExitStack() as stack:
+            with falling_asleep(lambda: root("systemctl suspend --no-block")):
+                process = stack.enter_context(running(f"exec stimulant {flags}"))
+                time.sleep(1)
+                check(f"stimulant {flags or 'alone'} started just then goes on", process.poll() is None and holds() == now, holds())
+            wait_for(f"  and holds {', '.join(sorted(after))}", lambda: holds() == after)
+        wait_for("  and lets go at the end", lambda: not holds())
+
+    if not BARE:
+        Path("/sys/power/pm_test").write_text("none")
+    root("rm /run/systemd/system/upower.service /run/systemd/logind.conf.d/test.conf; systemctl daemon-reload; "
+         "systemctl restart upower; systemctl reload systemd-logind")
 
 
 def windows():
@@ -624,7 +786,7 @@ def update_offline():
 
 
 PARTS = {name.rstrip("_").replace("_", "-"): part for name, part in list(globals().items())
-         if name in ("about", "stimulant", "open_", "ereset", "ereset_all", "speed", "packets", "lockdown",
+         if name in ("about", "stimulant", "lid", "open_", "ereset", "ereset_all", "speed", "packets", "lockdown",
                      "lockdown_before_restart", "lockdown_after_restart", "brew", "brew_after_update",
                      "update", "updated", "unupdated", "update_offline")}
 

@@ -34,7 +34,8 @@ def main():
         # The first account is an administrator's, as the installer makes it.
         vm.run(f"useradd --create-home --uid 1000 --groups wheel {USER} && echo {USER}:{password} | chpasswd\n"
                f"install -m 600 /dev/null /root/password && echo {password} > /root/password")
-        put(vm, Path(__file__).with_name("check.py"), "/root/check.py")
+        for name in ("check.py", "power.py"):
+            put(vm, Path(__file__).with_name(name), f"/root/{name}")
         right = {"desktop": desktop, "update": update}[options.what](vm, password)
     finally:
         try:
@@ -96,6 +97,7 @@ def desktop(vm, password):
     log_in(vm, password)
     # All of them, also when one is wrong: a run takes long.
     right = [check(vm, "about", "stimulant", "speed", "packets", "open", "ereset", "lockdown"),
+             check(vm, "lid"),
              check(vm, "ereset-all"),
              check(vm, "lockdown-before-restart")]
     restart(vm)

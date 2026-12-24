@@ -19,12 +19,13 @@ CONF
 cp "$work/registry.conf" /etc/containers/registries.conf.d/commands-test.conf
 
 podman run -d --name registry --net=host docker.io/library/registry:2 > /dev/null
-# git comes with the image from the version that has the commands.
+# git comes with the image from the version that has the commands. The other two are for a battery
+# that isn't there (power.py).
 cat > "$work/Containerfile" <<CONF
 FROM $base
 COPY registry.conf /etc/containers/registries.conf.d/commands-test.conf
 COPY shell.rpm /tmp/shell.rpm
-RUN dnf5 -y install --setopt=install_weak_deps=False git-core /tmp/shell.rpm && dnf5 clean all && rm /tmp/shell.rpm
+RUN dnf5 -y install --setopt=install_weak_deps=False git-core umockdev python3-gobject-base /tmp/shell.rpm && dnf5 clean all && rm /tmp/shell.rpm
 CONF
 podman build -t localhost:5000/porcelain:old "$work"
 cat > "$work/Containerfile" <<'CONF'
