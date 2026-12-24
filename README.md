@@ -144,6 +144,8 @@ all of them side by side and the new one filled.
 
 <img src="docs/banner-light.png" width="49%" alt="Keyboard language, light"> <img src="docs/banner-dark.png" width="49%" alt="Volume, dark">
 
+- Every press shows it, also when nothing changes, as at full volume: otherwise it isn't clear
+  whether the key works.
 - It shows for keys only. A change in a menu, in Settings or by an app doesn't show it.
 - Pressing again changes the banner that is there, and it stays 1.2 s from the last press.
 - It sits 96 px above the screen's edge, whether the dock is there or not, and 24 px over a
@@ -152,7 +154,7 @@ all of them side by side and the new one filled.
 
 The volume, microphone and brightness keys come from niri (`shell-key`, a Porcelain addition),
 over a connection of their own. The shell makes the change itself, so a held key loses no steps
-and the banner shows also when it's already at 100%. Each bind has a command too, which niri runs
+and the shell knows of every press. Each bind has a command too, which niri runs
 while no shell is listening, so the keys work without it:
 
 ```kdl
@@ -337,6 +339,8 @@ cargo build --release
 cargo test
 ```
 
+`porcelain/test-wakeups.sh target/release/porcelain-shell` counts the shell's wakeups in a minute at
+rest, next to a network that never stops talking: at most 12.
 `porcelain/test-popups.sh target/release/porcelain-shell` clicks through the menus and search in
 a real niri without a screen (it needs niri, sway and wlrctl), and
 `porcelain/test-settings.sh target/release/porcelain-settings` opens Settings there, clicks, and

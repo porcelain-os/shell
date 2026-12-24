@@ -161,6 +161,51 @@ mod tests {
         }
     }
 
+    /// The user's choice: a banner that stayed away at the end of the line would leave them
+    /// wondering whether the key works.
+    #[test]
+    fn a_key_that_changes_nothing_still_shows_its_banner() {
+        for (name, volume) in [("volume-up", 1.), ("volume-down", 0.)] {
+            let sound = Sound {
+                volume,
+                muted: false,
+            };
+            let mut keys = Keys::default();
+            // Held: a press every 40 ms or so, all from the same value.
+            for _ in 0..5 {
+                let (shown, _) = press(&mut keys, name, sound);
+                assert_eq!(level(shown).1, (volume * 100.) as i32, "{name}, held");
+            }
+            // Pressed again later.
+            keys.rest();
+            let (shown, _) = press(&mut keys, name, sound);
+            assert_eq!(level(shown).1, (volume * 100.) as i32, "{name}, again");
+        }
+
+        let root = std::env::temp_dir().join(format!("ends-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("panel")).unwrap();
+        let write = |name: &str, value: &str| {
+            std::fs::write(root.join("panel").join(name), value).unwrap();
+        };
+        write("type", "raw");
+        write("max_brightness", "1000");
+        // 1% is the lowest: at 0 the screen would be black.
+        for (name, raw, percent) in [("brightness-up", "1000", 100), ("brightness-down", "10", 1)] {
+            write("brightness", raw);
+            let long_ago = Instant::now() - STREAK;
+            let backlight = Backlight::open_in(&root).unwrap();
+            let mut keys = Keys {
+                brightness: Some((backlight, 0.5, long_ago)),
+                ..Keys::default()
+            };
+            for _ in 0..5 {
+                let (shown, _) = press(&mut keys, name, HALF);
+                assert_eq!(level(shown), (Icon::Sun, percent), "{name}");
+            }
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn after_a_pause_it_goes_on_from_the_real_volume() {
         let mut keys = Keys {

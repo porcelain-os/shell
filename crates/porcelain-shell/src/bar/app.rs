@@ -153,6 +153,8 @@ pub struct Panel {
     backlight: Option<(Backlight, Option<RegistrationToken>)>,
     /// Colors crossfading after dark mode or Reduce transparency changes.
     look: LookMotion,
+    /// Follows the Wi-Fi list while a menu that shows it is open.
+    network_details: Option<system::Details>,
     sender: calloop::channel::Sender<Message>,
     sound: sound::Control,
     handle: LoopHandle<'static, Shell>,
@@ -210,6 +212,7 @@ impl Panel {
             menu: None,
             backlight: None,
             sender,
+            network_details: None,
             sound,
             handle,
             hide_timer: None,
@@ -689,7 +692,9 @@ impl Panel {
         let anchor = (left, (right - left).max(1));
 
         if shows_network(kind) {
-            system::want_details(&self.sender, true);
+            self.network_details = system::follow_details(&self.sender)
+                .inspect_err(|err| log::warn!("can't follow the networks: {err}"))
+                .ok();
         }
         let view: Box<dyn PopupView> = if kind == MenuKind::Control {
             self.open_backlight();
@@ -770,9 +775,7 @@ impl Panel {
         if let Some(effect) = menu.effect.take() {
             effect.destroy();
         }
-        if shows_network(menu.view.kind()) {
-            system::want_details(&self.sender, false);
-        }
+        self.network_details = None;
         self.close_backlight();
         // Dropping the popup destroys it and its surface.
         drop(menu);

@@ -1,21 +1,27 @@
 //! Network (NetworkManager) and battery (UPower) over D-Bus.
 //!
 //! Each runs on its own thread that sleeps in libdbus until a signal arrives, re-reads the
-//! state and sends it to the bar only when it changed. Nothing polls. The Wi-Fi network list
-//! is read only while the network menu is open. Commands (Wi-Fi on or off, joining a network)
-//! run on short-lived threads of their own.
+//! state and sends it to the bar only when it changed. Nothing polls. NetworkManager talks all
+//! the time (speed, traffic, the networks around), so the icon's thread asks the bus only for
+//! the signals that can change the icon. The Wi-Fi network list has a thread only while the
+//! network menu is open. Commands (Wi-Fi on or off, joining a network) run on short-lived
+//! threads of their own.
 
 use std::collections::HashMap;
+use std::os::fd::BorrowedFd;
+use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use dbus::arg::{PropMap, RefArg, Variant};
+use dbus::arg::{PropMap, RefArg, Variant, prop_cast};
 use dbus::blocking::Connection;
 use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
+use dbus::channel::{BusType, Channel};
 use dbus::message::{MatchRule, MessageType};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::bar::Message;
 
@@ -87,6 +93,7 @@ const NM_ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const NM_DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const NM_WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const NM_AP: &str = "org.freedesktop.NetworkManager.AccessPoint";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const NM_DEVICE_TYPE_ETHERNET: u32 = 1;
 const NM_DEVICE_TYPE_WIFI: u32 = 2;
 const NM_DEVICE_STATE_ACTIVATED: u32 = 100;
@@ -114,36 +121,19 @@ const WAIT: Duration = Duration::from_secs(24 * 60 * 60); // not a design value
 /// How long joining a network may take before it counts as failed.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(60); // not a design value
 
-/// Whether the network menu is open (then the network thread reads the Wi-Fi list too).
-static DETAILS_WANTED: AtomicBool = AtomicBool::new(false);
-
 pub fn spawn(sender: calloop::channel::Sender<Message>) {
     let network_sender = sender.clone();
     thread::Builder::new()
         .name("network".into())
         .spawn(move || {
             let mut current = None;
-            let mut details = None;
-            let result = follow(NM_RULE, |conn| {
+            let result = follow(icon_signals(), |conn| {
                 let network = read_network(conn);
-                if current != Some(network) {
-                    current = Some(network);
-                    if network_sender.send(Message::Network(network)).is_err() {
-                        return false;
-                    }
+                if current == Some(network) {
+                    return true;
                 }
-                if DETAILS_WANTED.load(Ordering::Relaxed) {
-                    let new = read_details(conn);
-                    if details.as_ref() != Some(&new) {
-                        details = Some(new.clone());
-                        if network_sender.send(Message::NetworkDetails(new)).is_err() {
-                            return false;
-                        }
-                    }
-                } else {
-                    details = None;
-                }
-                true
+                current = Some(network);
+                network_sender.send(Message::Network(network)).is_ok()
             });
             if let Err(err) = result {
                 log::warn!("network status unavailable: {err:#}");
@@ -155,7 +145,7 @@ pub fn spawn(sender: calloop::channel::Sender<Message>) {
         .name("battery".into())
         .spawn(move || {
             let mut current = None;
-            let result = follow(UPOWER_RULE, |conn| {
+            let result = follow(battery_signals(), |conn| {
                 let battery = read_battery(conn);
                 if current == Some(battery) {
                     return true;
@@ -170,32 +160,70 @@ pub fn spawn(sender: calloop::channel::Sender<Message>) {
         .expect("can't start a thread");
 }
 
-/// The network menu opened or closed. When it opens, reads the Wi-Fi list now and asks for a
-/// fresh scan (the results arrive as NetworkManager signals).
-pub fn want_details(sender: &calloop::channel::Sender<Message>, wanted: bool) {
-    DETAILS_WANTED.store(wanted, Ordering::Relaxed);
-    if !wanted {
-        return;
-    }
+/// Follows what the network menu shows until it's dropped.
+pub struct Details {
+    /// The thread ends when this end closes.
+    _open: UnixStream,
+}
+
+/// The network menu opened: reads the Wi-Fi list now, asks for a fresh scan, and reads it again
+/// whenever NetworkManager says something, on a thread of its own.
+pub fn follow_details(sender: &calloop::channel::Sender<Message>) -> std::io::Result<Details> {
+    let (open, closed) = UnixStream::pair()?;
     let sender = sender.clone();
     spawn_task("network-menu", move || {
-        let conn = match Connection::new_system() {
-            Ok(conn) => conn,
+        let conn = match Channel::get_private(BusType::System) {
+            Ok(mut channel) => {
+                channel.set_watch_enabled(true); // for `wait`
+                Connection::from(channel)
+            }
             Err(err) => {
                 // The menu says "No network hardware" rather than "Loading…" forever.
                 let _ = sender.send(Message::NetworkDetails(NetworkDetails::default()));
                 return Err(err.into());
             }
         };
+        let news = listen(&conn, vec![everything()])?;
         if let Some(device) = wifi_device(&conn)? {
             let proxy = conn.with_proxy(NM, device, CALL_TIMEOUT);
             let options: PropMap = HashMap::new();
             // Fails if a scan ran very recently; that one's results are fine.
             let _: Result<(), _> = proxy.method_call(NM_WIRELESS, "RequestScan", (options,));
         }
-        let _ = sender.send(Message::NetworkDetails(read_details(&conn)));
-        Ok(())
+        news.store(true, Ordering::Relaxed);
+        let mut current = None;
+        loop {
+            if news.swap(false, Ordering::Relaxed) {
+                let details = read_details(&conn);
+                if current.as_ref() != Some(&details) {
+                    current = Some(details.clone());
+                    if sender.send(Message::NetworkDetails(details)).is_err() {
+                        return Ok(());
+                    }
+                }
+            }
+            while conn.process(Duration::ZERO)? {}
+            if !wait(&conn, &closed, news.load(Ordering::Relaxed))? {
+                return Ok(());
+            }
+        }
     });
+    Ok(Details { _open: open })
+}
+
+/// Sleeps until the bus says something, or not at all if there is `news` already. Returns false
+/// if `closed` was closed. The connection's channel must have its watch enabled.
+fn wait(conn: &Connection, closed: &UnixStream, news: bool) -> anyhow::Result<bool> {
+    // SAFETY: the connection outlives the borrow and keeps its socket open.
+    let bus = unsafe { BorrowedFd::borrow_raw(conn.channel().watch().fd) };
+    let mut fds = [
+        PollFd::new(&bus, PollFlags::IN),
+        PollFd::new(closed, PollFlags::IN),
+    ];
+    match poll(&mut fds, news.then_some(&Timespec::default())) {
+        Ok(_) | Err(rustix::io::Errno::INTR) => Ok(fds[1].revents().is_empty()),
+        Err(err) => Err(err.into()),
+    }
 }
 
 /// Carries out a network menu command on its own thread.
@@ -232,59 +260,69 @@ fn spawn_task(name: &str, task: impl FnOnce() -> anyhow::Result<()> + Send + 'st
         .expect("can't start a thread");
 }
 
-/// Which signals mean "read again".
-struct Rule {
-    sender: &'static str,
-    path: Option<&'static str>,
-    /// Interfaces whose PropertiesChanged signals don't matter.
-    ignore: &'static [&'static str],
+/// The signals after which the network icon may look different: NetworkManager's own properties
+/// (a device came or went) and a device that connects or disconnects. The bus filters them, so
+/// everything else NetworkManager says doesn't even wake the thread.
+fn icon_signals() -> Vec<MatchRule<'static>> {
+    let mut manager = MatchRule::new_signal(PROPERTIES, "PropertiesChanged");
+    manager.sender = Some(NM.into());
+    manager.path = Some(NM_PATH.into());
+    let mut device = MatchRule::new_signal(NM_DEVICE, "StateChanged");
+    device.sender = Some(NM.into());
+    vec![manager, device]
 }
 
-/// Every signal NetworkManager sends, except access points reporting their signal strength
-/// (the icon doesn't show it).
-const NM_RULE: Rule = Rule {
-    sender: NM,
-    path: None,
-    ignore: &[NM_AP],
-};
+fn battery_signals() -> Vec<MatchRule<'static>> {
+    let mut battery = MatchRule::new_signal(PROPERTIES, "PropertiesChanged");
+    battery.sender = Some(UPOWER.into());
+    battery.path = Some(UPOWER_DISPLAY_DEVICE.into());
+    vec![battery]
+}
 
-const UPOWER_RULE: Rule = Rule {
-    sender: UPOWER,
-    path: Some(UPOWER_DISPLAY_DEVICE),
-    ignore: &[],
-};
+/// Every signal NetworkManager sends. Only for as long as the network menu is open.
+fn everything() -> MatchRule<'static> {
+    let mut rule = MatchRule::new();
+    rule.msg_type = Some(MessageType::Signal);
+    rule.sender = Some(NM.into());
+    rule
+}
 
-/// Calls `changed` now and after every relevant signal, while it returns true.
-fn follow(rule: Rule, mut changed: impl FnMut(&Connection) -> bool) -> anyhow::Result<()> {
+/// Asks the bus for signals. The result turns true when one arrives.
+fn listen(
+    conn: &Connection,
+    rules: Vec<MatchRule<'static>>,
+) -> Result<Arc<AtomicBool>, dbus::Error> {
+    let news = Arc::new(AtomicBool::new(false));
+    // The bus follows the sender's name if the service restarts.
+    for rule in rules {
+        let news = news.clone();
+        conn.add_match(rule, move |(): (), _, msg| {
+            // Not for access points that only report their signal strength.
+            let strength = msg.member().is_some_and(|m| &*m == "PropertiesChanged")
+                && msg.read1::<&str>().is_ok_and(|iface| iface == NM_AP);
+            if !strength {
+                news.store(true, Ordering::Relaxed);
+            }
+            true
+        })?;
+    }
+    Ok(news)
+}
+
+/// Calls `changed` now and after every one of the signals, while it returns true.
+fn follow(
+    signals: Vec<MatchRule<'static>>,
+    mut changed: impl FnMut(&Connection) -> bool,
+) -> anyhow::Result<()> {
     let conn = Connection::new_system().context("no system bus")?;
-
-    let mut match_rule = MatchRule::new();
-    match_rule.msg_type = Some(MessageType::Signal);
-    // The bus follows the name if the service restarts.
-    match_rule.sender = Some(rule.sender.into());
-    match_rule.path = rule.path.map(Into::into);
-
-    let flag = Arc::new(AtomicBool::new(false));
-    let set = flag.clone();
-    let ignore = rule.ignore;
-    conn.add_match(match_rule, move |(): (), _, msg| {
-        let unimportant = msg.member().is_some_and(|m| &*m == "PropertiesChanged")
-            && msg
-                .read1::<&str>()
-                .is_ok_and(|iface| ignore.contains(&iface));
-        if !unimportant {
-            set.store(true, Ordering::Relaxed);
-        }
-        true
-    })?;
-
+    let news = listen(&conn, signals)?;
     // The first read also starts UPower through D-Bus activation.
     if !changed(&conn) {
         return Ok(());
     }
     loop {
         conn.process(WAIT)?;
-        if flag.swap(false, Ordering::Relaxed) && !changed(&conn) {
+        if news.swap(false, Ordering::Relaxed) && !changed(&conn) {
             return Ok(());
         }
     }
@@ -428,7 +466,7 @@ fn saved_networks(conn: &Connection) -> Result<HashMap<String, dbus::Path<'stati
         };
         if let Some(ssid) = settings
             .get("802-11-wireless")
-            .and_then(|wireless| dbus::arg::prop_cast::<Vec<u8>>(wireless, "ssid"))
+            .and_then(|wireless| prop_cast::<Vec<u8>>(wireless, "ssid"))
         {
             saved.insert(String::from_utf8_lossy(ssid).trim().to_string(), path);
         }
@@ -598,35 +636,38 @@ fn join(conn: &Connection, ssid: &str, password: Option<String>) -> anyhow::Resu
     Ok(true)
 }
 
+/// Asks for everything at once: every question would wake the thread again for its answer.
 fn read_battery(conn: &Connection) -> Option<Battery> {
-    let result = (|| -> Result<Option<Battery>, dbus::Error> {
-        let device = conn.with_proxy(UPOWER, UPOWER_DISPLAY_DEVICE, CALL_TIMEOUT);
-        if !device.get::<bool>(UPOWER_DEVICE, "IsPresent")?
-            || device.get::<u32>(UPOWER_DEVICE, "Type")? != UPOWER_TYPE_BATTERY
-        {
-            return Ok(None);
-        }
-        let state = device.get::<u32>(UPOWER_DEVICE, "State")?;
-        let charging = state == UPOWER_STATE_CHARGING;
-        let seconds: i64 = if charging {
-            device.get(UPOWER_DEVICE, "TimeToFull").unwrap_or(0)
-        } else {
-            device.get(UPOWER_DEVICE, "TimeToEmpty").unwrap_or(0)
-        };
-        Ok(Some(Battery {
-            percent: device
-                .get::<f64>(UPOWER_DEVICE, "Percentage")?
-                .clamp(0., 100.)
-                .round(),
-            charging,
-            full: state == UPOWER_STATE_FULL,
-            // Rounded to minutes, so the bar isn't told about every second of an estimate.
-            seconds_left: (seconds > 0).then_some(seconds / 60 * 60),
-        }))
-    })();
-    result.unwrap_or_else(|err| {
-        log::debug!("can't read the battery: {err}");
-        None
+    let device = conn.with_proxy(UPOWER, UPOWER_DISPLAY_DEVICE, CALL_TIMEOUT);
+    device
+        .get_all(UPOWER_DEVICE)
+        .inspect_err(|err| log::debug!("can't read the battery: {err}"))
+        .ok()
+        .and_then(|properties| battery(&properties))
+}
+
+/// The battery as UPower describes it; None without one.
+fn battery(properties: &PropMap) -> Option<Battery> {
+    let number = |name| prop_cast::<u32>(properties, name).copied();
+    let seconds = |name| prop_cast::<i64>(properties, name).copied().unwrap_or(0);
+    if !*prop_cast::<bool>(properties, "IsPresent")? || number("Type")? != UPOWER_TYPE_BATTERY {
+        return None;
+    }
+    let state = number("State")?;
+    let charging = state == UPOWER_STATE_CHARGING;
+    let seconds = seconds(if charging {
+        "TimeToFull"
+    } else {
+        "TimeToEmpty"
+    });
+    Some(Battery {
+        percent: prop_cast::<f64>(properties, "Percentage")?
+            .clamp(0., 100.)
+            .round(),
+        charging,
+        full: state == UPOWER_STATE_FULL,
+        // Rounded to minutes, so the bar isn't told about every second of an estimate.
+        seconds_left: (seconds > 0).then_some(seconds / 60 * 60),
     })
 }
 
@@ -665,6 +706,30 @@ mod tests {
         assert!(!enterprise.supported());
         let wep = ap(0, 0, AP_FLAGS_PRIVACY);
         assert!(!wep.supported());
+    }
+
+    #[test]
+    fn a_battery_in_one_answer() {
+        let mut properties: PropMap = HashMap::new();
+        assert_eq!(battery(&properties), None);
+        let mut set = |name: &str, value: Box<dyn RefArg>| {
+            properties.insert(name.into(), Variant(value));
+        };
+        set("IsPresent", Box::new(true));
+        set("Type", Box::new(UPOWER_TYPE_BATTERY));
+        set("State", Box::new(2u32));
+        set("Percentage", Box::new(41.6));
+        set("TimeToEmpty", Box::new(7850i64));
+        set("TimeToFull", Box::new(0i64));
+        let expected = Battery {
+            percent: 42.,
+            charging: false,
+            full: false,
+            seconds_left: Some(7800),
+        };
+        assert_eq!(battery(&properties), Some(expected));
+        properties.insert("IsPresent".into(), Variant(Box::new(false)));
+        assert_eq!(battery(&properties), None, "a desktop PC");
     }
 
     #[test]
