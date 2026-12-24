@@ -238,6 +238,10 @@ fn serve_off() -> anyhow::Result<ExitCode> {
         if was_off {
             report("a radio", set_radio(number, true));
         }
+        report(
+            "the radios' memory",
+            remember_radio(number, &radio.kind, was_off),
+        );
     }
     report("the radios' memory", units("unmask", &RADIO_MEMORY));
     // Without a radio, systemd would wait a minute and a half for one.
@@ -399,6 +403,21 @@ fn all_radios(off: bool) -> anyhow::Result<()> {
 fn set_radio(number: u32, off: bool) -> anyhow::Result<()> {
     const CHANGE: u8 = 2;
     tell_radios(number, CHANGE, off)
+}
+
+/// systemd saves a change only after a few seconds, so what it would bring back can be older than
+/// what was on before.
+fn remember_radio(number: u32, kind: &str, off: bool) -> anyhow::Result<()> {
+    let device = format!("/sys/class/rfkill/rfkill{number}");
+    let about = system::output("udevadm", &["info", "--query=property", &device])?;
+    let place = about.lines().find_map(|line| line.strip_prefix("ID_PATH="));
+    let name = place.map_or(kind.to_owned(), |place| format!("{place}:{kind}"));
+    let file = Path::new("/var/lib/systemd/rfkill").join(name);
+    // One it never saved stays as it is.
+    if file.exists() {
+        fs::write(file, if off { "1\n" } else { "0\n" })?;
+    }
+    Ok(())
 }
 
 /// `struct rfkill_event`: number, kind (0 is every kind), what to do, soft and hard block.

@@ -337,6 +337,7 @@ def packets():
     root("resolvectl flush-caches")
     with running("exec packets", admin=True) as process:
         time.sleep(1)
+        user("for name in example.org example.net iana.org; do resolvectl query $name; done")
         user(f"curl -s -m 5 -o /dev/null https://{WEB}/")
         user("curl -s -m 5 -o /dev/null http://1.1.1.1/")
         user("./talker udp 192.0.2.7 9999")

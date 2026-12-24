@@ -43,7 +43,10 @@ impl Owners {
         Self {
             programs,
             ids,
-            known: HashSet::new(),
+            // Name lookups are over in a moment, too soon to go through every program.
+            known: system::processes()
+                .filter(|pid| holds(*pid, "socket:["))
+                .collect(),
             over: sockets(&["tcp", "tcp6"])
                 .into_iter()
                 .filter(|socket| socket.inode == 0)
@@ -57,21 +60,25 @@ impl Owners {
     }
 
     pub fn find(&mut self, flow: &Flow) -> Option<String> {
-        let link = format!("socket:[{}]", socket(flow)?);
-        let known: Vec<i32> = self.known.iter().copied().collect();
+        let (inode, user) = socket(flow)?;
+        let link = format!("socket:[{inode}]");
+        let known = self.known.iter().copied();
         let pid = known
-            .into_iter()
-            .find(|pid| holds(*pid, &link))
+            .clone()
+            .find(|pid| *pid != 1 && holds(*pid, &link))
             .or_else(|| {
                 // systemd keeps those it handed over; the other one uses it.
                 let holders: Vec<i32> = system::processes()
                     .filter(|pid| holds(*pid, &link))
                     .collect();
-                holders
-                    .iter()
-                    .copied()
-                    .find(|pid| *pid != 1)
-                    .or(holders.first().copied())
+                let other = holders.iter().find(|pid| **pid != 1);
+                other.or(holders.first()).copied()
+            })
+            // Closed already. A service with a user of its own is still known by that.
+            .or_else(|| {
+                let mut owned = known.filter(|pid| owner(*pid) == Some(user));
+                let service = (1..1000).contains(&user); // not a design value
+                owned.next().filter(|_| service && owned.next().is_none())
             })?;
         self.known
             .retain(|pid| Path::new(&format!("/proc/{pid}")).exists());
@@ -98,13 +105,17 @@ impl Owners {
     }
 }
 
+fn owner(pid: i32) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt as _;
+    Some(fs::metadata(format!("/proc/{pid}")).ok()?.uid())
+}
+
+/// Whether one of a process's open files is this one, or starts like it.
 fn holds(pid: i32, link: &str) -> bool {
     let files = fs::read_dir(format!("/proc/{pid}/fd"));
-    files
-        .into_iter()
-        .flatten()
-        .flatten()
-        .any(|file| fs::read_link(file.path()).is_ok_and(|to| to.as_os_str() == link))
+    files.into_iter().flatten().flatten().any(|file| {
+        fs::read_link(file.path()).is_ok_and(|to| to.to_string_lossy().starts_with(link))
+    })
 }
 
 /// "org.example.App" of ".../app-flatpak-org.example.App-1234.scope".
@@ -123,8 +134,8 @@ fn script(words: &str) -> Option<String> {
     (!name.contains(char::is_whitespace)).then(|| name.to_owned())
 }
 
-/// The number of the socket at this end, from the kernel's lists.
-fn socket(flow: &Flow) -> Option<u64> {
+/// The number of the socket at this end and its user, from the kernel's lists.
+fn socket(flow: &Flow) -> Option<(u64, u32)> {
     let files: &[&str] = match flow.protocol {
         TCP => &["tcp", "tcp6"],
         UDP => &["udp", "udp6"],
@@ -144,7 +155,7 @@ fn sockets(files: &[&str]) -> Vec<Socket> {
 }
 
 /// The one for exactly this connection, or else one that takes what comes to its port.
-fn best(sockets: &[Socket], flow: &Flow) -> Option<u64> {
+fn best(sockets: &[Socket], flow: &Flow) -> Option<(u64, u32)> {
     let exact = |socket: &&Socket| socket.local == flow.local && socket.peer == flow.peer;
     let open = |socket: &&Socket| {
         let ip = socket.local.ip();
@@ -156,13 +167,16 @@ fn best(sockets: &[Socket], flow: &Flow) -> Option<u64> {
         .iter()
         .find(exact)
         .or_else(|| sockets.iter().find(open));
-    found.map(|socket| socket.inode).filter(|inode| *inode != 0)
+    found
+        .map(|socket| (socket.inode, socket.user))
+        .filter(|(inode, _)| *inode != 0)
 }
 
 #[derive(Debug, PartialEq)]
 struct Socket {
     local: SocketAddr,
     peer: SocketAddr,
+    user: u32,
     /// 0 for one that no program holds any more.
     inode: u64,
 }
@@ -172,7 +186,8 @@ fn line(line: &str) -> Option<Socket> {
     Some(Socket {
         local: address(words.nth(1)?)?,
         peer: address(words.next()?)?,
-        inode: words.nth(6)?.parse().ok()?,
+        user: words.nth(4)?.parse().ok()?,
+        inode: words.nth(1)?.parse().ok()?,
     })
 }
 
@@ -214,10 +229,10 @@ mod tests {
             peer: peer.parse().unwrap(),
         };
         let web = flow("10.0.0.2:40000", "93.184.215.14:443");
-        assert_eq!(best(&sockets, &web), Some(4242));
+        assert_eq!(best(&sockets, &web), Some((4242, 1000)));
         assert_eq!(
             best(&sockets, &flow("10.0.0.2:5353", "10.0.0.9:5353")),
-            Some(77)
+            Some((77, 193))
         );
         assert_eq!(
             best(&sockets, &flow("10.0.0.2:40001", "93.184.215.14:443")),

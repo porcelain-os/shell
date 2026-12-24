@@ -275,24 +275,74 @@ fn default_in(said: &str) -> Option<&str> {
 }
 
 fn start(app: &App, targets: &[String], args: &[String]) -> anyhow::Result<()> {
-    let command = if args.is_empty() {
-        // gio follows the app's own rules for being started.
-        let entry = entry(&app.id).with_context(|| format!("{} isn't installed", app.name))?;
-        let gio = ["gio".to_owned(), "launch".to_owned()];
-        let entry = entry.to_string_lossy().into_owned();
-        gio.into_iter()
-            .chain([entry])
-            .chain(targets.iter().cloned())
-            .collect::<Vec<_>>()
-    } else {
-        let all = [app.exec.as_slice(), args, targets].concat();
-        if app.exec.is_empty() {
-            bail!("{} takes no arguments", app.name);
+    let entry = entry(&app.id).with_context(|| format!("{} isn't installed", app.name))?;
+    let entry = fs::read_to_string(entry)?;
+    let exec = field(&entry, "Exec").with_context(|| format!("{} can't be started", app.name))?;
+    let mut commands = commands(exec, targets, args);
+    if commands.is_empty() {
+        bail!("{} doesn't open files", app.name);
+    }
+    if field(&entry, "Terminal") == Some("true") {
+        for command in &mut commands {
+            command.insert(0, "foot".to_owned());
         }
-        all
-    };
-    niri::request(&json!({ "Action": { "Spawn": { "command": command } } }))?;
+    }
+    // Not with `gio launch`: it can end before its message to the app is out.
+    for command in commands {
+        niri::request(&json!({ "Action": { "Spawn": { "command": command } } }))?;
+    }
     Ok(())
+}
+
+/// A key of a desktop file's main part.
+fn field<'a>(entry: &'a str, key: &str) -> Option<&'a str> {
+    let main = entry.lines().map(str::trim);
+    main.skip_while(|line| *line != "[Desktop Entry]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .filter_map(|line| line.split_once('='))
+        .find_map(|(name, value)| (name.trim() == key).then(|| value.trim()))
+}
+
+/// An Exec line with the files and links where the app wants them: `%F` and `%U` stand for all of
+/// them, `%f` and `%u` for one, and then each gets its own start. None for an app that takes no
+/// files.
+fn commands(exec: &str, targets: &[String], args: &[String]) -> Vec<Vec<String>> {
+    // Out of the way of the parser, which drops them.
+    const MARK: char = '\u{1}';
+    let mut words = exec.to_owned();
+    for code in ["%f", "%F", "%u", "%U"] {
+        let marked = format!(" {MARK}{} ", &code[1..]);
+        words = format!("{words} ").replace(&format!(" {code} "), &marked);
+    }
+    let words = apps::exec_argv(&words);
+    let place = words.iter().position(|word| word.starts_with(MARK));
+    let command = |targets: &[String]| {
+        let mut command: Vec<String> = Vec::new();
+        for (at, word) in words.iter().enumerate() {
+            if Some(at) == place {
+                command.extend(args.iter().chain(targets).cloned());
+            } else if !word.starts_with(MARK) {
+                command.push(word.clone());
+            }
+        }
+        if place.is_none() {
+            command.extend(args.iter().cloned());
+        }
+        command
+    };
+    let Some(place) = place.filter(|_| !targets.is_empty()) else {
+        return if targets.is_empty() {
+            vec![command(&[])]
+        } else {
+            Vec::new()
+        };
+    };
+    if words[place].ends_with(['F', 'U']) {
+        vec![command(targets)]
+    } else {
+        targets.chunks(1).map(command).collect()
+    }
 }
 
 /// The app's .desktop file, the user's own before the system's.
@@ -367,6 +417,35 @@ mod tests {
         for wrong in ["", "-x a", "-a", "-W", "-n"] {
             assert_eq!(of(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn puts_files_where_the_app_wants_them() {
+        let list = |text: &str| -> Vec<String> { text.split(' ').map(str::to_owned).collect() };
+        let files = list("/a /b");
+        assert_eq!(commands("edit %U", &files, &[]), [list("edit /a /b")]);
+        assert_eq!(commands("edit %U", &[], &[]), [["edit"]]);
+        let each = [list("view -f /a -q"), list("view -f /b -q")];
+        assert_eq!(commands("view -f %f -q", &files, &[]), each);
+        assert_eq!(
+            commands("edit %F", &files, &list("-n")),
+            [list("edit -n /a /b")]
+        );
+        // Such an app could take a file for a command.
+        assert!(commands("foot", &files, &[]).is_empty());
+        assert_eq!(
+            commands("foot", &[], &list("-e top")),
+            [list("foot -e top")]
+        );
+        let spaced = ["/a b".to_owned()];
+        assert_eq!(commands("edit %U", &spaced, &[]), [["edit", "/a b"]]);
+    }
+
+    #[test]
+    fn reads_a_desktop_file() {
+        let entry = "[Desktop Entry]\nName=A\nExec=a %u\n[Desktop Action new]\nTerminal=true\n";
+        assert_eq!(field(entry, "Exec"), Some("a %u"));
+        assert_eq!(field(entry, "Terminal"), None);
     }
 
     #[test]
