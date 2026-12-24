@@ -278,7 +278,9 @@ impl Panel {
 
     fn model_changed(&mut self, before: &Model) {
         if self.model != *before {
-            self.redraw_all();
+            if !self.model.same_bar(before) {
+                self.redraw_all();
+            }
             if let Some(menu) = &mut self.menu {
                 menu.view.model_changed(&self.model);
             }

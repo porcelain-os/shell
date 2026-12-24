@@ -116,6 +116,8 @@ fc-cache -sf >/dev/null 2>&1 || :
   its own commands for the keys while the shell isn't there
 - The shell sleeps while NetworkManager talks: only what can change the network
   icon wakes it, and it follows the Wi-Fi list only while a menu shows it
+- The battery's news comes with its values, so it wakes the shell once, not six
+  times, and the bar isn't drawn again when only the time left changed
 - The Settings icon is Feather's gear
 
 * Thu Dec 24 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.12.0-1

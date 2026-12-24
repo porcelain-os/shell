@@ -34,6 +34,23 @@ pub struct Model {
     pub look: Look,
 }
 
+impl Model {
+    /// Whether the bar itself looks the same, whatever changed for its menus.
+    pub fn same_bar(&self, other: &Model) -> bool {
+        let bar = |model: &Model| Model {
+            network_details: None,
+            outputs: Vec::new(),
+            battery: model.battery.map(|battery| Battery {
+                seconds_left: None,
+                ..battery
+            }),
+            brightness: None,
+            ..model.clone()
+        };
+        bar(self) == bar(other)
+    }
+}
+
 /// What can be clicked on the bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BarTarget {
@@ -523,6 +540,25 @@ mod tests {
                 digits: painted.digits,
             }
         }
+    }
+
+    #[test]
+    fn only_what_the_bar_shows_redraws_it() {
+        let before = model();
+        let battery = |change: fn(&mut Battery)| {
+            let mut model = model();
+            change(model.battery.as_mut().unwrap());
+            model
+        };
+        assert!(battery(|b| b.seconds_left = Some(7200)).same_bar(&before));
+        assert!(!battery(|b| b.percent = 99.).same_bar(&before));
+        assert!(!battery(|b| b.charging = true).same_bar(&before));
+        let mut list = model();
+        list.network_details = Some(NetworkDetails::default());
+        list.brightness = Some(0.5);
+        assert!(list.same_bar(&before));
+        list.time = "13:42".into();
+        assert!(!list.same_bar(&before));
     }
 
     #[test]

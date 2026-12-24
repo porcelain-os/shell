@@ -6,7 +6,7 @@ second it says something that changes nothing on screen.
     fake-network.py LOG
 
 Writes a line for every question it's asked. The test steers it through org.porcelain.Test:
-Connected(b), Battery(d)."""
+Connected(b), Battery(percent d, seconds left x)."""
 
 import sys
 
@@ -89,9 +89,11 @@ class Test(dbus.service.Object):
         wifi.change(DEVICE, "State", dbus.UInt32(new))
         wifi.StateChanged(new, old, 0)
 
-    @dbus.service.method(TEST, in_signature="d")
-    def Battery(self, percent):
-        battery.change(UPOWER + ".Device", "Percentage", percent)
+    @dbus.service.method(TEST, in_signature="dx")
+    def Battery(self, percent, seconds):
+        news = {"Percentage": percent, "TimeToEmpty": seconds, "UpdateTime": dbus.UInt64(seconds)}
+        battery.properties.update(news)
+        battery.PropertiesChanged(UPOWER + ".Device", news, [])
 
 
 said = 0

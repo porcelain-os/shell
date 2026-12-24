@@ -145,8 +145,7 @@ pub fn spawn(sender: calloop::channel::Sender<Message>) {
         .name("battery".into())
         .spawn(move || {
             let mut current = None;
-            let result = follow(battery_signals(), |conn| {
-                let battery = read_battery(conn);
+            let result = follow_battery(|battery| {
                 if current == Some(battery) {
                     return true;
                 }
@@ -272,13 +271,6 @@ fn icon_signals() -> Vec<MatchRule<'static>> {
     vec![manager, device]
 }
 
-fn battery_signals() -> Vec<MatchRule<'static>> {
-    let mut battery = MatchRule::new_signal(PROPERTIES, "PropertiesChanged");
-    battery.sender = Some(UPOWER.into());
-    battery.path = Some(UPOWER_DISPLAY_DEVICE.into());
-    vec![battery]
-}
-
 /// Every signal NetworkManager sends. Only for as long as the network menu is open.
 fn everything() -> MatchRule<'static> {
     let mut rule = MatchRule::new();
@@ -316,7 +308,6 @@ fn follow(
 ) -> anyhow::Result<()> {
     let conn = Connection::new_system().context("no system bus")?;
     let news = listen(&conn, signals)?;
-    // The first read also starts UPower through D-Bus activation.
     if !changed(&conn) {
         return Ok(());
     }
@@ -636,14 +627,39 @@ fn join(conn: &Connection, ssid: &str, password: Option<String>) -> anyhow::Resu
     Ok(true)
 }
 
-/// Asks for everything at once: every question would wake the thread again for its answer.
-fn read_battery(conn: &Connection) -> Option<Battery> {
-    let device = conn.with_proxy(UPOWER, UPOWER_DISPLAY_DEVICE, CALL_TIMEOUT);
-    device
-        .get_all(UPOWER_DEVICE)
-        .inspect_err(|err| log::debug!("can't read the battery: {err}"))
-        .ok()
-        .and_then(|properties| battery(&properties))
+/// Calls `changed` with the battery now and whenever UPower says something about it, while it
+/// returns true. The signal carries the new values, so nothing is asked again: every answer
+/// would wake the thread once more.
+fn follow_battery(mut changed: impl FnMut(Option<Battery>) -> bool) -> anyhow::Result<()> {
+    let conn = Connection::new_system().context("no system bus")?;
+    let mut signal = MatchRule::new_signal(PROPERTIES, "PropertiesChanged");
+    signal.sender = Some(UPOWER.into());
+    signal.path = Some(UPOWER_DISPLAY_DEVICE.into());
+    conn.add_match_no_cb(&signal.match_str())?;
+
+    // This also starts UPower, through D-Bus activation.
+    let read = || {
+        conn.with_proxy(UPOWER, UPOWER_DISPLAY_DEVICE, CALL_TIMEOUT)
+            .get_all(UPOWER_DEVICE)
+            .inspect_err(|err| log::debug!("can't read the battery: {err}"))
+            .unwrap_or_default()
+    };
+    let mut properties = read();
+    while changed(battery(&properties)) {
+        let Some(message) = conn.channel().blocking_pop_message(WAIT)? else {
+            continue;
+        };
+        // Anything else is the bus itself, greeting.
+        if let Ok((UPOWER_DEVICE, new, outdated)) = message.read3::<&str, PropMap, Vec<&str>>() {
+            // Without the first answer there's nothing to add the new values to.
+            if properties.is_empty() || !outdated.is_empty() {
+                properties = read();
+            } else {
+                properties.extend(new);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The battery as UPower describes it; None without one.
