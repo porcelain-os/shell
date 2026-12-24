@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.12.0
+Version:        0.13.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -152,6 +152,10 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Thu Dec 24 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.13.0-1
+- Terminal commands: about, brew, ereset, lockdown, open, packets, speed,
+  stimulant, unupdate and update
+
 * Thu Dec 24 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.12.0-1
 - Settings is made of the design kit's parts: glass switches, choices, lists
   and drop-downs, light and dark. What it does is the same
@@ -166,8 +170,6 @@ fc-cache -sf >/dev/null 2>&1 || :
   when the screen turns off and the computer goes to sleep
 - The screen turns off after 5 minutes on battery and 10 on the charger, and on
   battery the computer goes to sleep after 15. Playing video keeps it on
-- Terminal commands: about, brew, ereset, lockdown, open, packets, speed,
-  stimulant, unupdate and update
 
 * Wed Dec 23 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.11.0-1
 - New colors in light mode: the accent is a quiet green-blue, and small text a
