@@ -1,0 +1,13 @@
+# On while it runs: no network, camera, microphone or location (see `lockdown`).
+[Unit]
+Description=Lockdown
+# Shutting down doesn't turn it off, so nothing gets out at the end either.
+DefaultDependencies=no
+After=local-fs.target systemd-udevd.service
+RequiresMountsFor=/var/lib/porcelain
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/porcelain-commands lockdown --service on
+ExecStop=/usr/libexec/porcelain-commands lockdown --service off

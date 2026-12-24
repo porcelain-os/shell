@@ -1,0 +1,13 @@
+# After a restart with lockdown on, it's on again before there is a network or a login.
+[Unit]
+Description=Lockdown, still on after a restart
+ConditionPathExists=/var/lib/porcelain/lockdown.json
+DefaultDependencies=no
+After=local-fs.target systemd-udevd.service
+Before=network-pre.target sysinit.target
+Wants=network-pre.target
+RequiresMountsFor=/var/lib/porcelain
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl start porcelain-lockdown.service

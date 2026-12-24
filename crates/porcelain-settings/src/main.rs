@@ -5,7 +5,6 @@
 //! - `porcelain-settings --daemon` (started with the session): becomes the settings daemon,
 //!   `porcelain-settings-daemon`, which applies the file.
 
-mod about;
 mod controls;
 mod hints;
 mod pages;

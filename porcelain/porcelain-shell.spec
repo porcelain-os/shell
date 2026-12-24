@@ -42,6 +42,8 @@ BuildRequires:  pkgconfig(wayland-egl)
 BuildRequires:  pkgconfig(xkbcommon)
 # The tests draw text in the interface font.
 BuildRequires:  redhat-display-fonts
+# %%{_unitdir} and %%{_tmpfilesdir}
+BuildRequires:  systemd-rpm-macros
 
 # The interface font from the design deck.
 Requires:       redhat-display-fonts
@@ -54,6 +56,12 @@ Requires:       upower
 Requires:       xkeyboard-config
 # The names of the graphics chips, for About.
 Requires:       hwdata
+# What the Terminal commands run. Everything else they need is in every system with systemd.
+Requires:       curl
+Requires:       glib2
+Requires:       NetworkManager
+Requires:       nftables
+Requires:       sudo
 # GPU drivers, loaded at run time.
 Requires:       mesa-dri-drivers
 Requires:       mesa-libEGL
@@ -62,7 +70,9 @@ Requires:       mesa-libEGL
 The Porcelain OS desktop shell, drawn on the GPU as layer-shell clients: the
 wallpaper, the top bar (workspaces, the date and time, Wi-Fi, sound, battery and
 notifications) and the dock (app search, pinned and open apps); and Settings, a
-window for the appearance, the displays and the dock.
+window for the appearance, the displays and the dock. Also its Terminal
+commands: about, brew, ereset, lockdown, open, packets, speed, stimulant,
+unupdate and update.
 
 %prep
 %autosetup -n porcelain-shell-%{version} -a1
@@ -75,12 +85,25 @@ cat %{SOURCE2} >> .cargo/config.toml
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
-cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-commands
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings-daemon -t %{buildroot}%{_bindir}
+# The Terminal commands are one program, which goes by the name it's started with.
+install -Dpm0755 target/release/porcelain-commands -t %{buildroot}%{_libexecdir}
+for command in about brew ereset lockdown open packets speed stimulant unupdate update; do
+  ln -s ../libexec/porcelain-commands %{buildroot}%{_bindir}/$command
+done
+install -Dpm0644 data/systemd/porcelain-{lockdown,lockdown-restore,update}.service -t %{buildroot}%{_unitdir}
+# Always on, as it does nothing unless lockdown was on before the restart.
+install -dm0755 %{buildroot}%{_unitdir}/sysinit.target.wants
+ln -s ../porcelain-lockdown-restore.service %{buildroot}%{_unitdir}/sysinit.target.wants/
+install -Dpm0644 data/systemd/bootc-fetch-apply-updates.conf %{buildroot}%{_unitdir}/bootc-fetch-apply-updates.service.d/20-porcelain-held.conf
+install -Dpm0644 data/tmpfiles/porcelain-shell.conf -t %{buildroot}%{_tmpfilesdir}
+install -Dpm0644 data/polkit/50-porcelain-commands.rules -t %{buildroot}%{_datadir}/polkit-1/rules.d
+install -Dpm0644 data/profile/porcelain-brew.sh -t %{buildroot}%{_sysconfdir}/profile.d
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
@@ -102,6 +125,26 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_bindir}/porcelain-shell
 %{_bindir}/porcelain-settings
 %{_bindir}/porcelain-settings-daemon
+%{_bindir}/about
+%{_bindir}/brew
+%{_bindir}/ereset
+%{_bindir}/lockdown
+%{_bindir}/open
+%{_bindir}/packets
+%{_bindir}/speed
+%{_bindir}/stimulant
+%{_bindir}/unupdate
+%{_bindir}/update
+%{_libexecdir}/porcelain-commands
+%{_unitdir}/porcelain-lockdown.service
+%{_unitdir}/porcelain-lockdown-restore.service
+%{_unitdir}/sysinit.target.wants/porcelain-lockdown-restore.service
+%{_unitdir}/porcelain-update.service
+%dir %{_unitdir}/bootc-fetch-apply-updates.service.d
+%{_unitdir}/bootc-fetch-apply-updates.service.d/20-porcelain-held.conf
+%{_tmpfilesdir}/porcelain-shell.conf
+%{_datadir}/polkit-1/rules.d/50-porcelain-commands.rules
+%config(noreplace) %{_sysconfdir}/profile.d/porcelain-brew.sh
 %{_datadir}/porcelain-shell/
 %{_datadir}/applications/porcelain-settings.desktop
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
@@ -119,6 +162,8 @@ fc-cache -sf >/dev/null 2>&1 || :
 - The battery's news comes with its values, so it wakes the shell once, not six
   times, and the bar isn't drawn again when only the time left changed
 - The Settings icon is Feather's gear
+- Terminal commands: about, brew, ereset, lockdown, open, packets, speed,
+  stimulant, unupdate and update
 
 * Thu Dec 24 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.12.0-1
 - Settings is made of the design kit's parts: glass switches, choices, lists
