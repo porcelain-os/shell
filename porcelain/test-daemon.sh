@@ -38,10 +38,12 @@ tell() { dbus-send --bus="$DBUS_SYSTEM_BUS_ADDRESS" --print-reply --dest=org.por
 # Lines written since the last `mark`.
 mark() { seen=$(wc -l < "$system"); }
 news() { tail -n +"$((seen + 1))" "$system" | grep -q "$1"; }
-locked() { pgrep -x swaylock > /dev/null; }
+# Only what is running: in some containers, what has ended stays in the list.
+swaylocks() { pgrep -x -r R,S,D "$@" swaylock; }
+locked() { swaylocks > /dev/null; }
 unlocked() { ! locked; }
 # The main one of swaylock's two processes. The signal is its own way to unlock without a password.
-lock_screen() { pgrep -o -x swaylock; }
+lock_screen() { swaylocks -o; }
 unlock() {
   kill -USR1 "$(lock_screen)"
   wait_for "unlocked screen" unlocked
@@ -163,7 +165,7 @@ echo "locks before any sleep: ok"
 # A lock screen that crashes leaves the screen locked, with a new one to unlock it.
 old=$(lock_screen)
 kill -KILL "$old"
-another() { [ "$(lock_screen)" != "$old" ] && [ "$(pgrep -c -x swaylock)" = 2 ]; }
+another() { [ "$(lock_screen)" != "$old" ] && [ "$(swaylocks -c)" = 2 ]; }
 wait_for "new lock screen" another
 sleep 0.5
 [ "$(corner)" = 08080a ] || fail "no lock screen after a crash"
