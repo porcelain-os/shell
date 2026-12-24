@@ -381,7 +381,10 @@ def rights():
 
 
 def captures():
-    return sorted([*Path("/dev/snd").glob("pcmC*c"), *Path("/dev").glob("video[0-9]*")])
+    """Microphones and cameras. Some video devices only play or only tell about the picture."""
+    def records(path):
+        return ":capture:" in root(f"/usr/lib/udev/v4l_id {path}").stdout
+    return sorted([*Path("/dev/snd").glob("pcmC*c"), *filter(records, Path("/dev").glob("video[0-9]*"))])
 
 
 def nodes(kind):
@@ -560,10 +563,11 @@ def updated():
     result = user("update", timeout=120)
     check("up to date after the restart", result.stdout.startswith("Porcelain is up to date\n"), result)
     print(f"    {version()}")
-    shown, code = typed("unupdate", [("Password: ", f"{PASSWORD}\n")] * bool(PASSWORD) + [("[y/N]", "\n")])
+    admin = [("Password: ", f"{PASSWORD}\n")] * bool(PASSWORD)
+    shown, code = typed("unupdate", [*admin, ("[y/N]", "\n")])
     check("unupdate asks, and takes no for an answer", code == 1 and "Go back to Porcelain OS" in shown, shown)
     check("  nothing is queued", not json.loads(root("bootc status --format json").stdout)["status"]["rollbackQueued"])
-    shown, code = typed("unupdate", [("[y/N]", "y\n")])
+    shown, code = typed("unupdate", [*admin, ("[y/N]", "y\n")])
     check("unupdate", code == 0 and "is ready, restart to use it" in shown, shown)
     check("unupdate twice doesn't go forward again", "is ready, restart" in root("unupdate").stdout
           and json.loads(root("bootc status --format json").stdout)["status"]["rollbackQueued"])
