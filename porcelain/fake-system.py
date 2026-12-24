@@ -106,7 +106,7 @@ class Logind(Object):
         if any([held(delay) for delay in self.delays]) and self.waited < 5000:
             return True
         self.delays.clear()
-        locked = subprocess.run(["pgrep", "-x", "swaylock"], stdout=subprocess.DEVNULL).returncode == 0
+        locked = subprocess.run(["pgrep", "-x", "-r", "R,S,D", "swaylock"], stdout=subprocess.DEVNULL).returncode == 0
         log(f"slept locked={locked} late={self.waited >= 5000}")
         GLib.timeout_add(300, self.wake)
         return False
