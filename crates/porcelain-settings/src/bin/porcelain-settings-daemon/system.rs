@@ -1,5 +1,5 @@
-//! The system over D-Bus: logind (going to sleep, waking up, locking, apps that keep the
-//! computer awake) and UPower (battery or charger).
+//! The system over D-Bus: logind (going to sleep, waking up, apps that keep the computer awake)
+//! and UPower (battery or charger).
 
 use std::cell::RefCell;
 use std::os::fd::BorrowedFd;
@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use dbus::arg::{OwnedFd, PropMap};
+use dbus::arg::PropMap;
 use dbus::blocking::LocalConnection;
 use dbus::blocking::stdintf::org_freedesktop_dbus::Properties as _;
 use dbus::channel::{BusType, Channel};
@@ -16,9 +16,6 @@ use dbus::message::MatchRule;
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
-const SESSION: &str = "org.freedesktop.login1.Session";
-/// logind's name for the session of whoever asks.
-const MY_SESSION: &str = "/org/freedesktop/login1/session/auto";
 
 const UPOWER: &str = "org.freedesktop.UPower";
 const UPOWER_PATH: &str = "/org/freedesktop/UPower";
@@ -28,11 +25,8 @@ const TIMEOUT: Duration = Duration::from_secs(5); // not a design value
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
-    /// The computer goes to sleep as soon as [`System::ready_to_sleep`] is called.
-    Sleeping,
+    /// The computer slept, whatever sent it to sleep, and is awake again.
     Awake,
-    /// Something asked for the lock screen, such as `loginctl lock-session`.
-    Lock,
     /// The charger was plugged in or out.
     Power,
     /// An app started or stopped keeping the computer awake.
@@ -42,8 +36,6 @@ pub enum Event {
 pub struct System {
     bus: LocalConnection,
     events: Rc<RefCell<Vec<Event>>>,
-    /// While it's held, logind waits before it goes to sleep.
-    delay: Option<OwnedFd>,
 }
 
 /// What apps ask logind to hold off.
@@ -66,13 +58,11 @@ impl System {
             let events = events.clone();
             move || events.borrow_mut().push(event)
         };
-        let (sleeping, awake) = (push(Event::Sleeping), push(Event::Awake));
+        let awake = push(Event::Awake);
         let rule = MatchRule::new_signal(MANAGER, "PrepareForSleep").with_path(LOGIND_PATH);
         bus.add_match(rule, move |(start,): (bool,), _, _| {
-            if start {
-                sleeping()
-            } else {
-                awake()
+            if !start {
+                awake();
             }
             true
         })?;
@@ -94,61 +84,11 @@ impl System {
         changed(LOGIND_PATH, "BlockInhibited", Event::Inhibitors)?;
         changed(UPOWER_PATH, "OnBattery", Event::Power)?;
 
-        let system = Self {
-            bus,
-            events,
-            delay: None,
-        };
-        match system.session() {
-            Ok(session) => {
-                let lock = {
-                    let events = system.events.clone();
-                    move || events.borrow_mut().push(Event::Lock)
-                };
-                let rule = MatchRule::new_signal(SESSION, "Lock").with_path(session);
-                system.bus.add_match(rule, move |(): (), _, _| {
-                    lock();
-                    true
-                })?;
-            }
-            Err(err) => log::warn!("no login session, so only sleep locks the screen: {err:#}"),
-        }
-        Ok(system)
-    }
-
-    /// The path that this session's signals come from.
-    fn session(&self) -> anyhow::Result<dbus::Path<'static>> {
-        let id: String = self
-            .bus
-            .with_proxy(LOGIND, MY_SESSION, TIMEOUT)
-            .get(SESSION, "Id")?;
-        let (path,) = self
-            .logind()
-            .method_call(MANAGER, "GetSession", (id,))
-            .context("logind doesn't know the session")?;
-        Ok(path)
+        Ok(Self { bus, events })
     }
 
     fn logind(&self) -> dbus::blocking::Proxy<'static, &LocalConnection> {
         self.bus.with_proxy(LOGIND, LOGIND_PATH, TIMEOUT)
-    }
-
-    /// Makes logind wait for [`Self::ready_to_sleep`] before every sleep, the next one too: a
-    /// closed lid, the power button, an app or this daemon.
-    pub fn delay_sleep(&mut self) {
-        let reply: Result<(OwnedFd,), dbus::Error> = self.logind().method_call(
-            MANAGER,
-            "Inhibit",
-            ("sleep", "Porcelain", "Lock the screen first", "delay"),
-        );
-        match reply {
-            Ok((delay,)) => self.delay = Some(delay),
-            Err(err) => log::warn!("can't lock the screen before sleep: {err}"),
-        }
-    }
-
-    pub fn ready_to_sleep(&mut self) {
-        self.delay = None;
     }
 
     pub fn sleep(&self) -> anyhow::Result<()> {
@@ -172,17 +112,6 @@ impl System {
         Inhibited {
             idle: has("idle"),
             sleep: has("sleep"),
-        }
-    }
-
-    /// Tells logind, and through it other programs, whether the screen is locked.
-    pub fn set_locked(&self, locked: bool) {
-        let reply: Result<(), dbus::Error> = self
-            .bus
-            .with_proxy(LOGIND, MY_SESSION, TIMEOUT)
-            .method_call(SESSION, "SetLockedHint", (locked,));
-        if let Err(err) = reply {
-            log::debug!("logind doesn't note the lock: {err}");
         }
     }
 

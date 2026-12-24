@@ -5,7 +5,7 @@
 //!   the mouse, touchpad and keyboard go to niri.
 //! - Night light tints the displays between two times of day.
 //! - When nobody uses the computer, the screen goes off and the computer goes to sleep. The
-//!   screen is locked before every sleep, whatever caused it.
+//!   screen comes back on after every sleep, whatever caused it.
 //!
 //! It sleeps until something happens: a save, a time that was set, a signal from niri or the
 //! system. Nothing polls.
@@ -14,7 +14,6 @@
 //! times the memory.
 
 mod clock;
-mod lock;
 mod night_light;
 mod system;
 mod touchpad;
@@ -32,7 +31,6 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::json;
 
 use clock::Alarm;
-use lock::{Ended, Lock};
 use system::System;
 use touchpad::Touchpads;
 use wayland::{Wait, Wayland};
@@ -61,7 +59,6 @@ struct Daemon {
     /// `None` if they can't be watched.
     touchpads: Option<Touchpads>,
     alarm: Alarm,
-    lock: Lock,
     /// How warm the displays are now, 0 to 1.
     warmth: f64,
     /// When the next step of a quick change of the warmth is due.
@@ -93,7 +90,6 @@ impl Daemon {
             system: None,
             touchpads: None,
             alarm: Alarm::new().context("can't make a timer")?,
-            lock: Lock::default(),
             warmth: 0.,
             step: None,
             preview: None,
@@ -128,13 +124,12 @@ impl Daemon {
     /// Connects to what the settings above don't need, so that those apply first.
     fn start(&mut self) {
         match System::connect() {
-            Ok(mut system) => {
-                system.delay_sleep();
+            Ok(system) => {
                 self.status.sleep = system.can_sleep();
                 self.status.battery = system.has_battery();
                 self.system = Some(system);
             }
-            Err(err) => log::warn!("no sleep, and no lock before it: {err:#}"),
+            Err(err) => log::warn!("no sleep, and no times for the battery: {err:#}"),
         }
         match Touchpads::new() {
             Ok(touchpads) => {
@@ -190,7 +185,6 @@ impl Daemon {
             let mut fds = vec![PollFd::new(watcher, PollFlags::IN)];
             fds.extend(guard.as_ref().map(|guard| readable(wayland::fd(guard))));
             fds.extend(self.system.as_ref().map(|system| readable(system.fd())));
-            fds.extend(self.lock.fd().map(readable));
             fds.extend(self.alarm.fds().map(readable));
             let touchpads = fds.len();
             fds.extend(self.touchpads.as_ref().map(|pads| readable(pads.as_fd())));
@@ -244,8 +238,8 @@ impl Daemon {
         }
     }
 
-    /// Handles what niri, the system and the lock screen have to say. Returns whether there was
-    /// anything; an error means that niri is gone.
+    /// Handles what niri and the system have to say. Returns whether there was anything; an error
+    /// means that niri is gone.
     fn handle_events(&mut self) -> anyhow::Result<bool> {
         let system = match self.system.as_ref().map(System::events) {
             Some(Ok(events)) => events,
@@ -260,37 +254,16 @@ impl Daemon {
             Some(wayland) => wayland.events()?,
             None => Vec::new(),
         };
-        let lock = self.lock.ended();
-        let any = !(system.is_empty() && wayland.is_empty() && lock.is_none());
+        let any = !(system.is_empty() && wayland.is_empty());
 
-        if let Some(ended) = lock {
-            match ended {
-                Ended::Unlocked => {
-                    if let Some(system) = &self.system {
-                        system.set_locked(false);
-                    }
-                }
-                Ended::Crashed => self.lock(),
-            }
-        }
         for event in system {
             match event {
-                system::Event::Sleeping => {
-                    self.lock();
-                    if let Some(system) = &mut self.system {
-                        system.ready_to_sleep();
-                    }
-                }
                 system::Event::Awake => {
-                    if let Some(system) = &mut self.system {
-                        system.delay_sleep();
-                    }
-                    // A lid that opens is no key press: show the lock screen anyway, and start
+                    // A lid that opens is no key press: turn the screen on anyway, and start
                     // counting again, or it would stay awake until someone comes.
                     niri_action(&json!({ "PowerOnMonitors": {} }));
                     self.wait_for_idle();
                 }
-                system::Event::Lock => self.lock(),
                 system::Event::Power => self.wait_for_idle(),
                 system::Event::Inhibitors => {
                     for wait in std::mem::take(&mut self.held) {
@@ -345,20 +318,6 @@ impl Daemon {
                     log::warn!("can't go to sleep: {err:#}");
                 }
             }
-        }
-    }
-
-    fn lock(&mut self) {
-        if self.lock.is_locked() {
-            return;
-        }
-        match self.lock.lock(self.settings.appearance.dark_mode) {
-            Ok(()) => {
-                if let Some(system) = &self.system {
-                    system.set_locked(true);
-                }
-            }
-            Err(err) => log::error!("can't lock the screen: {err:#}"),
         }
     }
 

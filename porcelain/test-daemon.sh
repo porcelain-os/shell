@@ -1,11 +1,11 @@
 #!/bin/bash
-# Checks what the settings daemon does with the power settings, in a real niri without a screen
-# and with the real lock screen: niri runs in a headless sway, both drawn in software.
+# Checks what the settings daemon does with the power settings, in a real niri without a screen:
+# niri runs in a headless sway, both drawn in software.
 # fake-system.py stands in for logind and UPower, so nothing here can put the computer to sleep.
 #   test-daemon.sh path/to/porcelain-settings-daemon [folder for the pictures]
-# Needs niri, sway, swaylock, wlrctl, grim, dbus-daemon, python3-dbus, python3-gobject and Mesa's
-# software renderer. (Night light has its own test, tests/night_light.rs: niri only offers it on
-# real displays.)
+# Needs niri, sway, wlrctl, grim, wayland-info, dbus-daemon, python3-dbus, python3-gobject and
+# Mesa's software renderer. (Night light has its own test, tests/night_light.rs: niri only offers
+# it on real displays.)
 set -euo pipefail
 daemon=$(realpath "$1")
 here=$(dirname "$(realpath "$0")")
@@ -15,7 +15,7 @@ mkdir -p "$pictures" "$dir/porcelain"
 export XDG_RUNTIME_DIR=$dir/run HOME=$dir XDG_CONFIG_HOME=$dir
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1
-trap 'kill $(jobs -p) 2>/dev/null || true; pkill -KILL -x swaylock || true' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 
 fail() {
   echo "FAILED: $1"
@@ -38,16 +38,6 @@ tell() { dbus-send --bus="$DBUS_SYSTEM_BUS_ADDRESS" --print-reply --dest=org.por
 # Lines written since the last `mark`.
 mark() { seen=$(wc -l < "$system"); }
 news() { tail -n +"$((seen + 1))" "$system" | grep -q "$1"; }
-# Only what is running: in some containers, what has ended stays in the list.
-swaylocks() { pgrep -x -r R,S,D "$@" swaylock; }
-locked() { swaylocks > /dev/null; }
-unlocked() { ! locked; }
-# The main one of swaylock's two processes. The signal is its own way to unlock without a password.
-lock_screen() { swaylocks -o; }
-unlock() {
-  kill -USR1 "$(lock_screen)"
-  wait_for "unlocked screen" unlocked
-}
 
 printf 'output HEADLESS-1 resolution 1280x720\ndefault_border none\n' > "$dir/sway.conf"
 # A copy, without the file capability that containers refuse to run.
@@ -93,8 +83,8 @@ wake_with_mouse() {
   return 0
 }
 power() { # battery: screen_off sleep, charger: screen_off sleep; in minutes
-  printf '{"appearance":{"dark_mode":%s},"power":{"battery":{"screen_off":%s,"sleep":%s},"charger":{"screen_off":%s,"sleep":%s}}}' \
-    "${dark:-false}" "$@" > "$dir/porcelain/.new"
+  printf '{"power":{"battery":{"screen_off":%s,"sleep":%s},"charger":{"screen_off":%s,"sleep":%s}}}' \
+    "$@" > "$dir/porcelain/.new"
   mv "$dir/porcelain/.new" "$dir/porcelain/settings.json"
 }
 never='"never"'
@@ -110,7 +100,6 @@ power "$never" "$never" "$never" "$never"
 "$daemon" > "$dir/daemon.log" 2>&1 &
 pid=$!
 wait_for "status" grep -q '"battery": true' "$XDG_RUNTIME_DIR/porcelain/status.json"
-wait_for "delay before sleep" grep -q "inhibit sleep delay" "$system"
 sleep 4
 is_off && fail "never turned the screen off"
 echo "never: ok"
@@ -139,45 +128,29 @@ sleep 4.5
 news "suspend asked" && fail "slept on the charger"
 tell Battery boolean:true
 wait_for "sleep on battery" news "suspend asked"
-wait_for "sleep" news "slept locked=True late=False"
-wait_for "lock hint" news "locked hint True"
-wait_for "delay before the next sleep" news "inhibit sleep delay"
-echo "sleeps on battery, locked first: ok"
-[ "$(corner)" = eef2f8 ] || fail "the lock screen's color is $(corner)"
-# Left alone, it goes to sleep again.
+echo "sleeps on battery: ok"
+# Left alone after it woke up, it goes to sleep again.
+wait_for "waking up" news "awake"
 mark
-wait_for "another sleep" news "slept locked=True"
+wait_for "another sleep" news "suspend asked"
 tell Battery boolean:false
-unlock
-wait_for "lock hint" news "locked hint False"
-echo "wakes up to the lock screen, and unlocks: ok"
+echo "sleeps again when left alone: ok"
 
-# A sleep that something else started, such as a closed lid, in dark mode.
-dark=true power "$never" "$never" "$never" "$never"
-sleep 0.5
+# A sleep that something else started, such as a closed lid, with the screen off: it comes back on
+# by itself, shows the desktop, and goes off again when left alone.
+power "$never" "$never" "$short" "$never"
+sleep 4.5
+is_off || fail "the screen stayed on"
 mark
 tell Sleep
-wait_for "sleep" news "slept locked=True late=False"
-[ "$(corner)" = 08080a ] || fail "the dark lock screen's color is $(corner)"
-grab "$pictures/lock"
-echo "locks before any sleep: ok"
-
-# A lock screen that crashes leaves the screen locked, with a new one to unlock it.
-old=$(lock_screen)
-kill -KILL "$old"
-another() { [ "$(lock_screen)" != "$old" ] && [ "$(swaylocks -c)" = 2 ]; }
-wait_for "new lock screen" another
+wait_for "waking up" news "awake"
 sleep 0.5
-[ "$(corner)" = 08080a ] || fail "no lock screen after a crash"
-unlock
-echo "crash of the lock screen: ok"
-
-# Locking by hand (loginctl lock-session).
-tell Lock
-wait_for "lock screen" locked
-sleep 0.5
-unlock
-echo "locks when asked: ok"
+is_off && fail "the screen stayed off after sleep"
+[ "$(corner)" = ff0000 ] || fail "after sleep the screen shows $(corner), not the desktop"
+sleep 4.5
+is_off || fail "the screen stayed on after sleep"
+wake_with_mouse
+echo "wakes up to the desktop: ok"
 
 # The keyboard, as far as a niri without one goes. The mouse and the touchpad need real ones:
 # tests/input.rs checks that niri is told.
@@ -188,10 +161,10 @@ if grep -q '"input": true' "$XDG_RUNTIME_DIR/porcelain/status.json"; then
   wait_for "new layouts" sh -c 'niri msg --json keyboard-layouts | grep -q "English (US)\",\"Czech (QWERTY"'
   niri msg action switch-layout next
   names | grep -q '"current_idx":1' || fail "the second layout isn't in use: $(names)"
-  # The lock screen has a keyboard, so it's told how keys repeat.
-  WAYLAND_DEBUG=1 swaylock > "$dir/keys.log" 2>&1 &
-  wait_for "key repeat" grep -Eq 'repeat_info\(40, 300\)' "$dir/keys.log"
-  unlock
+  # What niri tells every app about how keys repeat.
+  wayland-info -i wl_seat > "$dir/keys.log" 2>&1
+  grep -q 'repeat rate: 40$' "$dir/keys.log" || fail "keys don't repeat 40 times a second"
+  grep -q 'repeat delay: 300$' "$dir/keys.log" || fail "keys don't repeat after 300 ms"
   # Without layouts, the one before is back.
   input '{}'
   wait_for "first layout" sh -c '[ "$(niri msg --json keyboard-layouts)" = "$1" ]' sh "$before"

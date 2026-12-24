@@ -285,10 +285,9 @@ something happens; nothing polls.
 - Screen and sleep: after this many minutes without anyone using the computer (or `"never"`), the
   screen turns off and the computer goes to sleep, with separate times on battery and on the
   charger. Apps that keep the screen on, such as video players, are respected, through Wayland,
-  `org.freedesktop.ScreenSaver` or logind.
-- Lock: the screen is locked before every sleep, whatever caused it (a closed lid, the power
-  button, the time above), and by `loginctl lock-session`. The lock screen is swaylock in
-  Porcelain's colors.
+  `org.freedesktop.ScreenSaver` or logind. After every sleep, whatever caused it (a closed lid,
+  the power button, the time above), the screen comes back on by itself. There is no lock screen
+  yet: the computer wakes up to the desktop.
 
 What the settings can't do on this computer is in `$XDG_RUNTIME_DIR/porcelain/status.json`
 (`porcelain_settings::status`): `night_light` tells for each display whether it can be tinted,
@@ -314,9 +313,9 @@ checks the picture and the settings file (it needs grim too).
 `porcelain/test-settings-pages.sh target/release/porcelain-settings` uses every control of the
 Night light, Mouse, Touchpad, Keyboard and Power pages with the keyboard, and checks what the
 settings file says after each.
-`porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off, the
-computer "sleep" and the lock screen appear, with stand-ins for logind and UPower (see the script
-for what it needs). CI runs all four.
+`porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off and the
+computer "sleep", with stand-ins for logind and UPower (see the script for what it needs). CI runs
+all four.
 
 ## Releases
 
