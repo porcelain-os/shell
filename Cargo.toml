@@ -44,6 +44,8 @@ slint-build = "1.19"
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 # Icons and graphs in the design kit, without the graphics chip.
 tiny-skia = "0.12"
+# Files sorts é next to e.
+unicode-normalization = "0.1"
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-egl = "0.32"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
@@ -59,6 +61,8 @@ panic = "abort"
 # What draws the kit's glass, icons and windows is too slow for tests without this.
 [profile.dev.package.porcelain-kit]
 opt-level = 2
+[profile.dev.package.porcelain-files-engine]
+opt-level = 1
 [profile.dev.package.tiny-skia]
 opt-level = 2
 [profile.dev.package.i-slint-core]

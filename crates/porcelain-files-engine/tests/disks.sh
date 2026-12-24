@@ -1,0 +1,150 @@
+#!/bin/bash
+# Tries the engine on every kind of disk people have, on full ones, and on one that breaks off.
+#
+#   disks.sh [kind...]    kinds: ext4 xfs btrfs vfat exfat ntfs3
+#
+# Needs root, loop devices and device-mapper, so run it in a container:
+#   docker run --privileged --shm-size=2g ... crates/porcelain-files-engine/tests/disks.sh
+# The usual tests run as the user in $FILES_TEST_USER (nobody, unless set).
+set -euo pipefail
+
+root=/tmp/porcelain-disks
+user=${FILES_TEST_USER:-nobody}
+uid=$(id -u "$user") gid=$(id -g "$user")
+kinds=("$@")
+[ $# -gt 0 ] || kinds=(ext4 xfs btrfs vfat exfat ntfs3)
+
+make() { # kind size-in-MB file
+  truncate -s "${2}M" "$3"
+  case $1 in
+    ext4) mkfs.ext4 -qF "$3" ;;
+    xfs) mkfs.xfs -qf "$3" ;;
+    btrfs) mkfs.btrfs -qf "$3" ;;
+    vfat) mkfs.vfat -F 32 "$3" >/dev/null 2>&1 ;;
+    exfat) mkfs.exfat -q "$3" >/dev/null ;;
+    ntfs3) mkfs.ntfs -qF "$3" >/dev/null 2>&1 ;;
+  esac
+}
+
+options() { # as desktops mount them; sticks have no owners, so the one who mounts them owns all
+  case $1 in
+    vfat) echo "uid=$uid,gid=$gid,utf8=1,shortname=mixed" ;;
+    exfat) echo "uid=$uid,gid=$gid" ;;
+    ntfs3) echo "uid=$uid,gid=$gid,force" ;;
+    *) echo defaults ;;
+  esac
+}
+
+# Desktops also mount FAT with this. Linux then waits 0.1 s after every file it wrote, which would
+# take minutes in the random tests, so only the disks that break off have it.
+flush() { [ "$1" != vfat ] || echo ,flush; }
+
+as_user() { setpriv --reuid "$uid" --regid "$gid" --clear-groups -- "$@"; }
+
+# Where cargo put the tests.
+binary() {
+  cargo test ${CARGO_ARGS:-} -p porcelain-files-engine --no-run --message-format=json 2>/dev/null |
+    sed -n 's/.*"name":"'"$1"'".*"executable":"\([^"]*\)".*/\1/p' | tail -1
+}
+
+# Something may still be on its way out.
+unmount() {
+  for _ in $(seq 50); do umount "$1" 2>/dev/null && return; sleep 0.1; done
+  umount "$1"
+}
+
+usual() { # kind name tests
+  local at=$root/$1/$2
+  mkdir -p "$at"/{disk,home}
+  chown "$uid:$gid" "$at/home"
+  make "$1" 400 "$at/disk.img"
+  mount -t "$1" -o "loop,$(options "$1")" "$at/disk.img" "$at/disk"
+  chown "$uid:$gid" "$at/disk" 2>/dev/null || true
+  FILES_TEST_DISK=$at/disk FILES_TEST_HOME=$at/home FILES_TEST_ROUNDS=30 FILES_TEST_KILLS=12 \
+    HOME=$at/home as_user "$3" >>"$root/$1/log" 2>&1
+  unmount "$at/disk"
+  rm "$at/disk.img"
+}
+
+one_kind() { # kind
+  local kind=$1 at=$root/$1
+  mkdir -p "$at"/{disk,small,home}
+  chown "$uid:$gid" "$at/home"
+
+  # Both at once, each with a disk and a home of its own.
+  usual "$kind" copy_move "$copy_move" &
+  local first=$!
+  usual "$kind" trash_undo "$trash_undo"
+  wait $first
+
+  # As small as that kind can be.
+  local size=40
+  case $kind in xfs) size=300 ;; btrfs) size=110 ;; esac
+  if [ "$size" = 40 ]; then
+    make "$kind" $size "$at/small.img"
+    mount -t "$kind" -o "loop,$(options "$kind")" "$at/small.img" "$at/small"
+    chown "$uid:$gid" "$at/small" 2>/dev/null || true
+    FILES_TEST_DISK=$at/small FILES_TEST_HOME=$at/home HOME=$at/home \
+      as_user "$bad_disks" --exact a_full_disk --ignored >>"$at/log" 2>&1
+    if [ "$kind" = ext4 ]; then
+      FILES_TEST_DISK=/dev/shm FILES_TEST_HOME=$at/small HOME=$at/small \
+        as_user "$bad_disks" --exact the_systems_disk_keeps_some_room --ignored >>"$at/log" 2>&1
+    fi
+    unmount "$at/small"
+  fi
+
+  # A disk with a switch.
+  local name=porcelain-$kind-$$ loop sectors
+  make "$kind" 400 "$at/breaks.img"
+  loop=$(losetup -f --show "$at/breaks.img")
+  sectors=$(blockdev --getsz "$loop")
+  cat >"$at/switch.sh" <<END
+set -e
+table() {
+  dmsetup --noudevsync suspend --noflush --nolockfs $name
+  dmsetup --noudevsync load $name --table "\$1"
+  dmsetup --noudevsync resume $name
+}
+case \$1 in
+  break) table "0 $sectors error" ;;
+  mend)
+    table "0 $sectors linear $loop 0"
+    umount "$at/disk"
+    mount -t $kind -o "$(options "$kind")$(flush "$kind")" /dev/mapper/$name "$at/disk"
+    ;;
+esac
+END
+  dmsetup --noudevsync create "$name" --table "0 $sectors linear $loop 0"
+  dmsetup --noudevsync mknodes "$name"
+  mount -t "$kind" -o "$(options "$kind")$(flush "$kind")" "/dev/mapper/$name" "$at/disk"
+  for one in a_disk_that_breaks_off an_original_on_a_disk_that_breaks_off; do
+    FILES_TEST_DISK=$at/disk FILES_TEST_HOME=$at/home FILES_TEST_SCRIPT=$at/switch.sh HOME=$at/home \
+      timeout 100 "$bad_disks" --exact $one --ignored >>"$at/log" 2>&1
+  done
+  unmount "$at/disk"
+  dmsetup --noudevsync remove "$name"
+  losetup -d "$loop"
+}
+
+copy_move=$(binary copy_move) trash_undo=$(binary trash_undo) bad_disks=$(binary bad_disks)
+[ -x "$copy_move" ] && [ -x "$trash_undo" ] && [ -x "$bad_disks" ]
+mkdir -p "$root"
+mountpoint -q "$root" || mount -t tmpfs tmpfs "$root"
+chmod 755 "$root"
+
+declare -A running
+for kind in "${kinds[@]}"; do
+  (set -e; one_kind "$kind") &
+  running[$kind]=$!
+done
+failed=0
+for kind in "${kinds[@]}"; do
+  if wait "${running[$kind]}"; then
+    echo "$kind: ok, $(grep -c '^test .* ok$' "$root/$kind/log") tests"
+  else
+    failed=1
+    echo "$kind: FAILED"
+    grep -vE '^test .* ok$|^$' "$root/$kind/log" | cut -c1-700 | head -30
+  fi
+done
+exit $failed

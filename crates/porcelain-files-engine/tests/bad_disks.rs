@@ -1,0 +1,230 @@
+//! Disks that are full, or break off in the middle. `disks.sh` makes them and runs these.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use common::*;
+use porcelain_files_engine::{Control, Fault, OnClash, Phase, Progress, Quiet, clean_up};
+
+fn path(name: &str) -> PathBuf {
+    std::env::var_os(name)
+        .unwrap_or_else(|| panic!("run it through disks.sh, which sets {name}"))
+        .into()
+}
+
+fn free(folder: &Path) -> u64 {
+    let stat = rustix::fs::statvfs(folder).unwrap();
+    stat.f_bavail * stat.f_frsize
+}
+
+/// Runs what the script gave: `break`, or `mend`, which also mounts it again.
+fn disk(what: &str) {
+    let script = path("FILES_TEST_SCRIPT");
+    let done = Command::new("bash").arg(script).arg(what).status().unwrap();
+    assert!(done.success(), "{what}");
+}
+
+/// A 40 MB disk.
+#[test]
+#[ignore]
+fn a_full_disk() {
+    let small = Temp::other_disk();
+    let here = Temp::here();
+    small.file("mine.txt", "mine");
+    for n in 0..60 {
+        here.file(&format!("Big/{n}.bin"), vec![n; 1 << 20]);
+    }
+    let (before_here, before_there) = (here.look(), small.look());
+    // Known before anything is written.
+    let mut most = 0;
+    let mut talk = Answers {
+        clash: OnClash::KeepBoth,
+        on: |now: &Progress| most = most.max(now.bytes),
+    };
+    let from = [here.path("Big")];
+    let report = porcelain_files_engine::copy(&from, &small.0, &Control::new(), &mut talk);
+    let Some(Fault::NoSpace { needed, free }) = report.ended else {
+        panic!("{report:?}");
+    };
+    assert!(
+        needed == 60 << 20 && free < needed && most == 0,
+        "{needed} {free} {most}"
+    );
+    assert_eq!(small.look(), before_there);
+
+    // Another program fills it meanwhile.
+    for n in 30..60 {
+        fs::remove_file(here.path(&format!("Big/{n}.bin"))).unwrap();
+    }
+    let before_less = here.look();
+    for work in [
+        porcelain_files_engine::copy,
+        porcelain_files_engine::move_to,
+    ] {
+        let filler = small.path("filler");
+        let mut filled = false;
+        let mut talk = Answers {
+            clash: OnClash::KeepBoth,
+            on: |now: &Progress| {
+                if now.phase == Phase::Working && !filled {
+                    filled = true;
+                    let _ = Command::new("dd")
+                        .arg("if=/dev/zero")
+                        .arg(format!("of={}", filler.display()))
+                        .args(["bs=1M", "count=25", "status=none"])
+                        .status();
+                }
+            },
+        };
+        let report = work(&from, &small.0, &Control::new(), &mut talk);
+        assert!(
+            matches!(report.ended, Some(Fault::NoSpace { .. })),
+            "{report:?}"
+        );
+        assert_eq!(here.look(), before_less);
+        fs::remove_file(&filler).unwrap();
+        assert_eq!(small.look(), before_there);
+    }
+    assert!(before_here.len() > before_less.len());
+
+    // Tiny files, which take far more room than their sizes say.
+    for n in 0..60_000 {
+        fs::write(here.path(&format!("Big/{n}")), "x").unwrap();
+    }
+    let count = fs::read_dir(here.path("Big")).unwrap().count();
+    let report = porcelain_files_engine::move_to(&from, &small.0, &Control::new(), &mut Quiet);
+    assert!(
+        matches!(report.ended, Some(Fault::NoSpace { .. })),
+        "{:?}",
+        report.ended
+    );
+    assert_eq!(fs::read_dir(here.path("Big")).unwrap().count(), count);
+    assert!(
+        small.look() == before_there,
+        "{} things are left",
+        small.look().len()
+    );
+}
+
+/// The disk with the home folder never fills up all the way.
+#[test]
+#[ignore]
+fn the_systems_disk_keeps_some_room() {
+    let here = Temp::here();
+    let from = Temp::other_disk();
+    let one = from.file("one.bin", vec![1; 1 << 20]);
+    let stat = rustix::fs::statvfs(&here.0).unwrap();
+    let keep = stat.f_blocks * stat.f_frsize / 50;
+    let mut fault = None;
+    for _ in 0..200 {
+        let report = copy(&[&one], &here.0);
+        fault = report.ended;
+        if fault.is_some() {
+            break;
+        }
+    }
+    assert!(matches!(fault, Some(Fault::NoSpace { .. })), "{fault:?}");
+    let left = free(&here.0);
+    // A little less for what the disk itself notes down.
+    assert!(
+        left > keep / 2 && left < keep + (3 << 20),
+        "{left} of {keep}"
+    );
+}
+
+/// Breaks off while it is written to, and at the very end, when all seems done.
+#[test]
+#[ignore]
+fn a_disk_that_breaks_off() {
+    for (at_end, moves) in [(false, false), (false, true), (true, false), (true, true)] {
+        let here = Temp::here();
+        here.file("Trip/photo.jpg", vec![7; 5 << 20]);
+        here.file("Trip/Notes/a.txt", "a");
+        here.file("big.bin", vec![3; 24 << 20]);
+        let before = here.look();
+        // Each time a new one: after a break, NTFS may have trouble with the old one.
+        let into = path("FILES_TEST_DISK").join(format!("into {at_end} {moves}"));
+        fs::create_dir(&into).unwrap();
+        let mut broken = false;
+        let mut talk = Answers {
+            clash: OnClash::KeepBoth,
+            on: |now: &Progress| {
+                let now = if at_end {
+                    now.phase == Phase::Finishing
+                } else {
+                    now.phase == Phase::Working
+                };
+                if now && !broken {
+                    broken = true;
+                    disk("break");
+                }
+            },
+        };
+        let from = [here.path("Trip"), here.path("big.bin")];
+        let work = if moves {
+            porcelain_files_engine::move_to
+        } else {
+            porcelain_files_engine::copy
+        };
+        let report = work(&from, &into, &Control::new(), &mut talk);
+        let what = format!("at the end {at_end}, moves {moves}: {report:?}");
+        assert!(broken, "{what}");
+        assert!(!report.is_whole(), "{what}");
+        assert!(
+            matches!(report.ended, Some(Fault::DiskGone | Fault::ReadOnly)),
+            "{what}"
+        );
+        assert_eq!(here.look(), before, "{what}");
+        // It comes back.
+        disk("mend");
+        clean_up();
+        assert!(!into.exists() || !has_pieces(&into), "{what}");
+    }
+}
+
+/// Copying from a disk that breaks off leaves nothing half there.
+#[test]
+#[ignore]
+fn an_original_on_a_disk_that_breaks_off() {
+    let from = path("FILES_TEST_DISK").join("from");
+    let _ = fs::remove_dir_all(&from);
+    fs::create_dir(&from).unwrap();
+    for n in 0..20 {
+        fs::write(from.join(format!("{n}.bin")), vec![n; 1 << 20]).unwrap();
+    }
+    // So that it has to be read from the disk again.
+    disk("mend");
+    let to = Temp::here();
+    let mut broken = false;
+    let mut talk = Answers {
+        clash: OnClash::KeepBoth,
+        on: |now: &Progress| {
+            if now.phase == Phase::Working && !broken {
+                broken = true;
+                disk("break");
+            }
+        },
+    };
+    let all: Vec<_> = (0..20).map(|n| from.join(format!("{n}.bin"))).collect();
+    let report = porcelain_files_engine::move_to(&all, &to.0, &Control::new(), &mut talk);
+    assert!(!report.is_whole(), "{report:?}");
+    assert!(!has_pieces(&to.0));
+    for (name, what) in to.look() {
+        let n: u8 = name.trim_end_matches(".bin").parse().unwrap();
+        fs::write(to.path("same"), vec![n; 1 << 20]).unwrap();
+        assert_eq!(to.look()["same"], what, "{name}");
+        fs::remove_file(to.path("same")).unwrap();
+    }
+    disk("mend");
+    // Whatever didn't arrive is still there.
+    for n in 0..20 {
+        let name = format!("{n}.bin");
+        assert!(
+            from.join(&name).exists() || to.path(&name).exists(),
+            "{name}"
+        );
+    }
+}
