@@ -46,11 +46,15 @@ is inside it.
 
 ## Which element
 
+No text explains what a control does: its name does. Small text is only for how things are now
+("Comes on at 20:00"), why something doesn't work, and errors.
+
 | You need | Use |
 |---|---|
 | Something happens | `Button`; `main` for the one main action, `red` when it can't be undone |
 | It takes a moment | `WorkButton` with `working` |
 | A small action with a well-known icon | `IconButton`; several that belong together: `Joined` |
+| A word that needs explaining | `Info` next to it |
 | More ways to do it | `Split`; a list of actions: `MenuButton`; new things: `Bud` |
 | On or off | `Toggle` in a `ListRow`; in the control center `Tile` |
 | One of a few / of many | `Segments`, `Radio`, or `Picture` / `Dropdown` |
@@ -58,7 +62,8 @@ is inside it.
 | A number | `Stepper`; an amount: `Slider` |
 | Words | `Field`; longer `Area`; with help `Suggest`; labels `TagsField`; find and replace `Finder` |
 | A day, a time | `DateField` or `Calendar`, `TimeField` |
-| Rows | `ListRow` in a `Card`, with a `Line` between; a sidebar: `Picks`; to put in order: `Sortable` |
+| Rows | `ListRow` in a `Card`, with a `Line` between; a sidebar: `Picks`; to put in order: `Sortable`, with `removes` to take them out |
+| Another app for a list | `AddApp`; an app's picture: `AppIcon` (give `Art.app` the pictures) |
 | Hundreds of things or more | `LongList`; several facts each: `Table`; inside each other: `Tree`; files: `Files` |
 | Something that scrolls | `Scroller` |
 | A menu where the mouse is | `Menus.show(...)`; with a slider or switches in it: `Popover` |
@@ -72,6 +77,9 @@ is inside it.
 
 What each one can be told is at its top in `ui/`, with a line about anything that isn't plain.
 
+Elements change their own value when used, so tie it to yours with `<=>`, as `Field` above. With a
+plain `:` it stops following yours after the first click.
+
 ## Rules
 
 - **No color, size or time of your own.** They are `Colors.*` and `Tokens.*`, made from the design
@@ -79,7 +87,7 @@ What each one can be told is at its top in `ui/`, with a line about anything tha
   large 18, huge 24. Something missing? Add it there. A test fails on numbers typed into a screen.
 - **One main button** on a screen or in a question. Its words say what happens: "Save", not "OK".
 - **Everything works with the keyboard.** The elements do; give `name` to those without words, for
-  screen readers.
+  screen readers. A `Scroller` moves to what the keyboard reaches.
 - **Leave 12px of room** around what glows when hovered.
 - **Nothing runs while nothing changes.** No timers that look for news: let the news come.
 - **Never put thousands of rows in a layout.** `LongList` makes only those you can see.

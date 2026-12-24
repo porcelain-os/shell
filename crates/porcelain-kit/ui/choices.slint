@@ -284,7 +284,7 @@ export component Segments inherits Press {
     private property <length> inset: track.whole(Tokens.settings-segment-inset);
     private property <length> room: track.wide - 2 * root.inset;
     private property <length> step: ceil(root.room / 1phx / max(root.choices.length, 1) - 0.01) * 1phx;
-    private property <float> place: root.current;
+    private property <float> place: max(root.current, 0);
     animate place {
         duration: Theme.slide;
         easing: Tokens.motion-glide;
@@ -329,6 +329,8 @@ export component Segments inherits Press {
         height: 100%;
     }
     Slab {
+        // None is chosen when what is set isn't one of them.
+        visible: root.current >= 0;
         x: root.at(root.place);
         y: track.top + root.inset;
         width: root.step;
@@ -408,6 +410,12 @@ export component Dropdown inherits Press {
     }
     clicked => {
         root.ticket = Menus.choose(root.choices, root.current, root.absolute-position.x + root.width + Tokens.settings-dropdown-inset, root.absolute-position.y + root.height, root.absolute-position.y);
+    }
+    // The keyboard comes back when the list closes.
+    changed open => {
+        if !root.open {
+            root.take-focus();
+        }
     }
     changed news => {
         if root.news > 0 {
@@ -527,8 +535,10 @@ export component Picture inherits Press {
     in property <string> text;
     in property <bool> on;
     in property <image> source;
+    // How high the picture is, without its name.
+    in property <length> high: Tokens.choice-picture-height;
     width: Tokens.choice-picture-width;
-    height: Tokens.choice-picture-height + Tokens.space-snug + Tokens.control-text-height;
+    height: root.high + Tokens.space-snug + Tokens.control-text-height;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.radio-button;
@@ -540,7 +550,7 @@ export component Picture inherits Press {
     }
     Rectangle {
         y: 0px;
-        height: Tokens.choice-picture-height;
+        height: root.high;
         Ring {
             width: 100%;
             height: 100%;
@@ -574,7 +584,7 @@ export component Picture inherits Press {
         }
     }
     Words {
-        y: Tokens.choice-picture-height + Tokens.space-snug;
+        y: root.high + Tokens.space-snug;
         width: 100%;
         height: Tokens.control-text-height;
         text: root.text;

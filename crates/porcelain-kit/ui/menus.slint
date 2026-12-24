@@ -2,7 +2,7 @@
 // draws them, so they are never cut off by what opened them.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme } from "theme.slint";
-import { OverGlass, Icon, Words, Small, Middle, Heading, Line, Tips } from "base.slint";
+import { OverGlass, Icon, AppIcon, Words, Small, Middle, Heading, Line, Tips } from "base.slint";
 
 // An entry in a menu inside a menu.
 export struct SubItem {
@@ -39,6 +39,8 @@ export global Menus {
     in-out property <Answer> answer;
     in-out property <[MenuItem]> items;
     in-out property <[string]> choices;
+    // When the choices are apps: which ones, for their pictures.
+    in-out property <[string]> apps;
     in-out property <int> current: -1;
     // The left end, or the right one with `to-left`; the top, and the bottom if it opens upward.
     in-out property <length> at-x;
@@ -55,7 +57,11 @@ export global Menus {
     }
     // A drop-down list: `right` is where it ends.
     public function choose(choices: [string], current: int, right: length, y: length, up: length) -> int {
+        return root.choose-app(choices, [], current, right, y, up);
+    }
+    public function choose-app(choices: [string], apps: [string], current: int, right: length, y: length, up: length) -> int {
         root.items = [];
+        root.apps = apps;
         root.choices = choices;
         root.current = current;
         root.place(right, y, up, true);
@@ -442,6 +448,12 @@ export component MenuLayer inherits Rectangle {
                     padding-left: Tokens.settings-dropdown-inset;
                     padding-right: Tokens.settings-dropdown-inset;
                     spacing: Tokens.menu-row-icon-gap;
+                    if Menus.apps.length > 0: Middle {
+                        AppIcon {
+                            app: Menus.apps[i];
+                            size: Tokens.bar-icon-size;
+                        }
+                    }
                     Words {
                         text: choice;
                         lit: i == root.at;
@@ -496,14 +508,16 @@ export component MenuLayer inherits Rectangle {
     Opening {
         open: Tips.open;
         width: ceil(tip.preferred-width / 1px) * 1px + 2 * Tokens.dock-label-padding;
-        height: Tokens.dock-label-height;
+        // More than one line gets room above and below, and a menu's corners.
+        private property <bool> tall: tip.preferred-height > Tokens.dock-label-height;
+        height: self.tall ? ceil(tip.preferred-height / 1px) * 1px + 2 * Tokens.space-small : Tokens.dock-label-height;
         private property <bool> above: Tips.top > root.height / 2;
         x: clamp(Tips.middle - self.width / 2, root.room, root.width - self.width - root.room);
         y: self.above ? Tips.top - self.height - Tokens.space-small : Tips.bottom + Tokens.space-small;
         OverGlass {
             width: 100%;
             height: 100%;
-            radius: Tokens.radius-control;
+            radius: parent.tall ? Tokens.radius-card : Tokens.radius-control;
         }
         tip := Small {
             x: Tokens.dock-label-padding;

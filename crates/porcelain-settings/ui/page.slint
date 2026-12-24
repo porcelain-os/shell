@@ -1,0 +1,84 @@
+// What every page is made of: groups, one under the other.
+import { Tokens, Card, Heading, Small, ListRow, Slider, IconButton, Words } from "@porcelain";
+
+export component Page inherits VerticalLayout {
+    spacing: Tokens.settings-section-gap;
+    alignment: start;
+}
+
+// Rows in a card, with a name above it. Under it, only what can't be known otherwise: how things
+// are now, or why something doesn't work. Never what a setting does; its name says that.
+export component Group inherits VerticalLayout {
+    in property <string> name;
+    in property <string> note;
+    spacing: Tokens.settings-heading-gap;
+    if root.name != "": Heading {
+        text: root.name;
+    }
+    Card {
+        VerticalLayout {
+            @children
+        }
+    }
+    if root.note != "": Small {
+        height: Tokens.settings-heading-height;
+        text: root.note;
+    }
+}
+
+// Something between two ends, like slow and fast. The sliders of a page sit under each other.
+export component SlideRow inherits ListRow {
+    in property <string> from;
+    in property <string> to;
+    in-out property <float> value;
+    callback moved();
+    HorizontalLayout {
+        spacing: Tokens.space-medium;
+        Small {
+            horizontal-alignment: right;
+            text: root.from;
+        }
+        Slider {
+            name: root.text;
+            width: Tokens.settings-dropdown-width - 2 * Tokens.space-huge;
+            value <=> root.value;
+            changed-to => {
+                root.moved();
+            }
+        }
+        Small {
+            width: 1.5 * Tokens.space-huge;
+            horizontal-alignment: right;
+            text: root.to;
+        }
+    }
+}
+
+// A page opened from another: its name, and the way back.
+export component BackRow inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> to;
+    callback back;
+    public function take-focus() {
+        away.take-focus();
+    }
+    spacing: Tokens.space-small;
+    away := IconButton {
+        icon: "chevron-left";
+        name: "Back to " + root.to;
+        clicked => {
+            root.back();
+        }
+        key(event) => {
+            if event.text == Key.Escape {
+                root.back();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    Words {
+        text: root.name;
+        strong: true;
+    }
+}

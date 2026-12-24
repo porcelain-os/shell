@@ -1,0 +1,118 @@
+// What the pages show, and what they ask for. src/window.rs owns all of it.
+import { Segment, SortItem } from "@porcelain";
+
+export struct Screen {
+    // The name niri knows it by, and the one people see.
+    id: string,
+    name: string,
+    resolutions: [string],
+    resolution: int,
+    rates: [string],
+    rate: int,
+    sizes: [Segment],
+    size: int,
+}
+
+// How a mouse or a touchpad behaves. Speeds go from 0 to 1.
+export struct Pointer {
+    speed: float,
+    scroll-speed: float,
+    // 0: the usual way. 1: the other way round.
+    direction: int,
+    left-handed: bool,
+    // Only a touchpad has these.
+    tap: bool,
+    ignore-while-typing: bool,
+}
+
+export struct Night {
+    on: bool,
+    from-hours: int,
+    from-minutes: int,
+    to-hours: int,
+    to-minutes: int,
+    // 0 to 1.
+    strength: float,
+}
+
+// A key that is held down: how long until it repeats, and how fast then. Both from 0 to 1.
+export struct Repeat {
+    wait: float,
+    speed: float,
+}
+
+// When the screen turns off and the computer sleeps: the times to choose from, and the chosen one.
+export struct Rest {
+    screens: [string],
+    screen: int,
+    sleeps: [string],
+    sleep: int,
+}
+
+// Something about the computer. It may have two of them, like graphics chips.
+export struct Detail {
+    name: string,
+    values: [string],
+}
+
+export global Settings {
+    // Appearance. What is on now is in the kit's Theme.
+    callback set-dark(on: bool);
+    callback set-solid(on: bool);
+    callback set-reduce-motion(on: bool);
+    in property <image> light-wallpaper;
+    in property <image> dark-wallpaper;
+
+    // Displays
+    in-out property <[Screen]> screens;
+    callback set-resolution(screen: string, index: int);
+    callback set-rate(screen: string, index: int);
+    callback set-size(screen: string, index: int);
+
+    // Dock: the apps in it, and those that could be.
+    in property <[SortItem]> dock;
+    in property <[string]> more-names;
+    in property <[string]> more-apps;
+    callback move-app(from: int, to: int);
+    callback remove-app(index: int);
+    callback add-app(index: int);
+
+    // Night light, mouse, touchpad and holding a key down: each is changed right here, and then
+    // `changed` says so. `typed` waits for the rest of a time that is being typed.
+    in-out property <Night> night;
+    in-out property <Pointer> mouse;
+    in-out property <Pointer> touchpad;
+    in-out property <Repeat> repeat;
+    callback changed();
+    callback typed();
+    // When night light comes on or goes off next, and the displays that can't do it.
+    in property <string> night-next;
+    in property <string> night-not-on;
+
+    // Keyboard
+    in property <[SortItem]> languages;
+    in property <int> most-languages;
+    in property <[string]> found-languages;
+    in property <[string]> shortcuts;
+    in-out property <int> shortcut;
+    // Says what the Engine key is, the first few times.
+    in property <string> engine-key;
+    callback find-language(words: string);
+    callback add-language(index: int);
+    callback move-language(from: int, to: int);
+    callback remove-language(index: int);
+    callback set-shortcut(index: int);
+
+    // Power
+    in property <bool> has-battery;
+    in property <bool> can-sleep;
+    in-out property <Rest> on-battery;
+    in-out property <Rest> plugged-in;
+    callback set-screen-off(battery: bool, index: int);
+    callback set-sleep(battery: bool, index: int);
+
+    // About
+    in property <string> version;
+    in property <[Detail]> details;
+    pure callback logo(size: length, scale: float) -> image;
+}

@@ -406,4 +406,169 @@ mod tests {
             wrong[..wrong.len().min(12)].join("\n")
         );
     }
+
+    /// The keyboard reaches everything, stays with what it moved, comes back when a list closes,
+    /// and brings what it goes to into view.
+    #[test]
+    fn the_keyboard_can_do_all_of_it() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let now = Rc::new(Cell::new(Duration::ZERO));
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: now.clone(),
+        }))
+        .expect("no other platform yet");
+        let keys = crate::Keys::new().unwrap();
+        porcelain_kit::connect!(&keys);
+        let item = |name: &str| crate::SortItem {
+            text: name.into(),
+            ..Default::default()
+        };
+        let rows = Rc::new(slint::VecModel::from_iter(["a", "b", "c", "d"].map(item)));
+        keys.set_items(rows.clone().into());
+        keys.on_moved({
+            let rows = rows.clone();
+            move |from, to| {
+                let row = rows.remove(from as usize);
+                rows.insert(to as usize, row);
+            }
+        });
+        keys.on_removed({
+            let rows = rows.clone();
+            move |at| {
+                rows.remove(at as usize);
+            }
+        });
+        let (added, last) = (Rc::new(Cell::new(-1)), Rc::new(Cell::new(0)));
+        keys.on_added({
+            let added = added.clone();
+            move |at| added.set(at)
+        });
+        keys.on_last({
+            let last = last.clone();
+            move || last.set(last.get() + 1)
+        });
+        keys.show().unwrap();
+        window.set_size(PhysicalSize::new(480, 150));
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        let settle = || {
+            for _ in 0..4 {
+                now.set(now.get() + Duration::from_millis(400));
+                slint::platform::update_timers_and_animations();
+                let mut pixels = vec![PremultipliedRgbaColor::default(); 480 * 150];
+                window.draw_if_needed(|renderer| {
+                    renderer.render(&mut pixels, 480);
+                });
+            }
+        };
+        let press = |held: Option<Key>, key: Key| {
+            let held = held.map(slint::SharedString::from);
+            let key = slint::SharedString::from(key);
+            if let Some(text) = held.clone() {
+                window.dispatch_event(WindowEvent::KeyPressed { text });
+            }
+            window.dispatch_event(WindowEvent::KeyPressed { text: key.clone() });
+            window.dispatch_event(WindowEvent::KeyReleased { text: key });
+            if let Some(text) = held {
+                window.dispatch_event(WindowEvent::KeyReleased { text });
+            }
+            settle();
+        };
+        let order = || {
+            use slint::Model as _;
+            rows.iter()
+                .map(|row| row.text.to_string())
+                .collect::<String>()
+        };
+        settle();
+        // The drop-down list, twice: the keyboard is back at it after the first time.
+        for want in [1, 2] {
+            for key in [Key::Tab, Key::Return, Key::DownArrow, Key::Return]
+                .into_iter()
+                .skip(want as usize - 1)
+            {
+                press(None, key);
+            }
+            assert_eq!(keys.get_value(), want);
+        }
+        press(None, Key::Return);
+        press(None, Key::Escape);
+        assert_eq!(keys.get_value(), 2);
+        // The mouse takes the first row by its handle and puts it third, then back.
+        let mouse = |x: f32, y: f32, pressed: Option<bool>| {
+            let position = LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            window.dispatch_event(match pressed {
+                None => WindowEvent::PointerMoved { position },
+                Some(true) => WindowEvent::PointerPressed { position, button },
+                Some(false) => WindowEvent::PointerReleased { position, button },
+            });
+            settle();
+        };
+        for (from, to, want) in [(58., 154., "bcad"), (144., 48., "abcd")] {
+            mouse(24., from, None);
+            mouse(24., from, Some(true));
+            mouse(24., f32::midpoint(from, to), None);
+            mouse(24., to, None);
+            assert_eq!(order(), if want == "bcad" { "abcd" } else { "bcad" });
+            mouse(24., to, Some(false));
+            assert_eq!(order(), want);
+        }
+        // The first row goes down twice, and the keyboard with it.
+        press(None, Key::Tab);
+        press(Some(Key::Alt), Key::DownArrow);
+        assert_eq!(order(), "bacd");
+        press(Some(Key::Alt), Key::DownArrow);
+        assert_eq!(order(), "bcad");
+        // Without Alt only the keyboard moves on; then the row after a removed one has it.
+        press(None, Key::UpArrow);
+        press(None, Key::Delete);
+        assert_eq!(order(), "bad");
+        press(None, Key::Delete);
+        assert_eq!(order(), "bd");
+        press(None, Key::DownArrow);
+        press(None, Key::Backspace);
+        assert_eq!(order(), "b");
+        press(None, Key::Tab);
+        press(None, Key::Return);
+        press(None, Key::DownArrow);
+        press(None, Key::Return);
+        assert_eq!(added.get(), 1);
+        // The last thing is out of sight until the keyboard gets there.
+        press(None, Key::Tab);
+        press(None, Key::Return);
+        assert_eq!(last.get(), 1);
+        let down = keys.get_scrolled();
+        assert!(down < 0., "it didn't scroll down: {down}");
+        for _ in 0..3 {
+            press(None, Key::Backtab);
+        }
+        assert_eq!(keys.get_scrolled(), 0.);
+        // An explanation opens and closes with the keyboard, and closes when the keyboard leaves.
+        for _ in 0..4 {
+            press(None, Key::Tab);
+        }
+        assert!(!keys.get_explains());
+        for (key, want) in [
+            (Key::Return, true),
+            (Key::Return, false),
+            (Key::Space, true),
+            (Key::Escape, false),
+            (Key::Return, true),
+            (Key::Backtab, false),
+        ] {
+            press(None, key);
+            assert_eq!(keys.get_explains(), want);
+        }
+        // With the mouse: by resting on it, and by a click, which doesn't take it away again.
+        press(None, Key::Tab);
+        mouse(15., 130., None);
+        assert!(keys.get_explains());
+        mouse(300., 20., None);
+        assert!(!keys.get_explains());
+        for pressed in [None, Some(true), Some(false)] {
+            mouse(15., 130., pressed);
+        }
+        assert!(keys.get_explains());
+    }
 }

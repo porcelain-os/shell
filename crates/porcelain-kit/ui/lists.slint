@@ -1,10 +1,13 @@
 // Rows, and everything made of them.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
-import { Ring, Edge, Slab, Icon, Words, Small, Heading, Line, Press, Middle } from "base.slint";
+import { Ring, Edge, Slab, Icon, AppIcon, Words, Small, Heading, Line, Press, Middle } from "base.slint";
+import { IconButton } from "buttons.slint";
+import { Menus } from "menus.slint";
 
 // A row in a card. What belongs at its end, like a switch, goes inside it. With `presses` the
-// whole row can be clicked.
+// whole row can be clicked. `under` is only for how things are now, or why something doesn't work;
+// what a setting does is said by its name.
 export component ListRow inherits Press {
     in property <string> icon;
     in property <string> text;
@@ -61,6 +64,37 @@ export component ListRow inherits Press {
             horizontal-stretch: 0;
             alignment: center;
             @children
+        }
+    }
+}
+
+// The last row of a card whose rows are apps: opens a list to add one more.
+export component AddApp inherits ListRow {
+    in property <[string]> names;
+    // Which apps they are, for their pictures.
+    in property <[string]> apps;
+    callback picked(index: int);
+    private property <int> ticket;
+    private property <int> news: root.ticket > 0 && Menus.answer.ticket == root.ticket ? Menus.answer.count : 0;
+    private property <bool> open: Menus.open && Menus.ticket == root.ticket;
+    icon: "plus";
+    text: "Add an app";
+    presses: true;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    clicked => {
+        if root.names.length > 0 {
+            root.ticket = Menus.choose-app(root.names, root.apps, -1, root.absolute-position.x + root.inset - Tokens.settings-dropdown-inset + Tokens.settings-dropdown-width, root.absolute-position.y + root.height - Tokens.space-small, root.absolute-position.y + Tokens.space-small);
+        }
+    }
+    changed news => {
+        if root.news > 0 {
+            root.picked(Menus.answer.index);
+        }
+    }
+    changed open => {
+        if !root.open {
+            root.take-focus();
         }
     }
 }
@@ -151,12 +185,16 @@ export component Picks inherits Rectangle {
                 accessible-action-default => {
                     self.clicked();
                 }
+                // Also for the chosen one: that leads back to where it starts.
                 clicked => {
-                    if root.current != i {
-                        root.current = i;
-                        root.picked(i);
-                    }
+                    root.current = i;
+                    root.picked(i);
                     keys.focus();
+                }
+                changed chosen => {
+                    if self.chosen && keys.has-focus {
+                        Theme.hold(self.absolute-position.x, self.absolute-position.y, self.height);
+                    }
                 }
                 Ring {
                     width: 100%;
@@ -253,19 +291,32 @@ export component Unfold inherits VerticalLayout {
 export struct SortItem {
     icon: string,
     text: string,
+    // An app, shown with its own picture instead of an icon.
+    app: string,
 }
 
 // Rows to put in order by their handle, or with Alt and the arrows. The app moves the item in its
-// list when `moved` says so.
+// list when `moved` says so. With `removes` each row also has an x, and Delete does the same; the
+// handle then sits in front, far from it.
 export component Sortable inherits Rectangle {
     in property <[SortItem]> items;
     in property <length> row-height: Tokens.settings-row-height;
+    in property <bool> removes;
     callback moved(from: int, to: int);
+    callback removed(index: int);
     private property <int> dragged: -1;
     private property <length> by;
     private property <int> to: clamp(root.dragged + round(root.by / root.row-height), 0, root.items.length - 1);
+    // The row the keyboard goes to next: it stays with what it moved.
+    private property <int> next: -1;
     height: root.items.length * root.row-height;
     vertical-stretch: 0;
+    function move(from: int, to: int) {
+        if to >= 0 && to < root.items.length {
+            root.next = to;
+            root.moved(from, to);
+        }
+    }
     for item[i] in root.items: row := Rectangle {
         private property <bool> held: i == root.dragged;
         // The others make room for the one being dragged.
@@ -275,11 +326,28 @@ export component Sortable inherits Rectangle {
             duration: root.dragged < 0 ? 0ms : Theme.move;
             easing: Tokens.motion-glide;
         }
+        private property <bool> mine: root.next == i;
+        function take() {
+            if self.mine {
+                root.next = -1;
+                focus.focus();
+            }
+        }
+        init => {
+            self.take();
+        }
+        changed mine => {
+            self.take();
+        }
         x: 0px;
         y: i * root.row-height + (self.held ? root.by : self.aside);
         width: 100%;
         height: root.row-height;
         z: self.held ? 1 : 0;
+        accessible-role: AccessibleRole.list-item;
+        accessible-label: item.text;
+        accessible-description: root.removes ? "Alt and the arrow keys move it, Delete removes it" : "Alt and the arrow keys move it";
+        accessible-item-index: i;
         if row.held: Slab {
             x: Tokens.space-tight;
             y: Tokens.space-tight;
@@ -287,63 +355,98 @@ export component Sortable inherits Rectangle {
             height: parent.height - 2 * Tokens.space-tight;
             radius: Tokens.radius-row;
         }
+        Ring {
+            x: Tokens.settings-dropdown-padding;
+            y: Tokens.space-tight;
+            width: parent.width - 2 * self.x;
+            height: parent.height - 2 * self.y;
+            radius: Tokens.radius-row;
+            shown: focus.has-focus && Theme.keyboard;
+        }
+        focus := FocusScope {
+            width: 100%;
+            height: 100%;
+            focus-on-click: false;
+            focus-gained(_) => {
+                Theme.hold(row.absolute-position.x, row.absolute-position.y, row.height);
+            }
+            key-pressed(event) => {
+                if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                    if event.modifiers.alt {
+                        root.move(i, event.text == Key.UpArrow ? i - 1 : i + 1);
+                    } else {
+                        root.next = event.text == Key.UpArrow ? max(i - 1, 0) : min(i + 1, root.items.length - 1);
+                    }
+                    return accept;
+                }
+                if root.removes && (event.text == Key.Delete || event.text == Key.Backspace) {
+                    root.next = min(i, root.items.length - 2);
+                    root.removed(i);
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        // Takes the row along: over the handle, and up to the words if it sits in front of them.
+        grip := TouchArea {
+            x: root.removes ? 0px : row.width - self.width - Tokens.menu-inset + Tokens.space-snug;
+            width: root.removes ? words.x : Tokens.button-icon + 2 * Tokens.space-snug;
+            mouse-cursor: MouseCursor.grab;
+            moved => {
+                root.dragged = i;
+                root.by = clamp(root.by + self.mouse-y - self.pressed-y, -1 * i * root.row-height, (root.items.length - 1 - i) * root.row-height);
+            }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                    if event.kind == PointerEventKind.up && root.dragged >= 0 && root.to != root.dragged {
+                        root.moved(root.dragged, root.to);
+                    }
+                    root.dragged = -1;
+                    root.by = 0px;
+                }
+            }
+        }
         HorizontalLayout {
             padding-left: Tokens.menu-inset;
-            padding-right: Tokens.menu-inset;
+            padding-right: root.removes ? Tokens.menu-inset - (Tokens.button-icon-button - Tokens.button-icon) / 2 : Tokens.menu-inset;
             spacing: Tokens.menu-row-icon-gap;
+            if root.removes: Middle {
+                Icon {
+                    name: "menu";
+                    size: Tokens.button-icon;
+                    lit: grip.has-hover || row.held;
+                }
+            }
+            if item.app != "": Middle {
+                AppIcon {
+                    app: item.app;
+                }
+            }
             if item.icon != "": Middle {
                 Icon {
                     name: item.icon;
                 }
             }
-            Words {
+            words := Words {
                 text: item.text;
                 horizontal-stretch: 1;
             }
-            Middle {
-                grip := Rectangle {
-                    width: Tokens.button-icon;
-                    height: Tokens.button-icon;
-                    accessible-role: AccessibleRole.button;
-                    accessible-label: "Move " + item.text;
-                    focus := FocusScope {
-                        focus-on-click: false;
-                        key-pressed(event) => {
-                            if event.text == Key.UpArrow && i > 0 {
-                                root.moved(i, i - 1);
-                                return accept;
-                            }
-                            if event.text == Key.DownArrow && i < root.items.length - 1 {
-                                root.moved(i, i + 1);
-                                return accept;
-                            }
-                            return reject;
-                        }
-                    }
-                    Icon {
-                        name: "menu";
-                        size: Tokens.button-icon;
-                        lit: touch.has-hover || row.held || (focus.has-focus && Theme.keyboard);
-                    }
-                    touch := TouchArea {
-                        x: -1 * Tokens.space-snug;
-                        y: -1 * Tokens.space-snug;
-                        width: parent.width + 2 * Tokens.space-snug;
-                        height: parent.height + 2 * Tokens.space-snug;
-                        mouse-cursor: MouseCursor.grab;
-                        moved => {
-                            root.dragged = i;
-                            root.by = clamp(root.by + self.mouse-y - self.pressed-y, -1 * i * root.row-height, (root.items.length - 1 - i) * root.row-height);
-                        }
-                        pointer-event(event) => {
-                            if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
-                                if root.dragged >= 0 && root.to != root.dragged {
-                                    root.moved(root.dragged, root.to);
-                                }
-                                root.dragged = -1;
-                                root.by = 0px;
-                            }
-                        }
+            if !root.removes: Middle {
+                Icon {
+                    name: "menu";
+                    size: Tokens.button-icon;
+                    lit: grip.has-hover || row.held;
+                }
+            }
+            if root.removes: Middle {
+                IconButton {
+                    icon: "x";
+                    name: "Remove";
+                    size: Tokens.button-icon;
+                    takes-focus: false;
+                    accessible-label: "Remove " + item.text;
+                    clicked => {
+                        root.removed(i);
                     }
                 }
             }
@@ -395,7 +498,8 @@ component ScrollBar inherits Rectangle {
     }
 }
 
-// Anything that scrolls, with our thin scroll bar. It shows while you scroll, then goes.
+// Anything that scrolls, with our thin scroll bar. It shows while you scroll, then goes. The keyboard
+// scrolls it too, to what it goes to.
 export component Scroller inherits Rectangle {
     in property <length> content-height;
     in-out property <length> at <=> flick.content-y;
@@ -403,6 +507,14 @@ export component Scroller inherits Rectangle {
     clip: true;
     public function show(y: length, height: length) {
         flick.content-y = clamp(flick.content-y, root.height - y - height, -1 * y);
+    }
+    // What gets the keyboard comes into view, with some room around it.
+    private property <int> holds: Theme.holds;
+    changed holds => {
+        if Theme.held-x >= root.absolute-position.x && Theme.held-x < root.absolute-position.x + root.width {
+            root.show(Theme.held-y - root.absolute-position.y - flick.content-y - Tokens.space-medium, Theme.held-height + 2 * Tokens.space-medium);
+            flick.content-y = clamp(flick.content-y, root.height - flick.content-height, 0px);
+        }
     }
     flick := Flickable {
         width: 100%;

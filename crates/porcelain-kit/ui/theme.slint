@@ -17,6 +17,20 @@ export global Theme {
     // Whether the keyboard was used last. Only then does what holds it show a ring.
     in-out property <bool> keyboard;
 
+    // Where the thing is that the keyboard just went to: a Scroller around it brings it into view.
+    in-out property <int> holds;
+    in-out property <length> held-x;
+    in-out property <length> held-y;
+    in-out property <length> held-height;
+    public function hold(x: length, y: length, height: length) {
+        if root.keyboard {
+            root.held-x = x;
+            root.held-y = y;
+            root.held-height = height;
+            root.holds += 1;
+        }
+    }
+
     // Counts the looks behind a menu; `look-behind` takes one, and says whether it worked.
     in-out property <int> looks;
     callback look-behind() -> bool;
@@ -65,6 +79,10 @@ export global Art {
     pure callback graph(values: [float], width: length, height: length, filled: bool, scale: float) -> image;
     pure callback dashes(width: length, height: length, radius: length, scale: float) -> image;
     pure callback initials(name: string) -> string;
+    // An app's own picture, and whether it is one color, like an icon. Windows that show other apps
+    // fill these two in themselves; `connect!` doesn't.
+    pure callback app(id: string, size: length, scale: float) -> image;
+    pure callback app-is-icon(id: string) -> bool;
     // 0 is Monday. Months run from 1 to 12.
     pure callback weekday(year: int, month: int, day: int) -> int;
     pure callback days-in(year: int, month: int) -> int;

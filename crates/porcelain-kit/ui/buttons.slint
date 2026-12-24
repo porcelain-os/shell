@@ -1,7 +1,7 @@
 // Things to press.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
-import { Glow, Ring, Slab, Icon, Words, Small, Press, Middle, Tip, Crisp, Groove, UprightLine, Whole } from "base.slint";
+import { Glow, Ring, Slab, Icon, Words, Small, Press, Middle, Tip, Tips, Crisp, Groove, UprightLine, Whole } from "base.slint";
 import { Dots } from "loading.slint";
 import { MenuItem, Menus } from "menus.slint";
 
@@ -159,6 +159,67 @@ export component IconButton inherits Press {
         height: 100%;
         text: root.name;
         resting: root.hovered && !root.pressed;
+    }
+}
+
+// Explains a word nobody can know yet, next to it: rest the mouse on it, click it, or press Space.
+// One or two short lines ("\n" between them). `name` is read aloud, like "About the Engine key".
+export component Info inherits Press {
+    in property <string> name;
+    in property <string> text;
+    in property <length> size: Tokens.settings-small-icon;
+    private property <bool> open: Tips.open && Tips.text == root.text;
+    function show() {
+        Tips.show(root.text, root.absolute-position.x + root.width / 2, root.absolute-position.y, root.absolute-position.y + root.height);
+    }
+    width: Tokens.button-icon-button;
+    height: Tokens.button-icon-button;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.name;
+    accessible-description: root.text;
+    accessible-action-default => {
+        root.show();
+    }
+    clicked => {
+        if root.open && !root.hovered {
+            Tips.open = false;
+        } else {
+            root.show();
+        }
+    }
+    key(event) => {
+        if event.text == Key.Escape && root.open {
+            Tips.open = false;
+            return accept;
+        }
+        return reject;
+    }
+    changed focused => {
+        if !root.focused && root.open && !root.hovered {
+            Tips.open = false;
+        }
+    }
+    Ring {
+        width: 100%;
+        height: 100%;
+        shown: root.focused;
+    }
+    Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        name: "info";
+        size: root.size;
+        ink: root.lit ? Colors.text : Colors.secondary-text;
+        lit: root.lit;
+        pressed: root.pressed;
+    }
+    Tip {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        resting: root.hovered;
     }
 }
 

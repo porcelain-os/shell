@@ -173,11 +173,29 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
 `porcelain-settings`):
 
 - Appearance: light or dark, Reduce transparency, Reduce motion.
-- Displays: each connected display's resolution, refresh rate and size. Sizes that would leave
-  no room for this window aren't offered.
-- Dock: the pinned apps. Drag them into order (or Alt with the arrow keys), remove them, and add
-  others.
-- About: the version, the computer, and Credits.
+- Displays: each connected display's resolution, refresh rate, and text and app size. Sizes that
+  would leave no room for this window aren't offered.
+- Night light: on or off, from when to when, and how strong. It says when it comes on or goes off
+  next, and which displays can't do it.
+- Dock: the pinned apps. Drag them into order (or Alt with the arrow keys), remove them (the x,
+  or Delete), and add others.
+- Mouse and Touchpad, a page each: speed, scrolling, left-handed, and for a touchpad tapping and
+  a rest while typing.
+- Keyboard: up to four languages, in order, from a list with a search; the shortcut that switches
+  between them; how long a key is held before it repeats, and how fast then. People see the Super
+  key as the Engine key; an info icon explains it the first three times (counted in
+  `~/.local/state/porcelain/engine-key-seen`).
+- Power: when the screen turns off and the computer sleeps, on battery and plugged in. Sleep never
+  comes before the screen's time, so neither setting is without effect.
+- About: the version, the computer (its name, device, processor, graphics, memory, storage, and
+  the day the system is from), and Credits. What isn't known is left out.
+
+Nothing is there only for show. A page or a row that would do nothing on this computer isn't
+there (`src/pages.rs`), going by the daemon's status below: no Touchpad page without a touchpad,
+no battery times without a battery.
+
+No text explains what a setting does: its name does. Small text only says how things are now, why
+something doesn't work, or what went wrong.
 
 There is no Save button: every change is written at once to
 `~/.config/porcelain/settings.json`, which the settings daemon, the bar and the dock follow. The
@@ -195,9 +213,27 @@ displays in it, with the resolutions they offer.
       "available": ["1920x1080@60", "1280x800@59.81"]
     }
   },
-  "dock": { "pinned": ["foot", "porcelain-settings"] }
+  "dock": { "pinned": ["foot", "porcelain-settings"] },
+  "input": {
+    "mouse": { "natural_scroll": false, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false },
+    "touchpad": {
+      "natural_scroll": true, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false,
+      "tap_to_click": true, "ignore_while_typing": true
+    },
+    "keyboard": {
+      "layouts": [{ "layout": "us", "variant": "" }, { "layout": "cz", "variant": "qwerty" }],
+      "switch_shortcut": "super_space", "repeat_delay": 600, "repeat_rate": 25
+    }
+  },
+  "night_light": { "enabled": false, "start": "20:00", "end": "07:00", "strength": 50 },
+  "power": {
+    "battery": { "screen_off": 5, "sleep": 15 },
+    "charger": { "screen_off": 10, "sleep": "never" }
+  }
 }
 ```
+
+Every field can be left out; except for `layouts` and `switch_shortcut`, these are the defaults.
 
 `porcelain-settings --daemon` runs with the session (as `porcelain-settings-daemon`, a small
 program without the window) and applies the file at login and each time
@@ -212,10 +248,12 @@ bigger: 1.25 is 125%), and dark mode to the apps that don't read this file:
 A resolution the display doesn't offer, or a scale outside 0.5 to 4, is skipped, so a typo
 never leaves the screen black. The dock follows `pinned` as soon as the file is saved.
 
-The window is in `crates/porcelain-settings/ui`. Its colors, sizes and timings are the design
-tokens, which `build.rs` writes into a Slint file, so nothing there is a value of its own
-(`tests/design_values.rs` checks that too). Its icons are drawn by the same code as the bar's
-and the dock's. Everything can be done with the keyboard, and screen readers get every control.
+The window is in `crates/porcelain-settings/ui`, made of the parts in
+[`crates/porcelain-kit`](crates/porcelain-kit/README.md): no control is drawn here, and no color,
+size or time is a value of its own (`tests/design_values.rs` checks that). Everything can be done
+with the keyboard, and screen readers get every control. A new page is a file with a `Page` in
+it, plus its name and icon in `src/pages.rs` and one line that shows it in `settings.slint`; what
+it reads and changes goes in `state.slint`.
 
 Behind the window, niri blurs what the glass shows:
 
@@ -228,6 +266,34 @@ window-rule {
     }
 }
 ```
+
+## The settings daemon
+
+Besides passing settings on, it does what needs someone there all the time. It sleeps until
+something happens; nothing polls.
+
+- Mouse, touchpad and keyboard: `input` goes to niri (`SetInput`; a niri without it only costs a
+  line in the log). Without `layouts`, the keyboard layout chosen in the installer stays. There
+  can be four, which `switch_shortcut` goes through: `super_space`, `alt_shift`, `caps_lock` or
+  `none`. Until one is picked, the installer's shortcut stays too, or it's Super+Space for layouts
+  set here.
+- Night light: the displays get warmer between `start` and `end` (the same time is all day), up
+  to 2500 K at strength 100. It fades in and out over five minutes, and within a second when it's
+  changed by hand. It follows the clock and the time zone, and a display that is plugged in
+  later. By day, a newly chosen strength shows for two seconds. It uses niri's gamma control,
+  which only real displays have.
+- Screen and sleep: after this many minutes without anyone using the computer (or `"never"`), the
+  screen turns off and the computer goes to sleep, with separate times on battery and on the
+  charger. Apps that keep the screen on, such as video players, are respected, through Wayland,
+  `org.freedesktop.ScreenSaver` or logind. After every sleep, whatever caused it (a closed lid,
+  the power button, the time above), the screen comes back on by itself. There is no lock screen
+  yet: the computer wakes up to the desktop.
+
+What the settings can't do on this computer is in `$XDG_RUNTIME_DIR/porcelain/status.json`
+(`porcelain_settings::status`): `night_light` tells for each display whether it can be tinted,
+`input` whether niri takes the settings, `battery` whether there is one, `touchpad` whether there
+is one now, and `sleep` whether the computer can. `porcelain_settings::layouts` lists the keyboard
+layouts with their names.
 
 ## Building
 
@@ -243,7 +309,13 @@ cargo test
 `porcelain/test-popups.sh target/release/porcelain-shell` clicks through the menus and search in
 a real niri without a screen (it needs niri, sway and wlrctl), and
 `porcelain/test-settings.sh target/release/porcelain-settings` opens Settings there, clicks, and
-checks the picture and the settings file (it needs grim too). CI runs both.
+checks the picture and the settings file (it needs grim too).
+`porcelain/test-settings-pages.sh target/release/porcelain-settings` uses every control of the
+Night light, Mouse, Touchpad, Keyboard and Power pages with the keyboard, and checks what the
+settings file says after each.
+`porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off and the
+computer "sleep", with stand-ins for logind and UPower (see the script for what it needs). CI runs
+all four.
 
 ## Releases
 
@@ -260,8 +332,8 @@ The Porcelain OS name, logo, icons and other artwork (here, the logo and the Set
 [ASSETS-LICENSE.md](ASSETS-LICENSE.md).
 
 The status, menu, dock and Settings icons are Feather's (feathericons.com, MIT:
-[LICENSES/feather.txt](LICENSES/feather.txt)); the wired network icon is Lucide's
-"ethernet-port" (lucide.dev, ISC: [LICENSES/lucide.txt](LICENSES/lucide.txt)).
+[LICENSES/feather.txt](LICENSES/feather.txt)); the icons of the wired
+network, the mouse, the touchpad, the keyboard and night light are Lucide's (lucide.dev, ISC: [LICENSES/lucide.txt](LICENSES/lucide.txt)).
 
 Settings uses Slint under its GPL-3.0-only option, so the `porcelain-settings` program as a
 whole is under GPL version 3.

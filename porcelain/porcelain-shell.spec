@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.11.0
+Version:        0.12.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -50,6 +50,10 @@ Requires(post): fontconfig
 Requires(postun): fontconfig
 # Battery status (started on demand through D-Bus).
 Requires:       upower
+# The names of the keyboard layouts.
+Requires:       xkeyboard-config
+# The names of the graphics chips, for About.
+Requires:       hwdata
 # GPU drivers, loaded at run time.
 Requires:       mesa-dri-drivers
 Requires:       mesa-libEGL
@@ -105,6 +109,21 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Thu Dec 24 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.12.0-1
+- Settings is made of the design kit's parts: glass switches, choices, lists
+  and drop-downs, light and dark. What it does is the same
+- Settings: the keyboard moves between the dock's apps with the arrows, and
+  Delete takes one out. The page follows the keyboard
+- Settings has new pages: Night light, Mouse, Touchpad, Keyboard and Power. Only
+  what works on the computer is there
+- About shows more: the computer's name, graphics, storage, and the day the
+  system is from. The version is Porcelain's own
+- New in the settings file, applied at once:
+  mouse, touchpad and keyboard (with a niri that has SetInput), night light, and
+  when the screen turns off and the computer goes to sleep
+- The screen turns off after 5 minutes on battery and 10 on the charger, and on
+  battery the computer goes to sleep after 15. Playing video keeps it on
+
 * Wed Dec 23 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.11.0-1
 - New colors in light mode: the accent is a quiet green-blue, and small text a
   touch cooler

@@ -1,0 +1,186 @@
+import { Tokens, Colors, Card, ListRow, Line, LongList, Dropdown, Sortable, Field, State, Info, Middle } from "@porcelain";
+import { Page, Group, SlideRow, BackRow } from "page.slint";
+import { Settings } from "state.slint";
+
+export component KeyboardPage inherits Page {
+    callback add;
+    Group {
+        name: "Languages";
+        // The last one can't go: something has to be typed with.
+        if Settings.languages.length == 1: ListRow {
+            text: Settings.languages[0].text;
+        }
+        if Settings.languages.length > 1: Sortable {
+            removes: true;
+            items: Settings.languages;
+            moved(from, to) => {
+                Settings.move-language(from, to);
+            }
+            removed(index) => {
+                Settings.remove-language(index);
+            }
+        }
+        if Settings.languages.length < Settings.most-languages: VerticalLayout {
+            if Settings.languages.length > 0: Line { }
+            ListRow {
+                icon: "plus";
+                text: "Add a language";
+                presses: true;
+                clicked => {
+                    root.add();
+                }
+            }
+        }
+        // With one language there is nothing to switch.
+        if Settings.languages.length > 1: VerticalLayout {
+            Line { }
+            ListRow {
+                text: "Switch language with";
+                HorizontalLayout {
+                    spacing: Tokens.settings-small-icon-gap;
+                    // On the left, so nothing moves when it's gone.
+                    if Settings.engine-key != "": Middle {
+                        Info {
+                            name: "What is the Engine key?";
+                            text: Settings.engine-key;
+                        }
+                    }
+                    Middle {
+                        Dropdown {
+                            name: "Switch language with";
+                            choices: Settings.shortcuts;
+                            current <=> Settings.shortcut;
+                            picked(index) => {
+                                Settings.set-shortcut(index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Group {
+        name: "Holding a key down";
+        SlideRow {
+            text: "Wait before repeating";
+            from: "Short";
+            to: "Long";
+            value <=> Settings.repeat.wait;
+            moved => {
+                Settings.changed();
+            }
+        }
+        Line { }
+        SlideRow {
+            text: "Repeat speed";
+            from: "Slow";
+            to: "Fast";
+            value <=> Settings.repeat.speed;
+            moved => {
+                Settings.changed();
+            }
+        }
+    }
+}
+
+// Opened from Keyboard: every language there is, and a search. The search keeps the keyboard; the
+// arrows choose from the list and Enter adds.
+export component AddLanguagePage inherits Page {
+    // How much of it can be seen. The list scrolls, the search stays.
+    in property <length> room;
+    callback back;
+    private property <int> current;
+    private property <length> list-room: root.room - away.preferred-height - Tokens.menu-field-height - 2 * Tokens.settings-section-gap;
+    function add(index: int) {
+        if index < Settings.found-languages.length {
+            Settings.add-language(index);
+            root.back();
+        }
+    }
+    function go(to: int) {
+        root.current = clamp(to, 0, max(Settings.found-languages.length - 1, 0));
+        list.reveal(root.current);
+    }
+    init => {
+        Settings.find-language("");
+        search.take-focus();
+    }
+    away := BackRow {
+        name: "Add a language";
+        to: "Keyboard";
+        back => {
+            root.back();
+        }
+    }
+    search := Field {
+        hint: "Search";
+        icon: "search";
+        clears: true;
+        edited(words) => {
+            Settings.find-language(words);
+            list.at = 0px;
+            root.current = 0;
+        }
+        accepted => {
+            root.add(root.current);
+        }
+        key(event) => {
+            if event.text == Key.DownArrow || event.text == Key.UpArrow {
+                root.go(root.current + (event.text == Key.DownArrow ? 1 : -1));
+                return accept;
+            }
+            if event.text == Key.Escape {
+                root.back();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    Card {
+        height: Settings.found-languages.length > 0 ? min(list.content-height, root.list-room) : nothing.preferred-height;
+        nothing := VerticalLayout {
+            visible: Settings.found-languages.length == 0;
+            State {
+                icon: "search";
+                title: "No language found";
+                text: "Try its name in English.";
+            }
+        }
+        list := LongList {
+            width: 100%;
+            height: 100%;
+            total: Settings.found-languages.length;
+            each-height: Tokens.settings-row-height;
+            accessible-role: AccessibleRole.list;
+            accessible-label: "Languages";
+            for slot in list.slots: row := Rectangle {
+                private property <int> i: list.index(slot);
+                y: list.place-y(self.i);
+                width: list.width;
+                height: list.each-height;
+                visible: self.i < list.total;
+                Rectangle {
+                    x: Tokens.settings-dropdown-padding;
+                    y: Tokens.space-tight;
+                    width: parent.width - 2 * self.x;
+                    height: parent.height - 2 * self.y;
+                    border-radius: Tokens.radius-row;
+                    background: row.i == root.current ? Colors.chosen : transparent;
+                }
+                if row.i > 0: Line {
+                    y: 0px;
+                }
+                ListRow {
+                    text: Settings.found-languages[row.i];
+                    presses: true;
+                    takes-focus: false;
+                    accessible-item-index: row.i;
+                    accessible-item-selected: row.i == root.current;
+                    clicked => {
+                        root.add(row.i);
+                    }
+                }
+            }
+        }
+    }
+}

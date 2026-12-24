@@ -1,0 +1,55 @@
+import { ListRow, Line, Toggle, TimeField } from "@porcelain";
+import { Page, Group, SlideRow } from "page.slint";
+import { Settings } from "state.slint";
+
+export component NightLightPage inherits Page {
+    Group {
+        note: Settings.night-not-on;
+        ListRow {
+            text: "Night light";
+            Toggle {
+                name: "Night light";
+                on <=> Settings.night.on;
+                toggled => {
+                    Settings.changed();
+                }
+            }
+        }
+    }
+    // Off, the rest would do nothing.
+    if Settings.night.on: Group {
+        // Here and not next to the switch, which would move as it's pressed.
+        note: Settings.night-next;
+        ListRow {
+            text: "From";
+            TimeField {
+                hours <=> Settings.night.from-hours;
+                minutes <=> Settings.night.from-minutes;
+                edited => {
+                    Settings.typed();
+                }
+            }
+        }
+        Line { }
+        ListRow {
+            text: "To";
+            TimeField {
+                hours <=> Settings.night.to-hours;
+                minutes <=> Settings.night.to-minutes;
+                edited => {
+                    Settings.typed();
+                }
+            }
+        }
+        Line { }
+        SlideRow {
+            text: "Strength";
+            from: "Less";
+            to: "More";
+            value <=> Settings.night.strength;
+            moved => {
+                Settings.changed();
+            }
+        }
+    }
+}

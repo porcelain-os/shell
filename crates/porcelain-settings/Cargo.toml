@@ -11,9 +11,11 @@ repository.workspace = true
 rust-version = "1.95"
 
 [dependencies]
+porcelain-kit.workspace = true
 porcelain-ui.workspace = true
 anyhow.workspace = true
 cairo-rs.workspace = true
+dbus.workspace = true
 env_logger.workspace = true
 libc.workspace = true
 log.workspace = true
@@ -21,7 +23,13 @@ rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 slint.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+wayland-protocols-wlr.workspace = true
+
+[dev-dependencies]
+wayland-protocols-wlr = { workspace = true, features = ["server"] }
+wayland-server.workspace = true
 
 [build-dependencies]
-porcelain-theme.workspace = true
-slint-build.workspace = true
+porcelain-kit-build.workspace = true

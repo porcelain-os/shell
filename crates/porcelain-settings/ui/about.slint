@@ -1,0 +1,95 @@
+import { Tokens, Colors, Large, Small, Words, ListRow, Line, Icon } from "@porcelain";
+import { Page, Group, BackRow } from "page.slint";
+import { Settings } from "state.slint";
+
+// A name, and what it is.
+component FactRow inherits ListRow {
+    in property <[string]> values;
+    height: Tokens.settings-fact-row-height + (root.values.length - 1) * (Tokens.control-text-height + Tokens.list-under-gap);
+    accessible-value: root.values.length > 1 ? root.values[0] + ", " + root.values[1] : root.values[0];
+    VerticalLayout {
+        spacing: Tokens.list-under-gap;
+        for value in root.values: Words {
+            height: Tokens.control-text-height;
+            text: value;
+            quiet: true;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+export component AboutPage inherits Page {
+    callback credits;
+    VerticalLayout {
+        spacing: Tokens.settings-logo-gap;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: Settings.logo(Tokens.settings-logo, 1px / 1phx);
+                width: Tokens.settings-logo;
+                height: Tokens.settings-logo;
+                colorize: Colors.text;
+            }
+        }
+        Large {
+            text: "Porcelain OS";
+            horizontal-alignment: center;
+        }
+        if Settings.version != "": Small {
+            text: "Version " + Settings.version;
+            horizontal-alignment: center;
+        }
+    }
+    Group {
+        for detail in Settings.details: VerticalLayout {
+            FactRow {
+                text: detail.name;
+                values: detail.values;
+            }
+            Line { }
+        }
+        ListRow {
+            height: Tokens.settings-fact-row-height;
+            text: "Credits";
+            presses: true;
+            clicked => {
+                root.credits();
+            }
+            Icon {
+                name: "chevron-right";
+                size: Tokens.settings-small-icon;
+            }
+        }
+    }
+}
+
+// Opened from About. The one place that names what Porcelain is built on.
+export component CreditsPage inherits Page {
+    callback back;
+    init => {
+        away.take-focus();
+    }
+    away := BackRow {
+        name: "Credits";
+        to: "About";
+        back => {
+            root.back();
+        }
+    }
+    Group {
+        for credit[i] in [
+            { name: "Fedora Linux", value: "The system Porcelain is built on" },
+            { name: "niri", value: "The window system ours grew from" },
+            { name: "Slint", value: "Draws Porcelain's apps" },
+            { name: "Feather", value: "Icons" },
+            { name: "Lucide", value: "Icons" },
+            { name: "Red Hat Display and Mono", value: "Fonts" },
+        ]: VerticalLayout {
+            if i > 0: Line { }
+            FactRow {
+                text: credit.name;
+                values: [credit.value];
+            }
+        }
+    }
+}

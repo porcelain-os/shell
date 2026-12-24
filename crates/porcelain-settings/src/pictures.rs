@@ -1,5 +1,5 @@
-//! The window's pictures, drawn by the shell's own code so they match the bar and the dock:
-//! Feather icons and their glow, and apps' icons. Each is drawn once per size and scale.
+//! The window's pictures that aren't the design kit's: other apps' icons, drawn by the shell's own
+//! code so they match the dock, the logo and the wallpapers.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -7,7 +7,7 @@ use std::path::Path;
 
 use cairo::ImageSurface;
 use porcelain_ui::apps::{self, App, Picture};
-use porcelain_ui::paint::{self, Icon};
+use porcelain_ui::paint;
 use porcelain_ui::theme::LIGHT;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -44,75 +44,24 @@ fn image(surface: anyhow::Result<ImageSurface>) -> Image {
     }
 }
 
-fn icon(name: &str) -> Icon {
-    match name {
-        "sun" => Icon::Sun,
-        "monitor" => Icon::Monitor,
-        "sidebar" => Icon::Sidebar,
-        "info" => Icon::Info,
-        "menu" => Icon::Menu,
-        "plus" => Icon::Plus,
-        "x" => Icon::X,
-        "check" => Icon::Check,
-        "chevron-down" => Icon::ChevronDown,
-        "chevron-left" => Icon::ChevronLeft,
-        "chevron-right" => Icon::ChevronRight,
-        _ => Icon::Square,
-    }
-}
-
-/// Drawn pictures by what they show and their size and scale, in thousandths.
+/// Apps' pictures, each drawn once per size and scale.
 #[derive(Default)]
 pub struct Pictures {
-    drawn: RefCell<HashMap<(String, [i64; 4]), Image>>,
+    drawn: RefCell<HashMap<(String, [u64; 2]), Image>>,
 }
 
 impl Pictures {
-    fn get(
-        &self,
-        what: String,
-        size: [f64; 4],
-        draw: impl FnOnce() -> anyhow::Result<ImageSurface>,
-    ) -> Image {
-        let key = (what, size.map(|v| (v * 1000.).round() as i64));
+    pub fn app(&self, app: Option<&App>, id: &str, size: f64, scale: f64) -> Image {
+        let key = (id.to_owned(), [size.to_bits(), scale.to_bits()]);
         if let Some(image) = self.drawn.borrow().get(&key) {
             return image.clone();
         }
-        let picture = image(draw());
+        let picture = image(match picture(app) {
+            Picture::Glyph(icon) => paint::icon_sized(icon, size, scale, LIGHT.text, None),
+            Picture::Image(path) => paint::image(&path, size, scale, None),
+        });
         self.drawn.borrow_mut().insert(key, picture.clone());
         picture
-    }
-
-    /// An icon as a mask: the window colors it. The same for the glows.
-    pub fn icon(&self, name: &str, size: f64, scale: f64) -> Image {
-        self.get(format!("icon {name}"), [size, scale, 0., 0.], || {
-            paint::icon_sized(icon(name), size, scale, LIGHT.text, None)
-        })
-    }
-
-    pub fn glow(&self, name: &str, size: f64, scale: f64) -> Image {
-        self.get(format!("glow {name}"), [size, scale, 0., 0.], || {
-            let shape = paint::icon_sized(icon(name), size, scale, LIGHT.text, None)?;
-            paint::glow(&shape, 1., scale)
-        })
-    }
-
-    pub fn shape_glow(&self, width: f64, height: f64, radius: f64, scale: f64) -> Image {
-        self.get("shape".to_owned(), [width, height, radius, scale], || {
-            let shape = paint::shape(width, height, radius, LIGHT.text, false, scale)?;
-            paint::glow(&shape, 1., scale)
-        })
-    }
-
-    pub fn app(&self, app: Option<&App>, id: &str, size: f64, scale: f64) -> Image {
-        self.get(
-            format!("app {id}"),
-            [size, scale, 0., 0.],
-            || match picture(app) {
-                Picture::Glyph(icon) => paint::icon_sized(icon, size, scale, LIGHT.text, None),
-                Picture::Image(path) => paint::image(&path, size, scale, None),
-            },
-        )
     }
 
     /// Porcelain's logo, as a mask.
@@ -153,6 +102,7 @@ pub fn wallpaper(path: &str, width: f64) -> anyhow::Result<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use porcelain_ui::paint::Icon;
 
     #[test]
     fn icons_become_masks_with_transparent_corners() {
@@ -165,21 +115,17 @@ mod tests {
 
     #[test]
     fn every_icon_the_window_names_exists() {
-        for file in ["parts", "dropdown", "pages", "settings"] {
-            let path = format!("{}/ui/{file}.slint", env!("CARGO_MANIFEST_DIR"));
-            let text = std::fs::read_to_string(path).unwrap();
-            for part in text.split("Icon {").skip(1) {
-                if let Some(name) = part
-                    .split_once("name: \"")
-                    .filter(|(before, _)| !before.contains('}'))
-                    .and_then(|(_, rest)| rest.split('"').next())
-                {
-                    assert_ne!(icon(name), Icon::Square, "{name}");
-                }
+        let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let known: Vec<_> = porcelain_kit::art::icon_names().collect();
+        let mut seen = 0;
+        for file in std::fs::read_dir(ui).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            for part in text.split("icon: \"").skip(1) {
+                let name = part.split('"').next().unwrap();
+                assert!(known.contains(&name), "{name}");
+                seen += 1;
             }
         }
-        for name in ["sun", "monitor", "sidebar", "info"] {
-            assert_ne!(icon(name), Icon::Square, "{name}");
-        }
+        assert!(seen > 3);
     }
 }

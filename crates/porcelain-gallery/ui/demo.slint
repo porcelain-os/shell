@@ -33,6 +33,7 @@ export global Demo {
 
     in property <[SortItem]> order;
     callback reorder(from: int, to: int);
+    callback take-out(index: int);
 
     in property <[TableRow]> table;
     callback sort(column: int, down: bool);
