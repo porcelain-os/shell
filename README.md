@@ -173,8 +173,8 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
 `porcelain-settings`):
 
 - Appearance: light or dark, Reduce transparency, Reduce motion.
-- Displays: each connected display's resolution, refresh rate and size. Sizes that would leave
-  no room for this window aren't offered.
+- Displays: each connected display's resolution, refresh rate, and text and app size. Sizes that
+  would leave no room for this window aren't offered.
 - Night light: on or off, from when to when, and how strong. It says when it comes on or goes off
   next, and which displays can't do it.
 - Dock: the pinned apps. Drag them into order (or Alt with the arrow keys), remove them (the x,
@@ -193,6 +193,9 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
 Nothing is there only for show. A page or a row that would do nothing on this computer isn't
 there (`src/pages.rs`), going by the daemon's status below: no Touchpad page without a touchpad,
 no battery times without a battery.
+
+No text explains what a setting does: its name does. Small text only says how things are now, why
+something doesn't work, or what went wrong.
 
 There is no Save button: every change is written at once to
 `~/.config/porcelain/settings.json`, which the settings daemon, the bar and the dock follow. The

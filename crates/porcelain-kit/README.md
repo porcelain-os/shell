@@ -46,6 +46,9 @@ is inside it.
 
 ## Which element
 
+No text explains what a control does: its name does. Small text is only for how things are now
+("Comes on at 20:00"), why something doesn't work, and errors.
+
 | You need | Use |
 |---|---|
 | Something happens | `Button`; `main` for the one main action, `red` when it can't be undone |

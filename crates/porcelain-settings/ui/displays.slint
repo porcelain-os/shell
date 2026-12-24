@@ -34,10 +34,9 @@ export component DisplaysPage inherits Page {
         }
         Line { }
         ListRow {
-            text: "Size";
-            under: "How big text and windows are";
+            text: "Text and app size";
             Segments {
-                name: "Size";
+                name: "Text and app size";
                 choices: screen.sizes;
                 current <=> screen.size;
                 picked(index) => {

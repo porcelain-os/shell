@@ -7,7 +7,6 @@ export component NightLightPage inherits Page {
         note: Settings.night-not-on;
         ListRow {
             text: "Night light";
-            under: Settings.night.on ? Settings.night-next : "Warmer colors in the evening, easier on the eyes";
             Toggle {
                 name: "Night light";
                 on <=> Settings.night.on;
@@ -19,6 +18,8 @@ export component NightLightPage inherits Page {
     }
     // Off, the rest would do nothing.
     if Settings.night.on: Group {
+        // Here and not next to the switch, which would move as it's pressed.
+        note: Settings.night-next;
         ListRow {
             text: "From";
             TimeField {

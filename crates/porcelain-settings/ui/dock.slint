@@ -5,7 +5,6 @@ import { Settings } from "state.slint";
 export component DockPage inherits Page {
     Group {
         name: "Apps in the dock";
-        note: "Drag to change the order.";
         Sortable {
             removes: true;
             items: Settings.dock;

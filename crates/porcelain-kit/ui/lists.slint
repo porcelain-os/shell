@@ -6,7 +6,8 @@ import { IconButton } from "buttons.slint";
 import { Menus } from "menus.slint";
 
 // A row in a card. What belongs at its end, like a switch, goes inside it. With `presses` the
-// whole row can be clicked.
+// whole row can be clicked. `under` is only for how things are now, or why something doesn't work;
+// what a setting does is said by its name.
 export component ListRow inherits Press {
     in property <string> icon;
     in property <string> text;

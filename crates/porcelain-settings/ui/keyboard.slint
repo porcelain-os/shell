@@ -6,7 +6,6 @@ export component KeyboardPage inherits Page {
     callback add;
     Group {
         name: "Languages";
-        note: Settings.languages.length > 1 ? "Your desktop starts with the first one. Drag to change the order." : "";
         // The last one can't go: something has to be typed with.
         if Settings.languages.length == 1: ListRow {
             text: Settings.languages[0].text;

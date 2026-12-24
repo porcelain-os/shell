@@ -5,7 +5,6 @@ import { Settings, Pointer } from "state.slint";
 
 component Speeds inherits VerticalLayout {
     in-out property <Pointer> pointer;
-    in property <[string]> ways;
     callback edited;
     SlideRow {
         text: "Pointer speed";
@@ -29,8 +28,6 @@ component Speeds inherits VerticalLayout {
     Line { }
     ListRow {
         text: "Scroll direction";
-        // What the choice means, in words.
-        under: root.ways[root.pointer.direction];
         Segments {
             name: "Scroll direction";
             choices: [{ text: "Normal" }, { text: "Reversed" }];
@@ -49,7 +46,6 @@ component LeftHanded inherits ListRow {
     in-out property <bool> on;
     callback edited;
     text: "Left-handed";
-    under: "Swaps the left and right buttons";
     Toggle {
         name: "Left-handed";
         on <=> root.on;
@@ -63,7 +59,6 @@ export component MousePage inherits Page {
     Group {
         Speeds {
             pointer <=> Settings.mouse;
-            ways: ["Roll the wheel down to go down the page", "Roll the wheel up to go down the page"];
             edited => {
                 Settings.changed();
             }
@@ -81,14 +76,12 @@ export component TouchpadPage inherits Page {
     Group {
         Speeds {
             pointer <=> Settings.touchpad;
-            ways: ["Slide up to go down the page", "Slide down to go down the page"];
             edited => {
                 Settings.changed();
             }
         }
         ListRow {
             text: "Tap to click";
-            under: "A light tap is enough, no need to press";
             Toggle {
                 name: "Tap to click";
                 on <=> Settings.touchpad.tap;
@@ -99,10 +92,9 @@ export component TouchpadPage inherits Page {
         }
         Line { }
         ListRow {
-            text: "Ignore while typing";
-            under: "Your palm doesn't move the pointer";
+            text: "Ignore touches while typing";
             Toggle {
-                name: "Ignore while typing";
+                name: "Ignore touches while typing";
                 on <=> Settings.touchpad.ignore-while-typing;
                 toggled => {
                     Settings.changed();

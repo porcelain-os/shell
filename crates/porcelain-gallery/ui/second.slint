@@ -129,13 +129,13 @@ export component Lists inherits Page {
                 }
             }
             Cell {
-                name: "Name and explanation";
+                name: "Name and state, never an explanation";
                 look: Look.flush;
                 VerticalLayout {
                     alignment: start;
-                    ListRow { text: "Night light"; under: "Warmer colors in the evening"; Toggle { name: "Night light"; on: true; } }
+                    ListRow { text: "Night light"; under: "Comes on at 20:00"; Toggle { name: "Night light"; on: true; } }
                     Line { }
-                    ListRow { text: "Share files"; under: "With computers nearby"; Toggle { name: "Share files"; } }
+                    ListRow { text: "Back up files"; under: "Last done yesterday"; Toggle { name: "Back up files"; } }
                 }
             }
         }

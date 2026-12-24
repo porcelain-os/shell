@@ -6,7 +6,8 @@ export component Page inherits VerticalLayout {
     alignment: start;
 }
 
-// Rows in a card, with a name above it and a few words under it if they help.
+// Rows in a card, with a name above it. Under it, only what can't be known otherwise: how things
+// are now, or why something doesn't work. Never what a setting does; its name says that.
 export component Group inherits VerticalLayout {
     in property <string> name;
     in property <string> note;
