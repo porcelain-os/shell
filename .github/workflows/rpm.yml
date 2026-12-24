@@ -70,6 +70,18 @@ jobs:
           cargo build --locked -p porcelain-settings
           porcelain/test-settings.sh target/debug/porcelain-settings
 
+      - name: Turn the screen off, sleep and lock in niri
+        run: |
+          dnf5 -y install --setopt=install_weak_deps=False swaylock procps-ng \
+            dbus-daemon dbus-tools python3-dbus python3-gobject-base
+          porcelain/test-daemon.sh target/debug/porcelain-settings-daemon
+
+      # Not with the other tests, because it changes the computer's own.
+      - name: Night light follows a new time zone
+        run: |
+          dnf5 -y install tzdata
+          cargo test --locked -p porcelain-settings --test night_light -- --ignored
+
   rpm:
     strategy:
       fail-fast: false

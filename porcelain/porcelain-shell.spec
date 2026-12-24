@@ -50,6 +50,10 @@ Requires(post): fontconfig
 Requires(postun): fontconfig
 # Battery status (started on demand through D-Bus).
 Requires:       upower
+# The settings daemon locks the screen with it before the computer sleeps.
+Requires:       swaylock
+# The names of the keyboard layouts.
+Requires:       xkeyboard-config
 # GPU drivers, loaded at run time.
 Requires:       mesa-dri-drivers
 Requires:       mesa-libEGL
@@ -110,6 +114,13 @@ fc-cache -sf >/dev/null 2>&1 || :
   and drop-downs, light and dark. What it does is the same
 - Settings: the keyboard moves between the dock's apps with the arrows, and
   Delete takes one out. The page follows the keyboard
+- New in the settings file, applied at once:
+  mouse, touchpad and keyboard (with a niri that has SetInput), night light, and
+  when the screen turns off and the computer goes to sleep
+- The screen turns off after 5 minutes on battery and 10 on the charger, and on
+  battery the computer goes to sleep after 15. Playing video keeps it on
+- The screen is locked before the computer sleeps, also when the lid closes. It
+  used to wake up to the open desktop
 
 * Wed Dec 23 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.11.0-1
 - New colors in light mode: the accent is a quiet green-blue, and small text a

@@ -195,9 +195,27 @@ displays in it, with the resolutions they offer.
       "available": ["1920x1080@60", "1280x800@59.81"]
     }
   },
-  "dock": { "pinned": ["foot", "porcelain-settings"] }
+  "dock": { "pinned": ["foot", "porcelain-settings"] },
+  "input": {
+    "mouse": { "natural_scroll": false, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false },
+    "touchpad": {
+      "natural_scroll": true, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false,
+      "tap_to_click": true, "ignore_while_typing": true
+    },
+    "keyboard": {
+      "layouts": [{ "layout": "us", "variant": "" }, { "layout": "cz", "variant": "qwerty" }],
+      "switch_shortcut": "super_space", "repeat_delay": 600, "repeat_rate": 25
+    }
+  },
+  "night_light": { "enabled": false, "start": "20:00", "end": "07:00", "strength": 50 },
+  "power": {
+    "battery": { "screen_off": 5, "sleep": 15 },
+    "charger": { "screen_off": 10, "sleep": "never" }
+  }
 }
 ```
+
+Every field can be left out; except for `layouts` and `switch_shortcut`, these are the defaults.
 
 `porcelain-settings --daemon` runs with the session (as `porcelain-settings-daemon`, a small
 program without the window) and applies the file at login and each time
@@ -231,6 +249,35 @@ window-rule {
 }
 ```
 
+## The settings daemon
+
+Besides passing settings on, it does what needs someone there all the time. It sleeps until
+something happens; nothing polls.
+
+- Mouse, touchpad and keyboard: `input` goes to niri (`SetInput`; a niri without it only costs a
+  line in the log). Without `layouts`, the keyboard layout chosen in the installer stays. There
+  can be four, which `switch_shortcut` goes through: `super_space`, `alt_shift`, `caps_lock` or
+  `none`. Until one is picked, the installer's shortcut stays too, or it's Super+Space for layouts
+  set here.
+- Night light: the displays get warmer between `start` and `end` (the same time is all day), up
+  to 2500 K at strength 100. It fades in and out over five minutes, and within a second when it's
+  changed by hand. It follows the clock and the time zone, and a display that is plugged in
+  later. By day, a newly chosen strength shows for two seconds. It uses niri's gamma control,
+  which only real displays have.
+- Screen and sleep: after this many minutes without anyone using the computer (or `"never"`), the
+  screen turns off and the computer goes to sleep, with separate times on battery and on the
+  charger. Apps that keep the screen on, such as video players, are respected, through Wayland,
+  `org.freedesktop.ScreenSaver` or logind.
+- Lock: the screen is locked before every sleep, whatever caused it (a closed lid, the power
+  button, the time above), and by `loginctl lock-session`. The lock screen is swaylock in
+  Porcelain's colors.
+
+What the settings can't do on this computer is in `$XDG_RUNTIME_DIR/porcelain/status.json`
+(`porcelain_settings::status`): `night_light` tells for each display whether it can be tinted,
+`input` whether niri takes the settings, `battery` whether there is one, `touchpad` whether there
+is one now, and `sleep` whether the computer can. `porcelain_settings::layouts` lists the keyboard
+layouts with their names.
+
 ## Building
 
 Needs Rust and the development files for cairo, pango, EGL, Wayland, xkbcommon, libpulse and
@@ -245,7 +292,10 @@ cargo test
 `porcelain/test-popups.sh target/release/porcelain-shell` clicks through the menus and search in
 a real niri without a screen (it needs niri, sway and wlrctl), and
 `porcelain/test-settings.sh target/release/porcelain-settings` opens Settings there, clicks, and
-checks the picture and the settings file (it needs grim too). CI runs both.
+checks the picture and the settings file (it needs grim too).
+`porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off, the
+computer "sleep" and the lock screen appear, with stand-ins for logind and UPower (see the script
+for what it needs). CI runs all three.
 
 ## Releases
 
