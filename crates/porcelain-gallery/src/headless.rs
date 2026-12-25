@@ -916,6 +916,220 @@ mod tests {
         assert_eq!(known.get_at(), 0.);
     }
 
+    /// A question with its own content: who has the keyboard, what Tab, Enter and Escape do, and
+    /// what happens when it is taken back.
+    #[test]
+    fn a_question_with_more_in_it() {
+        use slint::Global as _;
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let now = Rc::new(Cell::new(Duration::ZERO));
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: now.clone(),
+        }))
+        .expect("no other platform yet");
+        let asks = crate::Formats::new().unwrap();
+        porcelain_kit::connect!(&asks);
+        asks.show().unwrap();
+        window.set_size(PhysicalSize::new(480, 400));
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        let wait = |ms: u64| {
+            now.set(now.get() + Duration::from_millis(ms));
+            slint::platform::update_timers_and_animations();
+            let mut pixels = vec![PremultipliedRgbaColor::default(); 480 * 400];
+            window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 480);
+            });
+        };
+        let press = |text: slint::SharedString| {
+            window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            window.dispatch_event(WindowEvent::KeyReleased { text });
+            wait(0);
+        };
+        let letter = |text: &str| press(text.into());
+        let key = |key: Key| press(key.into());
+        let both = || (asks.get_text().to_string(), asks.get_name().to_string());
+        let clear = || {
+            asks.set_text("".into());
+            asks.set_name("".into());
+        };
+        wait(400);
+        asks.invoke_begin();
+        // Taken back from outside, at once and later: no answer, and the keyboard is back.
+        for ms in [0, 300] {
+            clear();
+            asks.set_open(true);
+            wait(ms);
+            letter("a");
+            assert_eq!(both(), ("".into(), "a".into()), "it has the keyboard");
+            asks.set_open(false);
+            wait(ms);
+            letter("b");
+            assert_eq!(both(), ("b".into(), "a".into()), "it gave it back");
+            assert_eq!(asks.get_answers(), 0);
+        }
+        // Tab: the switch, Cancel, Format, and the field again. Backwards the same.
+        clear();
+        asks.set_open(true);
+        wait(300);
+        for way in [Key::Tab, Key::Backtab] {
+            for round in ["x", "y", "z"] {
+                for _ in 0..4 {
+                    key(way);
+                }
+                // Empty first: on Linux, Tab selects what is in a field, on a Mac it doesn't.
+                asks.set_name("".into());
+                letter(round);
+                assert_eq!(both(), ("".into(), round.into()));
+            }
+        }
+        key(Key::Tab);
+        key(Key::Space);
+        assert!(asks.get_on(), "Tab went to the switch");
+        key(Key::Backtab);
+        // A button that is off is skipped.
+        asks.set_off(true);
+        wait(0);
+        clear();
+        for _ in 0..3 {
+            key(Key::Tab);
+        }
+        letter("y");
+        assert_eq!(asks.get_name(), "y");
+        asks.set_off(false);
+        // Enter doesn't press what can't be undone.
+        key(Key::Return);
+        assert!(asks.get_open() && asks.get_answers() == 0);
+        // Nor the main button while it is off.
+        asks.set_main(true);
+        asks.set_off(true);
+        key(Key::Return);
+        assert!(asks.get_open() && asks.get_answers() == 0);
+        asks.set_off(false);
+        key(Key::Return);
+        assert_eq!((asks.get_open(), asks.get_answer()), (false, 1));
+        // The Enter that opens it doesn't answer it, also right after one that did.
+        clear();
+        key(Key::Return);
+        assert!(asks.get_open() && asks.get_answers() == 1);
+        wait(300);
+        assert!(asks.get_open() && asks.get_answers() == 1);
+        key(Key::Escape);
+        assert_eq!((asks.get_open(), asks.get_answer()), (false, -1));
+        letter("c");
+        assert_eq!(both(), ("c".into(), "".into()));
+        // Asked again as soon as it was answered.
+        asks.set_again(true);
+        asks.set_open(true);
+        wait(300);
+        key(Key::Escape);
+        assert!(asks.get_open());
+        letter("d");
+        assert_eq!(both(), ("c".into(), "d".into()));
+        // A menu that was opened from it goes with it.
+        asks.invoke_open_menu();
+        wait(0);
+        asks.set_open(false);
+        wait(0);
+        assert!(!asks.get_menu_open());
+        letter("e");
+        assert_eq!(both(), ("ce".into(), "d".into()));
+        // One of `Dialogs` that comes while it goes away stays, and has the keyboard.
+        asks.set_open(true);
+        wait(300);
+        asks.set_open(false);
+        asks.invoke_ask();
+        wait(0);
+        letter("f");
+        assert!(asks.get_asking());
+        assert_eq!(asks.get_words(), "f");
+        // Tab stays in that one too.
+        for _ in 0..3 {
+            key(Key::Tab);
+        }
+        letter("g");
+        assert!(asks.get_words().ends_with('g'));
+        key(Key::Return);
+        assert!(!asks.get_asking());
+        assert_eq!(crate::Dialogs::get(&asks).get_answer(), 1);
+        letter("h");
+        assert_eq!(both(), ("ceh".into(), "d".into()));
+    }
+
+    /// Rows of a card: keys, clicks, and rows that come and go.
+    #[test]
+    fn one_of_a_few_rows() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: Rc::new(Cell::new(Duration::ZERO)),
+        }))
+        .expect("no other platform yet");
+        let test = crate::Partitions::new().unwrap();
+        porcelain_kit::connect!(&test);
+        let row = |name: &str| crate::CardPick {
+            text: name.into(),
+            under: "Any computer".into(),
+            value: "20 GB".into(),
+            ..Default::default()
+        };
+        let rows = Rc::new(slint::VecModel::from_iter(["a", "b", "c", "d"].map(row)));
+        test.set_items(rows.clone().into());
+        test.show().unwrap();
+        window.set_size(PhysicalSize::new(480, 400));
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        let draw = || {
+            slint::platform::update_timers_and_animations();
+            let mut pixels = vec![PremultipliedRgbaColor::default(); 480 * 400];
+            window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 480);
+            });
+        };
+        let press = |key: Key| {
+            let text = slint::SharedString::from(key);
+            window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            window.dispatch_event(WindowEvent::KeyReleased { text });
+            draw();
+            test.get_current()
+        };
+        let click = |y: f32| {
+            let (position, button) = (LogicalPosition::new(200., y), PointerEventButton::Left);
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            draw();
+            test.get_current()
+        };
+        draw();
+        press(Key::Tab);
+        for (key, want) in [
+            (Key::DownArrow, 0),
+            (Key::UpArrow, 0),
+            (Key::DownArrow, 1),
+            (Key::End, 3),
+            (Key::DownArrow, 3),
+            (Key::UpArrow, 2),
+            (Key::Home, 0),
+        ] {
+            assert_eq!(press(key), want);
+        }
+        assert_eq!(test.get_picks(), 5);
+        // Every row is as high as one with a line under its name; the keyboard is where the click was.
+        assert_eq!(click(2.5 * 60.), 2);
+        assert_eq!(press(Key::DownArrow), 3);
+        // The last two go away: what was chosen is gone, and the arrows start from the end.
+        rows.remove(3);
+        rows.remove(2);
+        draw();
+        assert_eq!(press(Key::UpArrow), 1);
+        rows.set_vec(vec![]);
+        draw();
+        assert_eq!(press(Key::UpArrow), 1, "nothing to choose");
+        rows.push(row("e"));
+        draw();
+        assert_eq!(click(20.), 0);
+    }
+
     /// The same under icons, where names take two lines: only what can be seen is asked for and
     /// measured.
     #[test]

@@ -63,6 +63,7 @@ No text explains what a control does: its name does. Small text is only for how 
 | Words | `Field`; longer `Area`; with help `Suggest`; labels `TagsField`; find and replace `Finder` |
 | A day, a time | `DateField` or `Calendar`, `TimeField` |
 | Rows | `ListRow` in a `Card`, with a `Line` between; a sidebar: `Picks`, with an `action` for a button at a row's end; to put in order: `Sortable`, with `removes` to take them out |
+| One of a few rows, with buttons for it under them | `CardPicks` |
 | Another app for a list | `AddApp`; an app's picture: `AppIcon` (give `Art.app` the pictures) |
 | Hundreds of things or more | `LongList`; several facts each: `Table`; inside each other: `Tree` |
 | Files | `Files` as icons, `FileList` with facts under headings, `FileColumns` with folders side by side; give them whole names, they cut the middle out themselves |
@@ -71,9 +72,9 @@ No text explains what a control does: its name does. Small text is only for how 
 | Something that scrolls | `Scroller`; sideways: `SideScroller` |
 | A menu where the mouse is | `Menus.show(...)`; with a slider or switches in it: `Popover` |
 | It just happened | `Toasts.say("…", "Undo")` |
-| It can't wait | `Dialogs.ask(...)`, only when there is no way back |
+| It can't wait | `Dialogs.ask(...)`, only when there is no way back; with more in it than words or one name: `Dialog` |
 | It's about this window | `Banner`; nothing to show, or it failed: `State` |
-| Waiting | `Dots` next to words, `Loader` alone, `Progress`, `Incoming`, or `Placeholder` before a list |
+| Waiting | `Dots` next to words, `Loader` alone, `Progress`, `Incoming`; a whole row with a stop button: `Transfer`, with `busy` when nobody knows how far it is; or `Placeholder` before a list |
 | Parts of a window | `Toolbar`, `PathBar`, `Tabs`, `Divider`, `StatusBar` |
 | A graph | `Meter`, `Graph`, `Bars`, `Parts` |
 | Words on the window | `Words`, `Small`, `Large`, `Heading` |

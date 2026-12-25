@@ -1,7 +1,7 @@
 // Rows, and everything made of them.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
-import { Ring, Edge, Slab, Icon, AppIcon, Words, Small, Heading, Line, Press, Middle, Glow, Landing, Touch } from "base.slint";
+import { Ring, Edge, Slab, Icon, AppIcon, Words, Small, Heading, Line, Press, Middle, Glow, Landing, Touch, Card } from "base.slint";
 import { IconButton } from "buttons.slint";
 import { Dots } from "loading.slint";
 import { Menus } from "menus.slint";
@@ -281,6 +281,108 @@ export component Picks inherits Rectangle {
                         if item.waits: Dots { }
                     }
                 }
+            }
+        }
+    }
+}
+
+// A row of a CardPicks: a line under its name, and a value at its end.
+export struct CardPick {
+    icon: string,
+    text: string,
+    under: string,
+    value: string,
+}
+
+// One from a few rows in a card, for the buttons under it. Its rows can come and go; `current` is
+// the app's, and -1 when none is chosen.
+export component CardPicks inherits Card {
+    in property <string> name;
+    in property <[CardPick]> items;
+    in-out property <int> current;
+    callback picked(index: int);
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.list;
+    accessible-label: root.name;
+    forward-focus: keys;
+    function go(to: int) {
+        root.pick(clamp(to, 0, root.items.length - 1));
+    }
+    function pick(index: int) {
+        if index != root.current && index < root.items.length {
+            root.current = index;
+            root.picked(index);
+        }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        enabled: root.items.length > 0;
+        key-pressed(event) => {
+            if event.text == Key.UpArrow {
+                root.go(root.current - 1);
+            } else if event.text == Key.DownArrow {
+                root.go(root.current + 1);
+            } else if event.text == Key.Home {
+                root.go(0);
+            } else if event.text == Key.End {
+                root.go(root.items.length - 1);
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+    }
+    VerticalLayout {
+        for item[i] in root.items: place := Rectangle {
+            private property <bool> chosen: i == root.current;
+            height: row.height;
+            private property <bool> has-keyboard: self.chosen && keys.has-focus;
+            changed has-keyboard => {
+                if self.has-keyboard {
+                    Theme.hold(self.absolute-position.x, self.absolute-position.y, self.height);
+                }
+            }
+            Rectangle {
+                x: Tokens.space-tight;
+                y: Tokens.space-tight;
+                width: parent.width - 2 * self.x;
+                height: parent.height - 2 * self.y;
+                Ring {
+                    width: 100%;
+                    height: 100%;
+                    radius: Tokens.radius-row;
+                    shown: place.has-keyboard && Theme.keyboard;
+                }
+                Rectangle {
+                    border-radius: Tokens.radius-row;
+                    background: Colors.groove;
+                    opacity: place.chosen ? 1 : 0;
+                    animate opacity {
+                        duration: place.chosen ? Tokens.motion-hover-in : Tokens.motion-hover-out;
+                        easing: Tokens.motion-glide;
+                    }
+                }
+            }
+            row := ListRow {
+                width: 100%;
+                icon: item.icon;
+                text: item.text;
+                under: item.under;
+                presses: true;
+                takes-focus: false;
+                accessible-item-index: i;
+                accessible-item-selectable: true;
+                accessible-item-selected: place.chosen;
+                clicked => {
+                    root.pick(i);
+                    keys.focus();
+                }
+                Small {
+                    text: item.value;
+                }
+            }
+            if i > 0: Line {
+                y: 0px;
             }
         }
     }
