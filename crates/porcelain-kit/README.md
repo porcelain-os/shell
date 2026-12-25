@@ -97,6 +97,8 @@ plain `:` it stops following yours after the first click.
 - **Never put thousands of rows in a layout.** `LongList` makes only those you can see.
 - **Icons by name,** from `icons/icons.txt`: Feather's, or Lucide's where Feather has none, never
   our own. How to add one is in the repo's `icons/README.md`; a test compares each with its original.
+- **Never place an `Icon` with `x` and `y`.** It finds the middle of what it is in, on whole pixels.
+  In a box, give it the box's width (`width: 100%`); in a row it needs nothing.
 
 Nothing fits? Ask before making something new, then add it to the kit, the gallery and the design
 page.

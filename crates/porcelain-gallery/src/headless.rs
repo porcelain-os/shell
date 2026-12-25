@@ -416,6 +416,116 @@ mod tests {
         );
     }
 
+    /// An icon sits in the middle of the shape around it, on every screen and wherever that is. It
+    /// can be half a pixel off, where lines of an odd width are in a shape with an even one.
+    #[test]
+    fn icons_sit_in_the_middle_at_every_scale() {
+        const ACROSS: usize = 5;
+        const COUNT: usize = 25;
+        // Draws nothing, but takes its place.
+        const BLANK: &str = " ";
+        let apart = 291.3_f32;
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let now = Rc::new(Cell::new(Duration::ZERO));
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: now.clone(),
+        }))
+        .expect("no other platform yet");
+        let centers = crate::Centers::new().unwrap();
+        porcelain_kit::connect!(&centers);
+        centers.set_count(COUNT as i32);
+        centers.set_across(ACROSS as i32);
+        centers.set_apart(apart);
+        centers.show().unwrap();
+        // The first ones get their shape once they are chosen. Rows have their icon on the left.
+        const SHAPED: usize = 8;
+        const ROWS: [usize; 4] = [5, 6, 7, 12];
+        let kinds = [
+            "one joined",
+            "three joined, first",
+            "three joined, second",
+            "three joined, third",
+            "choices",
+            "sidebar",
+            "file",
+            "tree",
+            "icon button",
+            "button",
+            "tile",
+            "round button",
+            "row",
+        ];
+        let (mut wrong, mut worst) = (Vec::new(), vec![0; kinds.len()]);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let side = (apart * ACROSS as f32 * scale).ceil() as usize;
+            window.dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: scale,
+            });
+            window.set_size(PhysicalSize::new(side as u32, side as u32));
+            for (kind, name) in kinds.into_iter().enumerate() {
+                centers.set_kind(kind as i32);
+                let [off, blank, drawn] =
+                    [(BLANK, false), (BLANK, true), ("info", true)].map(|(icon, on)| {
+                        centers.set_shows(icon.into());
+                        centers.set_on(on);
+                        // Until nothing moves any more.
+                        for _ in 0..3 {
+                            now.set(now.get() + Duration::from_secs(2));
+                            slint::platform::update_timers_and_animations();
+                        }
+                        let mut pixels = vec![PremultipliedRgbaColor::default(); side * side];
+                        window.request_redraw();
+                        assert!(window.draw_if_needed(|renderer| {
+                            renderer.render(&mut pixels, side);
+                        }));
+                        Shot { pixels, side }
+                    });
+                let cell = (apart * scale) as usize;
+                for i in 0..COUNT {
+                    let corner = |i: usize| (i as f32 * apart * scale) as usize;
+                    let from = (corner(i % ACROSS), corner(i / ACROSS));
+                    let shape = blank.find(from, cell, |x, y| {
+                        let empty = if kind < SHAPED {
+                            off.at(x, y)
+                        } else {
+                            [255; 3]
+                        };
+                        blank.at(x, y) != empty
+                    });
+                    // Three buttons have three icons: only the one in the shape counts.
+                    let icon = drawn.find(from, cell, |x, y| {
+                        (shape[0]..=shape[2]).contains(&x)
+                            && drawn.at(x, y)[0].abs_diff(blank.at(x, y)[0]) > 24
+                    });
+                    // In halves of a pixel.
+                    let off = |a: usize| (icon[a] + icon[a + 2]).abs_diff(shape[a] + shape[a + 2]);
+                    let off = [if ROWS.contains(&kind) { 0 } else { off(0) }, off(1)];
+                    worst[kind] = worst[kind].max(off[0]).max(off[1]);
+                    if off.iter().any(|off| *off > 1) {
+                        wrong.push(format!(
+                            "at {scale}, {name} {i}: {} px sideways, {} px in height",
+                            off[0] as f32 / 2.,
+                            off[1] as f32 / 2.
+                        ));
+                    }
+                }
+            }
+        }
+        let worst: Vec<_> = kinds
+            .iter()
+            .zip(worst)
+            .map(|(name, off)| format!("{name} {}", off as f32 / 2.))
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "{} icons off the middle, at most: {}. Such as\n{}",
+            wrong.len(),
+            worst.join(", "),
+            wrong[..wrong.len().min(12)].join("\n")
+        );
+    }
+
     /// The keyboard reaches everything, stays with what it moved, comes back when a list closes,
     /// and brings what it goes to into view.
     #[test]

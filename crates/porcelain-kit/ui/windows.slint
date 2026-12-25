@@ -176,8 +176,7 @@ component Control inherits Press {
     accessible-role: AccessibleRole.button;
     accessible-label: root.name;
     Icon {
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
+        width: 100%;
         name: root.icon;
         size: root.size;
         ink: root.lit ? Colors.text : Colors.secondary-text;
@@ -355,8 +354,7 @@ component Tab inherits Rectangle {
             root.leaving = true;
         }
         Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            width: 100%;
             name: "x";
             size: Tokens.button-arrow;
             lit: close.lit;
@@ -455,12 +453,10 @@ export component PathBar inherits HorizontalLayout {
     padding-right: Tokens.space-small;
     horizontal-stretch: 1;
     for name[i] in root.names: HorizontalLayout {
-        if i > 0: Middle {
-            Icon {
-                name: "chevron-right";
-                size: Tokens.button-arrow;
-                ink: Colors.secondary-text;
-            }
+        if i > 0: Icon {
+            name: "chevron-right";
+            size: Tokens.button-arrow;
+            ink: Colors.secondary-text;
         }
         part := Press {
             private property <bool> last: i == root.names.length - 1;

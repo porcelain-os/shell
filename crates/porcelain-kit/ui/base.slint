@@ -293,19 +293,45 @@ export component Middle inherits VerticalLayout {
 
 // ---- Icons
 
-export component Icon inherits Rectangle {
+// A picture in the middle of the box it is given, on whole pixels. The box's edges are rounded like
+// those of the shape drawn in it, so both have the same middle.
+component Centered inherits Rectangle {
+    in property <length> size;
+    // The middle of what is in the picture, in screen pixels from its left and its top.
+    in property <float> middle;
+    private property <length> pixel: 1phx;
+    private property <length> left: root.absolute-position.x;
+    private property <length> top: root.absolute-position.y;
+    // A box of its own size only says where the middle is.
+    private property <float> across: root.width <= root.size ? (root.left + root.width / 2) / root.pixel
+        : (round(root.left / root.pixel) + round((root.left + root.width) / root.pixel)) / 2;
+    private property <float> down: root.height <= root.size ? (root.top + root.height / 2) / root.pixel
+        : (round(root.top / root.pixel) + round((root.top + root.height) / root.pixel)) / 2;
+    // Between two pixels it always goes to the same one.
+    out property <length> picture-x: round(root.across - root.middle + 0.01) * root.pixel - root.left; // not a design value
+    out property <length> picture-y: round(root.down - root.middle + 0.01) * root.pixel - root.top; // not a design value
+    // In a row it is as high as the row, and anywhere else as high as what it is in. In a box, give
+    // it the box's width as well: `width: 100%`.
+    width: root.size;
+    min-height: root.size;
+    preferred-height: root.size;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+}
+
+// Don't place it yourself with `x` and `y`: it finds the middle of the box it is in.
+export component Icon inherits Centered {
     in property <string> name;
-    in property <length> size: Tokens.bar-icon-size;
     in property <color> ink: Colors.text;
     in property <bool> lit;
     in property <bool> pressed;
-    width: root.size;
-    height: root.size;
-    horizontal-stretch: 0;
-    vertical-stretch: 0;
+    size: Tokens.bar-icon-size;
+    middle: Art.icon-middle(root.size, 1px / 1phx);
     glow := Crisp {
-        width: 100%;
-        height: 100%;
+        x: root.picture-x;
+        y: root.picture-y;
+        width: 0px;
+        height: 0px;
         opacity: root.lit ? (root.pressed ? Tokens.icon-glow-strength * Tokens.icon-pressed-glow : Tokens.icon-glow-strength) : 0;
         animate opacity {
             duration: root.lit ? Tokens.motion-hover-in : Tokens.motion-hover-out;
@@ -316,23 +342,29 @@ export component Icon inherits Rectangle {
         tint: Colors.glow;
     }
     Crisp {
-        width: 100%;
-        height: 100%;
+        x: root.picture-x;
+        y: root.picture-y;
+        width: 0px;
+        height: 0px;
         source: Art.icon(root.name, root.size, 1px / 1phx);
         tint: root.ink;
     }
 }
 
 // An app's own picture, as the dock shows it.
-export component AppIcon inherits Crisp {
+export component AppIcon inherits Centered {
     in property <string> app;
-    in property <length> size: Tokens.dock-tile-icon;
-    width: root.size;
-    height: root.size;
-    horizontal-stretch: 0;
-    vertical-stretch: 0;
-    source: Art.app(root.app, root.size, 1px / 1phx);
-    tint: Art.app-is-icon(root.app) ? Colors.text : transparent;
+    private property <bool> plain: Art.app-is-icon(root.app);
+    size: Tokens.dock-tile-icon;
+    middle: root.plain ? Art.icon-middle(root.size, 1px / 1phx) : picture.source.width / 2;
+    picture := Crisp {
+        x: root.picture-x;
+        y: root.picture-y;
+        width: 0px;
+        height: 0px;
+        source: Art.app(root.app, root.size, 1px / 1phx);
+        tint: root.plain ? Colors.text : transparent;
+    }
 }
 
 // ---- Pressing

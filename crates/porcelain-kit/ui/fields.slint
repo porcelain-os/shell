@@ -93,13 +93,11 @@ export component Field inherits Rectangle {
         padding-left: Tokens.field-padding;
         padding-right: Tokens.field-padding;
         spacing: Tokens.dock-search-icon-gap;
-        if root.icon != "": Middle {
-            Icon {
-                name: root.icon;
-                size: Tokens.button-icon;
-                ink: Colors.secondary-text;
-                opacity: root.strength;
-            }
+        if root.icon != "": Icon {
+            name: root.icon;
+            size: Tokens.button-icon;
+            ink: Colors.secondary-text;
+            opacity: root.strength;
         }
         Rectangle {
             horizontal-stretch: 1;
