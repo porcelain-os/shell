@@ -280,7 +280,7 @@ impl Reader {
                 }
                 News::Read { follows } => {
                     if !follows {
-                        log::warn!("{} isn't followed", self.folder.display());
+                        log::warn!("changes in a folder aren't followed");
                     }
                     self.start_anew();
                     self.reading = false;

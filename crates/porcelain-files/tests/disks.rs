@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use common::{Desk, Screen};
 use porcelain_disks::{
-    BadName, Change, Disk, For, Hold, New, Part, Role, STEP, State, Table, Trouble, Volume, Watch,
+    BadName, Change, Disk, Format, Hold, New, Part, Role, STEP, State, Table, Trouble, Volume,
+    Watch,
 };
 use porcelain_files::disks::{DisksApp, Start, Worker, open};
 use porcelain_files::ui;
@@ -120,7 +121,8 @@ fn samsung() -> Disk {
         part("nvme0n1p", 2, "", "ntfs", (2 * GB, 120 * GB)),
         part("nvme0n1p", 3, "fedora", "btrfs", (122 * GB, 388 * GB)),
     ];
-    parts[0].role = Role::Start;
+    parts[0].role = Role::Efi;
+    parts[0].volume.version = "FAT32".into();
     parts[0].system = true;
     parts[2].system = true;
     Disk {
@@ -172,6 +174,18 @@ fn set(screen: &mut Window, set: impl Fn(&ui::DisksWindow)) {
     screen.turn();
 }
 
+fn slide(screen: &mut Window, to: f32) {
+    ui(screen).set_size(to);
+    ui(screen).invoke_slid();
+    screen.turn();
+}
+
+fn write(screen: &mut Window, size: &str) {
+    ui(screen).set_size_text(size.into());
+    ui(screen).invoke_size_typed();
+    screen.turn();
+}
+
 fn press(screen: &mut Window, button: i32) {
     ui(screen).set_asks(false);
     ui(screen).invoke_answered(button);
@@ -188,10 +202,10 @@ fn places(screen: &Window) -> Vec<String> {
     places.iter().map(|one| one.text.into()).collect()
 }
 
-fn new(name: &str, for_whom: For) -> New {
+fn new(name: &str, format: Format) -> New {
     New {
         name: name.into(),
-        for_whom,
+        format,
         overwrite: false,
     }
 }
@@ -252,8 +266,8 @@ fn shows(desk: &Desk) {
     };
     let row = |name: &str, under: &str, size: &str| (name.into(), under.into(), size.into());
     let both = [
-        row("HOLIDAY", "Any computer · 12 GB used", "40 GB"),
-        row("LINUX", "Porcelain OS · 6.0 GB used", "20 GB"),
+        row("HOLIDAY", "sda1 · exFAT · 12 GB used", "40 GB"),
+        row("LINUX", "sda2 · Btrfs · 6.0 GB used", "20 GB"),
     ];
     assert_eq!(rows(&screen), both);
     assert_eq!(ui(&screen).get_free_text(), "4.0 GB");
@@ -264,13 +278,26 @@ fn shows(desk: &Desk) {
     assert_eq!(ui(&screen).get_part(), 1);
     assert!(ui(&screen).get_renames() && ui(&screen).get_resizes());
 
+    assert_eq!(
+        ui(&screen).get_facts(),
+        "/dev/sda · SanDisk Ultra · 64 GB · GPT"
+    );
+
     // The computer's own is only there to look at, whatever is asked.
     ui(&screen).invoke_went(1);
     screen.turn();
     let all = [
-        row("Starting up", "In use by the system", "2.0 GB"),
-        row("Windows", "Windows · 36 GB used", "120 GB"),
-        row("Porcelain OS", "In use by the system", "388 GB"),
+        row(
+            "EFI system partition",
+            "nvme0n1p1 · FAT32 · 600 MB used · in use by the system",
+            "2.0 GB",
+        ),
+        row("No name", "nvme0n1p2 · NTFS · 36 GB used", "120 GB"),
+        row(
+            "fedora",
+            "nvme0n1p3 · Btrfs · 116 GB used · in use by the system",
+            "388 GB",
+        ),
     ];
     assert_eq!(rows(&screen), all);
     assert!(ui(&screen).get_shown_only());
@@ -314,11 +341,11 @@ fn formatting(desk: &Desk) {
         .files
         .disks_are(ends.worker.clone(), vec![samsung(), sandisk()]);
     screen.wait(30);
-    assert_eq!(title(&screen).unwrap(), "Format “LINUX”?");
+    assert_eq!(title(&screen).unwrap(), "Format “LINUX” (sda2)?");
     assert_eq!(text(&screen), "Everything on it will be lost.");
     // It keeps its name and what it is for, unless someone says otherwise.
     assert_eq!(ui(&screen).get_name(), "LINUX");
-    assert_eq!(ui(&screen).get_for_whom(), 2);
+    assert_eq!(ui(&screen).get_format(), 4);
     assert_eq!(yes(&screen), ("Format".into(), true, true));
     press(&mut screen, 0);
     assert_eq!(title(&screen), None);
@@ -327,18 +354,18 @@ fn formatting(desk: &Desk) {
     act(&mut screen, "format");
     set(&mut screen, |ui| {
         ui.set_name("Photos".into());
-        ui.set_for_whom(0);
+        ui.set_format(0);
     });
     press(&mut screen, 1);
     let (device, change) = ends.asked.recv().unwrap();
     assert_eq!(device, "/dev/sda");
     assert_eq!(
         change,
-        Change::Format("/sda2".into(), new("Photos", For::Any))
+        Change::Format("/sda2".into(), new("Photos", Format::ExFat))
     );
     // While it runs, nothing else can be done with this disk.
     assert!(ui(&screen).get_works());
-    assert_eq!(ui(&screen).get_work().name, "Formatting “LINUX”");
+    assert_eq!(ui(&screen).get_work().name, "Formatting “LINUX” (sda2)");
     for what in ["format", "delete", "create"] {
         act(&mut screen, what);
         assert_eq!(title(&screen), None);
@@ -349,17 +376,43 @@ fn formatting(desk: &Desk) {
 
     // All of it: what is lost is said by name.
     act(&mut screen, "format-all");
-    assert_eq!(title(&screen).unwrap(), "Format “SanDisk”?");
-    assert_eq!(text(&screen), "“HOLIDAY” and “LINUX” will be lost.");
+    assert_eq!(title(&screen).unwrap(), "Format “SanDisk” (sda)?");
+    assert_eq!(
+        text(&screen),
+        "“HOLIDAY” (sda1) and “LINUX” (sda2) will be lost."
+    );
+    // The table stays what it is, unless someone says otherwise.
+    assert_eq!(ui(&screen).get_table(), 0);
+    set(&mut screen, |ui| {
+        ui.set_table(1);
+        ui.set_format(2);
+    });
     press(&mut screen, 1);
     let (_, change) = ends.asked.recv().unwrap();
-    assert_eq!(change, Change::FormatAll(new("", For::Any)));
+    assert_eq!(change, Change::FormatAll(new("", Format::Ntfs), Table::Dos));
     ends.done.send(Ok(())).unwrap();
     screen.until("it's done", |screen| !ui(screen).get_works());
+
+    // An empty one gets what the most devices read, and a huge one what has room for it.
+    for (size, table) in [(64 * GB, 1), (4000 * GB, 0)] {
+        let mut empty = sandisk();
+        (empty.size, empty.table) = (size, Table::None);
+        empty.parts.clear();
+        screen.files.disks_are(ends.worker.clone(), vec![empty]);
+        screen.turn();
+        act(&mut screen, "format-all");
+        assert_eq!(ui(&screen).get_table(), table);
+        assert!(yes(&screen).2);
+        set(&mut screen, |ui| ui.set_table(1));
+        assert_eq!(yes(&screen).2, table == 1, "MBR ends at 2 TiB");
+        press(&mut screen, 0);
+    }
 
     // With only one on it, Files means the whole stick: it gets a new table, too.
     let mut one = sandisk();
     one.parts.truncate(1);
+    // It is preset to exFAT, whatever it was.
+    one.parts[0].volume.kind = "vfat".into();
     let start = Start {
         device: Some("/dev/sda1".into()),
         format: true,
@@ -367,10 +420,13 @@ fn formatting(desk: &Desk) {
     let mut screen = show(desk, start);
     screen.files.disks_are(ends.worker.clone(), vec![one]);
     screen.wait(30);
-    assert_eq!(title(&screen).unwrap(), "Format “HOLIDAY”?");
+    assert_eq!(title(&screen).unwrap(), "Format “SanDisk” (sda)?");
     press(&mut screen, 1);
     let (_, change) = ends.asked.recv().unwrap();
-    assert_eq!(change, Change::FormatAll(new("HOLIDAY", For::Any)));
+    assert_eq!(
+        change,
+        Change::FormatAll(new("HOLIDAY", Format::ExFat), Table::Gpt)
+    );
     ends.done.send(Ok(())).unwrap();
     screen.until("it's done", |screen| !ui(screen).get_works());
     // It asks only once.
@@ -384,36 +440,30 @@ fn names_and_sizes(desk: &Desk) {
     let mut screen = show(desk, Start::default());
     screen.files.disks_are(ends.worker.clone(), vec![sandisk()]);
     act(&mut screen, "format");
-    let name = |screen: &mut Window, name: &str, for_whom: i32| {
+    let name = |screen: &mut Window, name: &str, format: i32| {
         set(screen, |ui| {
             ui.set_name(name.into());
-            ui.set_for_whom(for_whom);
+            ui.set_format(format);
         });
         (note(screen), yes(screen).2)
     };
     assert_eq!(name(&mut screen, "Dovolená", 0), (String::new(), true));
     let long = name(&mut screen, "Dovolená v horách", 0);
-    assert_eq!(long, ("At most 11 letters".into(), false));
+    assert_eq!(long, ("At most 11 characters".into(), false));
     assert!(ui(&screen).get_wrong_name());
     assert_eq!(
-        name(&mut screen, "Dovolená v horách", 2),
+        name(&mut screen, "Dovolená v horách", 4),
         (String::new(), true)
     );
     assert!(!ui(&screen).get_wrong_name());
     let accents = name(&mut screen, "Dovolená", 1);
-    assert_eq!(
-        accents,
-        ("Only letters without accents, and numbers".into(), false)
-    );
+    assert_eq!(accents, ("Only ASCII characters".into(), false));
     assert_eq!(name(&mut screen, "a.b", 1), ("Without “.”".into(), false));
-    assert_eq!(
-        name(&mut screen, "AB", 1),
-        ("4 GB per file at most".into(), true)
-    );
+    assert_eq!(name(&mut screen, "AB", 1), (String::new(), true));
     press(&mut screen, 0);
 
     act(&mut screen, "rename");
-    assert_eq!(title(&screen).unwrap(), "Rename “HOLIDAY”");
+    assert_eq!(title(&screen).unwrap(), "Rename “HOLIDAY” (sda1)");
     // The same name is nothing to do.
     assert_eq!(yes(&screen), ("Rename".into(), false, false));
     set(&mut screen, |ui| ui.set_name("Summer".into()));
@@ -426,17 +476,27 @@ fn names_and_sizes(desk: &Desk) {
 
     ui(&screen).invoke_chose(1);
     act(&mut screen, "resize");
-    assert_eq!(title(&screen).unwrap(), "Resize “LINUX”");
+    assert_eq!(title(&screen).unwrap(), "Resize “LINUX” (sda2)");
     assert_eq!(text(&screen), "6.0 GB of it is used.");
     assert_eq!(ui(&screen).get_size_text(), "20 GB");
     assert!(!yes(&screen).2, "it has that size already");
-    set(&mut screen, |ui| ui.set_size(0.));
-    assert_eq!(ui(&screen).get_size_text(), "6.6 GB");
-    set(&mut screen, |ui| ui.set_size(1.));
+    slide(&mut screen, 0.);
+    assert_eq!(ui(&screen).get_size_text(), "6.62 GB");
+    slide(&mut screen, 1.);
     assert_eq!(ui(&screen).get_size_text(), "24 GB");
     assert_eq!(note(&screen), "");
-    set(&mut screen, |ui| ui.set_size(0.9));
+    // What isn't a size, or none it can have.
+    for wrong in ["", "big", "5 GB", "25 GB"] {
+        write(&mut screen, wrong);
+        assert_eq!(note(&screen), "6.62 GB to 24 GB", "{wrong}");
+        assert!(ui(&screen).get_wrong_size() && !yes(&screen).2);
+    }
+    write(&mut screen, "20 GB");
+    assert!(!ui(&screen).get_wrong_size() && !yes(&screen).2, "as it is");
+    write(&mut screen, "22,3");
     assert_eq!(note(&screen), "1.7 GB stays free");
+    let slider = ui(&screen).get_size();
+    assert!((0.89..0.91).contains(&slider), "{slider}");
     press(&mut screen, 1);
     let (_, change) = ends.asked.recv().unwrap();
     let Change::Resize(which, size) = change else {
@@ -447,7 +507,7 @@ fn names_and_sizes(desk: &Desk) {
     screen.until("it's done", |screen| !ui(screen).get_works());
 
     act(&mut screen, "delete");
-    assert_eq!(title(&screen).unwrap(), "Delete “LINUX”?");
+    assert_eq!(title(&screen).unwrap(), "Delete “LINUX” (sda2)?");
     assert_eq!(yes(&screen), ("Delete".into(), true, true));
     press(&mut screen, 1);
     let (_, change) = ends.asked.recv().unwrap();
@@ -466,28 +526,33 @@ fn creating(desk: &Desk) {
     assert_eq!(title(&screen).unwrap(), "New partition");
     assert_eq!(yes(&screen), ("Create".into(), false, true));
     // All of the room, to begin with.
-    assert_eq!(ui(&screen).get_size_text(), "4.0 GB");
-    set(&mut screen, |ui| ui.set_size(0.5));
+    assert_eq!(ui(&screen).get_size_text(), "4 GB");
+    slide(&mut screen, 0.5);
     assert_eq!(note(&screen), "2.0 GB stays free");
-    set(&mut screen, |ui| {
-        ui.set_size(0.);
-        ui.set_for_whom(2);
-    });
-    assert_eq!(note(&screen), "That's too small");
-    assert!(!yes(&screen).2);
-    set(&mut screen, |ui| ui.set_size(1.));
+    slide(&mut screen, 0.);
+    assert!(yes(&screen).2);
+    for (format, least) in [
+        (1, "FAT32 needs at least 41.94 MB"),
+        (4, "Btrfs needs at least 134.22 MB"),
+        (5, "XFS needs at least 314.57 MB"),
+    ] {
+        set(&mut screen, |ui| ui.set_format(format));
+        assert_eq!((note(&screen).as_str(), yes(&screen).2), (least, false));
+    }
+    set(&mut screen, |ui| ui.set_format(4));
+    slide(&mut screen, 1.);
     press(&mut screen, 1);
     let (_, change) = ends.asked.recv().unwrap();
     let room = sandisk().room().unwrap();
     let all = Change::Create {
         offset: room.offset,
         size: room.size,
-        new: new("", For::Porcelain),
+        new: new("", Format::Btrfs),
     };
     assert_eq!(change, all);
     ends.done.send(Err(Trouble::Full)).unwrap();
     screen.until("what's wrong", |screen| title(screen).is_some());
-    assert_eq!(title(&screen).unwrap(), "The new partition wasn't made");
+    assert_eq!(title(&screen).unwrap(), "The new partition wasn't created");
     press(&mut screen, 0);
 
     // No room, no button.
@@ -598,16 +663,16 @@ fn troubles(desk: &Desk) {
         (Trouble::Gone, "It was taken out."),
         (Trouble::InUse(vec!["vlc".into()]), "vlc is using it."),
         (Trouble::Changed, "Something on it changed in the meantime."),
-        (Trouble::NotAllowed, "That isn't allowed."),
-        (Trouble::ReadOnly, "It's write-protected."),
+        (Trouble::NotAllowed, "Permission denied."),
+        (Trouble::ReadOnly, "The disk is write-protected."),
         (Trouble::Name(BadName::Plain), "It can't have that name."),
         (
             Trouble::Broken,
-            "It can't be read or written. It may be broken.",
+            "Input/output error. The disk may be failing.",
         ),
         (
-            Trouble::Other("GDBus.Error: exit code 1: mkfs.exfat".into()),
-            "It didn't work.",
+            Trouble::Other("mkfs.exfat: exit code 1".into()),
+            "It didn't work: mkfs.exfat: exit code 1",
         ),
     ] {
         act(&mut screen, "format");
@@ -615,7 +680,7 @@ fn troubles(desk: &Desk) {
         ends.asked.recv().unwrap();
         ends.done.send(Err(trouble)).unwrap();
         screen.until("what's wrong", |screen| title(screen).is_some());
-        assert_eq!(title(&screen).unwrap(), "“HOLIDAY” wasn't formatted");
+        assert_eq!(title(&screen).unwrap(), "“HOLIDAY” (sda1) wasn't formatted");
         assert_eq!(text(&screen), says);
         press(&mut screen, 0);
         assert_eq!(title(&screen), None);
@@ -655,7 +720,7 @@ fn overwriting(desk: &Desk) {
         let work = ui(screen).get_work();
         (String::from(work.name), work.stops)
     };
-    let name = || "Overwriting “HOLIDAY”".to_owned();
+    let name = || "Overwriting “HOLIDAY” (sda1)".to_owned();
     assert_eq!(work(&screen), (name(), false));
     screen.until("it can be stopped", |screen| work(screen) == (name(), true));
     // Closing asks first, and going on goes on.
@@ -751,12 +816,12 @@ fn pictures() {
             act(&mut screen, what);
             if what == "create" {
                 set(&mut screen, |ui| {
-                    ui.set_size(0.7);
-                    ui.set_for_whom(1);
+                    ui.set_format(3);
                 });
+                slide(&mut screen, 0.7);
             }
             if what == "resize" {
-                set(&mut screen, |ui| ui.set_size(0.9));
+                slide(&mut screen, 0.9);
             }
             save(&mut screen, what);
             press(&mut screen, 0);

@@ -76,7 +76,7 @@ pub fn names<'a>(volumes: impl IntoIterator<Item = &'a Volume>) -> String {
     }
 }
 
-/// What went wrong. What the system itself says about it is only in the log.
+/// What went wrong. Where nothing better is known, with the reason that the system gives.
 pub fn plain(trouble: &Trouble) -> String {
     let text = match trouble {
         Trouble::InUse(who) => {
@@ -105,7 +105,8 @@ pub fn plain(trouble: &Trouble) -> String {
         Trouble::Size => "That size isn't possible.",
         Trouble::Full => "More is on it than fits.",
         Trouble::Broken => "It can't be read or written. It may be broken.",
-        Trouble::Other(_) => "It didn't work.",
+        Trouble::Other(why) if why.is_empty() => "It didn't work.",
+        Trouble::Other(why) => return format!("It didn't work: {why}"),
     };
     text.into()
 }
@@ -193,9 +194,10 @@ mod tests {
         assert_eq!(who(&["bash", "vlc"]), "bash and vlc are using it.");
         assert_eq!(why_kept("“A”", &Trouble::Gone), None);
         assert_eq!(why_closed("A", &Trouble::Gone), None);
-        // Nobody has to read what the system says to programs.
-        let raw = Trouble::Other("Error creating file system: exit code 1".into());
-        assert_eq!(why_closed("A", &raw).unwrap().1, "It didn't work.");
-        assert_eq!(why_kept("“A”", &raw).unwrap().1, "It didn't work.");
+        let raw = Trouble::Other("bad option".into());
+        let says = "It didn't work: bad option";
+        assert_eq!(why_closed("A", &raw).unwrap().1, says);
+        assert_eq!(why_kept("“A”", &raw).unwrap().1, says);
+        assert_eq!(plain(&Trouble::Other(String::new())), "It didn't work.");
     }
 }

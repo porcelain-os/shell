@@ -46,24 +46,27 @@ pub enum Role {
     /// Files.
     #[default]
     Files,
-    /// What the computer needs to start.
-    Start,
+    /// The computer starts from it.
+    Efi,
+    /// More of what a computer starts from.
+    Boot,
+    /// The start of a computer without EFI.
+    BiosBoot,
     /// Windows keeps it for itself.
     Reserved,
     /// To repair Windows, or to bring it back.
-    Rescue,
+    Recovery,
 }
 
 impl Role {
     /// By the types that the makers of the systems gave them.
     fn of(kind: &str) -> Self {
         match kind {
-            "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
-            | "bc13c2ff-59e6-4262-a352-b275fd6f7172"
-            | "21686148-6449-6e6f-744e-656564454649"
-            | "0xef" => Self::Start,
+            "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" | "0xef" => Self::Efi,
+            "bc13c2ff-59e6-4262-a352-b275fd6f7172" => Self::Boot,
+            "21686148-6449-6e6f-744e-656564454649" => Self::BiosBoot,
             "e3c9e316-0b5c-4db8-817d-f92df00215ae" => Self::Reserved,
-            "de94bba4-06d1-4d40-a16a-bfd50179d6ac" | "0x27" => Self::Rescue,
+            "de94bba4-06d1-4d40-a16a-bfd50179d6ac" | "0x27" => Self::Recovery,
             _ => Self::Files,
         }
     }

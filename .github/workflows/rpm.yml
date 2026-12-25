@@ -190,7 +190,7 @@ jobs:
           if apt-cache madison "$extra" | grep -q .; then
             sudo apt-get "${options[@]}" install -y -qq --no-install-recommends "$extra"
           fi
-          for module in loop xfs btrfs exfat vfat; do sudo modprobe "$module"; done
+          for module in loop xfs btrfs exfat vfat ext4 ntfs3; do sudo modprobe "$module"; done
 
       - name: Format, resize, break off and pull out
         run: |
@@ -200,7 +200,7 @@ jobs:
             -v "$PWD:/src" -w /src quay.io/fedora/fedora:45 bash -c '
               dnf5 -y install --setopt=install_weak_deps=False cargo dbus-devel dbus-daemon \
                 udisks2 systemd-udev util-linux python3 btrfs-progs dosfstools \
-                e2fsprogs exfatprogs xfsprogs &&
+                e2fsprogs exfatprogs ntfsprogs xfsprogs &&
               test=$(cargo test --locked -p porcelain-disks --test change --no-run 2>&1 |
                 tee /dev/stderr | sed -n "s/.*(\(.*change-[0-9a-f]*\))/\1/p") &&
               porcelain/test-disks.sh "$test"'

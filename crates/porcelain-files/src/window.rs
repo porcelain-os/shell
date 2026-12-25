@@ -103,7 +103,7 @@ impl Likes {
             Ok(fs::rename(&new, &path)?)
         };
         if let Err(err) = write() {
-            log::warn!("can't write {}: {err:#}", path.display());
+            log::warn!("can't write the settings of the view: {err:#}");
         }
     }
 
@@ -1023,7 +1023,7 @@ impl App {
                 toasts.invoke_say(format!("You can take out {names}").into(), "".into());
             }
             Err(trouble) => {
-                log::warn!("can't eject {names}: {trouble}");
+                log::warn!("can't eject: {trouble}");
                 let why = sticks::why_kept(&names, &trouble);
                 if let (Some((title, text)), Some(app)) = (why, self.me.upgrade()) {
                     app.tell(title, text);

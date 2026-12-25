@@ -2,7 +2,7 @@
 //! Each button asks first, and what is asked is about the disk as it is on the screen: when that
 //! changes, the question goes away and nothing is done.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::os::fd::AsFd as _;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use porcelain_disks::{
-    BadName, Change, Disk, Disks, For, Hold, New, Part, Role, Room, SMALLEST, STEP, State as Is,
-    Trouble, Volume, Watch, Which, named, renames, sizes,
+    BadName, Change, DOS_MOST, Disk, Disks, Format, Hold, New, Part, Role, Room, SMALLEST, STEP,
+    State as Is, Table, Trouble, Volume, Watch, Which, named, renames, sizes,
 };
 use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
@@ -29,6 +29,8 @@ const LOOK: Duration = Duration::from_millis(250); // not a design value
 const KNOWN: Duration = Duration::from_secs(5); // not a design value
 /// Less than this isn't worth moving an end for.
 const WORTH: u64 = 16 * STEP;
+/// No partition is smaller than that.
+const LEAST: u64 = 8 * STEP;
 
 /// Who does it. In tests, someone else.
 pub trait Worker: Send + Sync {
@@ -122,6 +124,8 @@ pub struct App {
     tell: Sender<Told>,
     told: Receiver<Told>,
     looks: Timer,
+    /// What the slider or the field next to it says, if that is a size.
+    size: Cell<Option<u64>>,
 }
 
 /// An open window.
@@ -151,6 +155,8 @@ pub fn open(start: Start) -> anyhow::Result<DisksApp> {
     let window = ui::DisksWindow::new().context("can't open a window")?;
     connect_kit(&window);
     show_settings(&window);
+    let formats = Format::ALL.map(|format| words::formats(format).into());
+    window.set_formats(ModelRc::new(VecModel::from(formats.to_vec())));
     let (tell, told) = channel();
     let app = Rc::new_cyclic(|me| App {
         window: window.as_weak(),
@@ -171,6 +177,7 @@ pub fn open(start: Start) -> anyhow::Result<DisksApp> {
         tell,
         told,
         looks: Timer::default(),
+        size: Cell::new(None),
     });
     connect(&window, &app);
     Ok(DisksApp { window, app })
@@ -257,6 +264,8 @@ fn connect(window: &ui::DisksWindow, app: &Rc<App>) {
     });
     on!(on_act, |app, what| app.act(&what));
     on!(on_edited, |app| app.check());
+    on!(on_slid, |app| app.slid());
+    on!(on_size_typed, |app| app.size_typed());
     on!(on_answered, |app, button| app.answered(button));
     on!(on_stopped, |app| {
         let state = app.state.borrow();
@@ -311,74 +320,82 @@ fn maker(disk: &Disk, all: &[Disk]) -> String {
     }
 }
 
-/// Its name on its own row. Its size is at the end of the same row.
+/// Its name on its own row.
 fn row_name(part: &Part) -> String {
     let volume = &part.volume;
-    let label = &volume.label;
-    match part.role {
-        Role::Start => "Starting up".into(),
-        Role::Reserved => "Reserved by Windows".into(),
-        Role::Rescue => "Windows rescue".into(),
-        Role::Files if part.system => match &volume.state {
-            Is::Open(at) if at.starts_with("/boot") => "Starting up".into(),
-            _ => "Porcelain OS".into(),
-        },
-        Role::Files if !label.is_empty() => label.clone(),
-        Role::Files if volume.kind == "ntfs" => "Windows".into(),
-        Role::Files => "No name".into(),
+    match (part.role, &volume.state) {
+        (Role::Efi, _) => "EFI system partition".into(),
+        (Role::Boot, _) => "Extended boot loader partition".into(),
+        (Role::BiosBoot, _) => "BIOS boot partition".into(),
+        (Role::Reserved, _) => "Microsoft reserved partition".into(),
+        (Role::Recovery, _) => "Windows recovery partition".into(),
+        (Role::Files, _) if !volume.label.is_empty() => volume.label.clone(),
+        (Role::Files, Is::Open(at)) if part.system => at.display().to_string(),
+        (Role::Files, _) => "No name".into(),
     }
 }
 
-/// In the middle of a sentence: "“HOLIDAY”" or "the 40 GB partition".
+/// "sda1"
+fn short(device: &str) -> &str {
+    device.strip_prefix("/dev/").unwrap_or(device)
+}
+
+/// In the middle of a sentence: "“HOLIDAY” (sda1)" or "sda1".
 fn called(part: &Part) -> String {
+    let device = short(&part.volume.device);
     match part.volume.label.as_str() {
-        "" => format!("the {} partition", words::size(part.size)),
-        label => format!("“{label}”"),
+        "" => device.into(),
+        label => format!("“{label}” ({device})"),
     }
 }
 
 fn first_big(text: &str) -> String {
+    // A device is written as it is.
+    if text.starts_with(|c: char| c.is_ascii_lowercase()) && !text.starts_with("the ") {
+        return text.to_owned();
+    }
     let mut letters = text.chars();
     let first = letters.next().map(|first| first.to_uppercase().to_string());
     first.unwrap_or_default() + letters.as_str()
 }
 
-/// Whom its format is for.
-fn format_name(volume: &Volume) -> String {
-    match volume.kind.as_str() {
-        "exfat" => "Any computer",
-        "vfat" => "Old devices",
-        "btrfs" => "Porcelain OS",
-        "ntfs" => "Windows",
-        "ext2" | "ext3" | "ext4" | "xfs" | "f2fs" => "Linux",
-        "hfsplus" | "apfs" => "Mac",
-        "iso9660" | "udf" => "Disc",
-        "swap" => "Memory",
-        "" => "Empty",
-        _ if volume.state == Is::Locked => "Locked",
-        other => return other.to_uppercase(),
-    }
-    .into()
-}
-
 fn row(part: &Part) -> ui::CardPick {
-    let under = match part.used {
-        _ if part.system => "In use by the system".into(),
-        Some(used) => format!("{} · {} used", format_name(&part.volume), words::size(used)),
-        None => format_name(&part.volume),
-    };
-    let name = row_name(part);
+    let mut under = vec![
+        short(&part.volume.device).to_owned(),
+        words::format(&part.volume),
+    ];
+    if let Some(used) = part.used {
+        under.push(format!("{} used", words::size(used)));
+    }
+    if part.system {
+        under.push("in use by the system".into());
+    }
+    let starts = matches!(part.role, Role::Efi | Role::Boot | Role::BiosBoot);
     ui::CardPick {
-        icon: if name == "Starting up" {
-            "cpu"
-        } else {
-            "hard-drive"
-        }
-        .into(),
-        text: name.into(),
-        under: under.into(),
+        icon: if starts { "cpu" } else { "hard-drive" }.into(),
+        text: row_name(part).into(),
+        under: under.join(" · ").into(),
         value: words::size(part.size).into(),
     }
+}
+
+/// "/dev/sda · SanDisk Ultra · 64 GB · GPT"
+fn facts(disk: &Disk) -> String {
+    let model = disk.model.replace('_', " ");
+    let table = match disk.table {
+        Table::Gpt => "GPT",
+        Table::Dos => "MBR",
+        Table::None => "No partition table",
+        Table::Other => "Another partition table",
+    };
+    let all = [
+        disk.device.clone(),
+        format!("{} {}", disk.maker, model.trim()).trim().to_owned(),
+        words::size(disk.size),
+        table.to_owned(),
+    ];
+    let all: Vec<_> = all.into_iter().filter(|one| !one.is_empty()).collect();
+    all.join(" · ")
 }
 
 /// The colored bar has room for four. The smallest of more are one together.
@@ -420,6 +437,17 @@ fn stretch(disk: &Disk, part: &Part) -> Option<(u64, u64)> {
     (to - from >= WORTH && part.offset > 0).then_some((from, to))
 }
 
+/// What was typed as a size, and the ends that it may be. Close enough to one of `known` is that
+/// one: nobody types all the digits.
+fn typed(text: &str, (from, to): (u64, u64), known: &[u64]) -> Option<u64> {
+    let bytes = words::bytes(text)?;
+    let shown = words::exact(bytes);
+    let mut known = known.iter().chain([&to, &from]);
+    let size = known.find(|one| words::exact(**one) == shown);
+    let size = size.copied().unwrap_or(bytes / STEP * STEP);
+    (from..=to).contains(&size).then_some(size)
+}
+
 /// From where the slider is to a size, and back.
 fn slid(at: f32, (from, to): (u64, u64)) -> u64 {
     let size = from + ((to - from) as f64 * f64::from(at.clamp(0., 1.))) as u64;
@@ -434,8 +462,6 @@ fn slides(size: u64, (from, to): (u64, u64)) -> f32 {
     ((size - from) as f64 / (to - from).max(1) as f64) as f32
 }
 
-const ALL: [For; 3] = [For::Any, For::Old, For::Porcelain];
-
 fn buttons(all: &[(&str, bool, bool)]) -> ModelRc<ui::DialogButton> {
     let last = all.len() - 1;
     let buttons = all
@@ -448,6 +474,29 @@ fn buttons(all: &[(&str, bool, bool)]) -> ModelRc<ui::DialogButton> {
             off: *off,
         });
     ModelRc::new(VecModel::from(buttons.collect::<Vec<_>>()))
+}
+
+/// What went wrong, in the words for those who work with disks.
+fn why(trouble: &Trouble) -> String {
+    match trouble {
+        Trouble::Unknown => "The format isn't supported.",
+        Trouble::Damaged => "The file system is damaged.",
+        Trouble::NotAllowed => "Permission denied.",
+        Trouble::ReadOnly => "The disk is write-protected.",
+        Trouble::Full => "The files on it need more room.",
+        Trouble::Broken => "Input/output error. The disk may be failing.",
+        trouble => return sticks::plain(trouble),
+    }
+    .into()
+}
+
+/// From the smallest to the largest it can be.
+fn question_range(about: &About) -> Option<(u64, u64)> {
+    match about {
+        About::Create(room) => Some((LEAST, room.size)),
+        About::Resize(_, from, to) => Some((*from, *to)),
+        _ => None,
+    }
 }
 
 impl App {
@@ -659,6 +708,7 @@ impl App {
             String::new()
         };
         window.set_free_text(free.into());
+        window.set_facts(facts(disk).into());
         window.set_bars(ModelRc::new(VecModel::from(bars)));
         let rows: Vec<_> = disk.parts.iter().map(row).collect();
         window.set_parts(ModelRc::new(VecModel::from(rows)));
@@ -728,6 +778,12 @@ impl App {
             ..Default::default()
         };
         window.set_overwrite(false);
+        // As it is, or what the most devices can read.
+        let gpt = match disk.table {
+            Table::Gpt => true,
+            _ => disk.size > DOS_MOST,
+        };
+        window.set_table(if gpt { 0 } else { 1 });
         let lost = "Everything on it will be lost.";
         let about = match (what, part) {
             ("format-this", part) => {
@@ -747,23 +803,20 @@ impl App {
             }
             ("format-all", _) => {
                 let parts = &disk.parts[..];
-                let name = match parts {
-                    [one] if !one.volume.label.is_empty() => called(one),
-                    _ => format!("“{}”", maker(&disk, &self.state.borrow().disks)),
-                };
-                asking.title = format!("Format {name}?").into();
+                asking.title = format!("Format {}?", self.whole(&disk)).into();
                 asking.text = match parts {
                     [] => "".into(),
-                    [_] => lost.into(),
+                    [one] => format!("{} will be lost.", first_big(&called(one))).into(),
                     [most @ .., last] => {
                         let most: Vec<_> = most.iter().map(called).collect();
                         let all = format!("{} and {}", most.join(", "), called(last));
                         format!("{} will be lost.", first_big(&all)).into()
                     }
                 };
-                match parts {
-                    [one] => self.start_with(&one.volume),
-                    _ => self.start_with(&Volume::default()),
+                // exFAT, whatever it was: nearly everything reads that.
+                self.start_with(&Volume::default());
+                if let [one] = parts {
+                    window.set_name(one.volume.label.as_str().into());
                 }
                 About::Format(None)
             }
@@ -773,7 +826,7 @@ impl App {
                 asking.title = "New partition".into();
                 asking.size = room.size >= SMALLEST;
                 self.start_with(&Volume::default());
-                window.set_size(1.);
+                self.start_size(room.size, (LEAST, room.size));
                 About::Create(room)
             }
             ("rename", Some(part)) if renames(&part.volume.kind) => {
@@ -792,7 +845,7 @@ impl App {
                 if let Some(used) = part.used {
                     asking.text = format!("{} of it is used.", words::size(used)).into();
                 }
-                window.set_size(slides(part.size, (from, to)));
+                self.start_size(part.size, (from, to));
                 About::Resize(part, from, to)
             }
             ("delete", Some(part)) if part.offset > 0 => {
@@ -805,7 +858,8 @@ impl App {
         };
         let formats = matches!(about, About::Format(_));
         asking.name = formats || matches!(about, About::Create(_) | About::Rename(_));
-        asking.for_whom = formats || matches!(about, About::Create(_));
+        asking.format = formats || matches!(about, About::Create(_));
+        asking.table = matches!(about, About::Format(None));
         asking.overwrite = formats;
         self.ask(Some(disk), about, asking);
     }
@@ -823,9 +877,53 @@ impl App {
     fn start_with(&self, volume: &Volume) {
         let window = self.window();
         window.set_name(volume.label.as_str().into());
-        let now = For::of(&volume.kind).unwrap_or_default();
-        let at = ALL.iter().position(|one| *one == now);
-        window.set_for_whom(at.unwrap_or_default() as i32);
+        let now = Format::of(&volume.kind).unwrap_or_default();
+        let at = Format::ALL.iter().position(|one| *one == now);
+        window.set_format(at.unwrap_or_default() as i32);
+    }
+
+    /// "“SanDisk” (sda)"
+    fn whole(&self, disk: &Disk) -> String {
+        let maker = maker(disk, &self.state.borrow().disks);
+        format!("“{maker}” ({})", short(&disk.device))
+    }
+
+    fn start_size(&self, size: u64, range: (u64, u64)) {
+        self.size.set(Some(size));
+        self.window().set_size(slides(size, range));
+        self.window().set_size_text(words::exact(size).into());
+    }
+
+    fn range(&self) -> Option<(u64, u64)> {
+        let state = self.state.borrow();
+        question_range(&state.asking.as_ref()?.about)
+    }
+
+    /// The slider moved: the field next to it says how far.
+    fn slid(&self) {
+        let Some(range) = self.range() else { return };
+        let size = slid(self.window().get_size(), range);
+        self.size.set(Some(size));
+        self.window().set_size_text(words::exact(size).into());
+        self.check();
+    }
+
+    /// A size was typed: the slider goes there.
+    fn size_typed(&self) {
+        let Some(range) = self.range() else { return };
+        let now = match &self.state.borrow().asking {
+            Some(Question {
+                about: About::Resize(part, ..),
+                ..
+            }) => vec![part.size],
+            _ => Vec::new(),
+        };
+        let size = typed(&self.window().get_size_text(), range, &now);
+        self.size.set(size);
+        if let Some(size) = size {
+            self.window().set_size(slides(size, range));
+        }
+        self.check();
     }
 
     /// What the controls in the question say now.
@@ -835,26 +933,27 @@ impl App {
         let question = state.asking.as_ref()?;
         let new = || New {
             name: window.get_name().into(),
-            for_whom: ALL[window.get_for_whom().clamp(0, 2) as usize],
+            format: *Format::ALL
+                .get(window.get_format() as usize)
+                .unwrap_or(&Format::ExFat),
             overwrite: window.get_overwrite(),
         };
-        let at = window.get_size();
         Some(match &question.about {
-            About::Format(None) => Change::FormatAll(new()),
+            About::Format(None) => {
+                let gpt = window.get_table() == 0;
+                Change::FormatAll(new(), if gpt { Table::Gpt } else { Table::Dos })
+            }
             About::Format(Some(part)) => Change::Format(part.clone(), new()),
             About::Create(room) => Change::Create {
                 offset: room.offset,
-                size: match room.size >= SMALLEST {
-                    true => slid(at, (WORTH, room.size)),
-                    false => room.size,
-                },
+                size: self.size.get().unwrap_or(0),
                 new: new(),
             },
             About::Rename(part) => {
                 Change::Rename(part.volume.object.clone(), window.get_name().into())
             }
-            About::Resize(part, from, to) => {
-                Change::Resize(part.volume.object.clone(), slid(at, (*from, *to)))
+            About::Resize(part, ..) => {
+                Change::Resize(part.volume.object.clone(), self.size.get().unwrap_or(0))
             }
             About::Delete(part) => Change::Delete(part.clone()),
             About::Told | About::Close => return None,
@@ -875,29 +974,36 @@ impl App {
         };
         let bad_name = |name: &str, kind: &str| {
             named(name, kind).err().map(|bad| match bad {
-                BadName::Long(most) => format!("At most {most} letters"),
-                BadName::Plain => "Only letters without accents, and numbers".into(),
+                BadName::Long(most) if ["ext4", "btrfs", "xfs"].contains(&kind) => {
+                    format!("At most {most} bytes")
+                }
+                BadName::Long(most) => format!("At most {most} characters"),
+                BadName::Plain => "Only ASCII characters".into(),
                 BadName::Has(' ') => "Without spaces".into(),
-                BadName::Has(odd) if odd.is_control() => "Only letters and numbers".into(),
+                BadName::Has(odd) if odd.is_control() => "Without control characters".into(),
                 BadName::Has(odd) => format!("Without “{odd}”"),
             })
         };
         let bad_new = |new: &New, size: u64| {
-            let too = match new.for_whom {
-                For::Old if size > For::OLD_MOST => "At most 2 TB",
-                _ => "That's too small",
+            let format = words::formats(new.format);
+            let too = if size < new.format.least() {
+                format!(
+                    "{format} needs at least {}",
+                    words::exact(new.format.least())
+                )
+            } else {
+                format!("{format} can be at most 2 TiB")
             };
-            let fits = new.for_whom.fits(size);
-            let size = (!fits).then(|| too.to_owned());
-            bad_name(&new.name, new.for_whom.kind()).or(size)
+            let size = (!new.format.fits(size)).then_some(too);
+            bad_name(&new.name, new.format.kind()).or(size)
         };
         let free = |left: u64| match left {
             left if left < WORTH => String::new(),
             left => format!("{} stays free", words::size(left)),
         };
         let wrong = match &change {
-            Change::FormatAll(new) | Change::Format(_, new) | Change::Create { new, .. } => {
-                bad_name(&new.name, new.for_whom.kind())
+            Change::FormatAll(new, _) | Change::Format(_, new) | Change::Create { new, .. } => {
+                bad_name(&new.name, new.format.kind())
             }
             Change::Rename(which, name) => disk
                 .part(which)
@@ -905,40 +1011,43 @@ impl App {
             _ => None,
         };
         window.set_wrong_name(wrong.is_some());
+        let range = question_range(about);
+        let no_size = |range: &Option<(u64, u64)>| {
+            let (from, to) = (*range)?;
+            let (from, to) = (words::exact(from), words::exact(to));
+            self.size.get().is_none().then(|| format!("{from} to {to}"))
+        };
+        window.set_wrong_size(range.is_some() && self.size.get().is_none());
         let mut same = false;
-        let (bad, mut note, yes, red) = match (&change, about) {
-            (Change::FormatAll(new), _) => (bad_new(new, disk.size), String::new(), "Format", true),
+        let (bad, note, yes, red) = match (&change, about) {
+            (Change::FormatAll(new, table), _) => {
+                let mbr = *table == Table::Dos && disk.size > DOS_MOST;
+                let bad = mbr.then(|| "MBR can be at most 2 TiB".to_owned());
+                let bad = bad.or(bad_new(new, disk.size));
+                (bad, String::new(), "Format", true)
+            }
             (Change::Format(which, new), _) => {
                 let size = disk.part(which).map_or(0, |part| part.size);
                 (bad_new(new, size), String::new(), "Format", true)
             }
-            (Change::Create { size, new, .. }, About::Create(room)) => {
-                window.set_size_text(words::size(*size).into());
-                (bad_new(new, *size), free(room.size - size), "Create", false)
-            }
+            (Change::Create { size, new, .. }, About::Create(room)) => (
+                no_size(&range).or(bad_new(new, *size)),
+                free(room.size.saturating_sub(*size)),
+                "Create",
+                false,
+            ),
             (Change::Rename(_, name), About::Rename(part)) => {
                 same = *name == part.volume.label;
                 let bad = bad_name(name, &part.volume.kind);
                 (bad, String::new(), "Rename", false)
             }
             (Change::Resize(_, size), About::Resize(part, _, _)) => {
-                window.set_size_text(words::size(*size).into());
                 same = *size / STEP == part.size / STEP;
-                (None, free(disk.most(part) - size), "Resize", false)
+                let left = free(disk.most(part).saturating_sub(*size));
+                (no_size(&range), left, "Resize", false)
             }
             _ => (None, String::new(), "Delete", true),
         };
-        if let Change::FormatAll(new) | Change::Format(_, new) | Change::Create { new, .. } =
-            &change
-            && new.for_whom == For::Old
-        {
-            let least = "4 GB per file at most";
-            note = if note.is_empty() {
-                least.into()
-            } else {
-                format!("{note}, {least}")
-            };
-        }
         let off = bad.is_some() || same;
         window.set_note(bad.unwrap_or(note).into());
         let mut asking = window.get_asking();
@@ -996,10 +1105,10 @@ impl App {
         let state = self.state.borrow();
         let part = |which: &Which| disk.part(which).map(called).unwrap_or_default();
         let (title, name, done) = match (&change, about) {
-            (Change::FormatAll(new), _) => {
+            (Change::FormatAll(new, _), _) => {
                 let name = match &disk.parts[..] {
                     [one] if !one.volume.label.is_empty() => called(one),
-                    _ => format!("“{}”", maker(&disk, &state.disks)),
+                    _ => self.whole(&disk),
                 };
                 (
                     if new.overwrite {
@@ -1019,13 +1128,13 @@ impl App {
                 };
                 (doing, part(which), "formatted")
             }
-            (Change::Create { .. }, _) => ("Making", "the new partition".into(), "made"),
+            (Change::Create { .. }, _) => ("Creating", "the new partition".into(), "created"),
             (Change::Rename(which, _), _) => ("Renaming", part(which), "renamed"),
             (Change::Resize(which, _), _) => ("Resizing", part(which), "resized"),
             (Change::Delete(which), _) => ("Deleting", part(which), "deleted"),
         };
         let long = match &change {
-            Change::FormatAll(new) | Change::Format(_, new) => new.overwrite,
+            Change::FormatAll(new, _) | Change::Format(_, new) => new.overwrite,
             _ => false,
         };
         let worker = state.worker.clone();
@@ -1050,7 +1159,7 @@ impl App {
             .spawn(work)
         {
             log::warn!("no thread for it: {err}");
-            return self.tell(job.failed, sticks::plain(&Trouble::Other(String::new())));
+            return self.tell(job.failed, why(&Trouble::Other(String::new())));
         }
         self.state.borrow_mut().jobs.push(job);
         self.show();
@@ -1089,7 +1198,7 @@ impl App {
         if let (Some(job), Err(trouble)) = (job, result)
             && trouble != Trouble::Stopped
         {
-            self.tell(job.failed, sticks::plain(&trouble));
+            self.tell(job.failed, why(&trouble));
         }
         self.close_if_done();
     }

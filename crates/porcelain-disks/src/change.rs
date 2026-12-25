@@ -27,58 +27,79 @@ const LOOK: Duration = Duration::from_millis(250); // not a design value
 /// What was just changed shows up a moment later.
 const SHOWS_UP: Duration = Duration::from_secs(10); // not a design value
 
-/// The table for old devices ends there.
-const DOS_MOST: u64 = 2 << 40;
+/// An MBR has no room for larger numbers.
+pub const DOS_MOST: u64 = 2 << 40;
 
-/// What it is for, which decides the format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum For {
-    /// Any computer from the last years.
+pub enum Format {
+    /// Every computer from the last years can read it.
     #[default]
-    Any,
-    /// Old computers, cameras, cars. No file over 4 GB.
-    Old,
-    /// Only for this system.
-    Porcelain,
+    ExFat,
+    Fat32,
+    Ntfs,
+    Ext4,
+    Btrfs,
+    Xfs,
 }
 
-impl For {
-    /// Old computers and cameras can't read larger ones.
-    pub const OLD_MOST: u64 = 2 << 40;
+impl Format {
+    pub const ALL: [Self; 6] = [
+        Self::ExFat,
+        Self::Fat32,
+        Self::Ntfs,
+        Self::Ext4,
+        Self::Btrfs,
+        Self::Xfs,
+    ];
+    /// With sectors of 512 bytes.
+    pub const FAT32_MOST: u64 = 2 << 40;
 
-    /// What UDisks2 calls the format.
+    /// What UDisks2 calls it.
     pub fn kind(self) -> &'static str {
         match self {
-            Self::Any => "exfat",
-            Self::Old => "vfat",
-            Self::Porcelain => "btrfs",
+            Self::ExFat => "exfat",
+            Self::Fat32 => "vfat",
+            Self::Ntfs => "ntfs",
+            Self::Ext4 => "ext4",
+            Self::Btrfs => "btrfs",
+            Self::Xfs => "xfs",
         }
     }
 
     pub fn of(kind: &str) -> Option<Self> {
-        [Self::Any, Self::Old, Self::Porcelain]
-            .into_iter()
-            .find(|one| one.kind() == kind)
+        Self::ALL.into_iter().find(|one| one.kind() == kind)
+    }
+
+    /// Linux's own. They know whose a file is.
+    fn has_owners(self) -> bool {
+        matches!(self, Self::Ext4 | Self::Btrfs | Self::Xfs)
     }
 
     /// Windows only shows partitions that say they are for it.
     fn part_type(self, table: Table) -> &'static str {
         match (self, table) {
-            (Self::Any, Table::Dos) => "0x07",
-            (Self::Old, Table::Dos) => "0x0c",
-            (Self::Porcelain, Table::Dos) => "0x83",
-            (Self::Any | Self::Old, _) => "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
-            (Self::Porcelain, _) => "0fc63daf-8483-4772-8e79-3d69d8477de4",
+            (Self::ExFat | Self::Ntfs, Table::Dos) => "0x07",
+            (Self::Fat32, Table::Dos) => "0x0c",
+            (_, Table::Dos) => "0x83",
+            (Self::ExFat | Self::Fat32 | Self::Ntfs, _) => "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+            (_, _) => "0fc63daf-8483-4772-8e79-3d69d8477de4",
+        }
+    }
+
+    /// The smallest it can be made.
+    pub fn least(self) -> u64 {
+        match self {
+            Self::ExFat | Self::Ntfs | Self::Ext4 => 8 * STEP,
+            // Any smaller has too few clusters to be FAT32.
+            Self::Fat32 => 40 * STEP,
+            Self::Btrfs => 128 * STEP,
+            Self::Xfs => 300 * STEP,
         }
     }
 
     /// Whether it can be made that large.
     pub fn fits(self, size: u64) -> bool {
-        match self {
-            Self::Any => size >= 8 * STEP,
-            Self::Old => (8 * STEP..=Self::OLD_MOST).contains(&size),
-            Self::Porcelain => size >= 128 * STEP,
-        }
+        size >= self.least() && (self != Self::Fat32 || size <= Self::FAT32_MOST)
     }
 }
 
@@ -137,7 +158,7 @@ pub fn named(name: &str, kind: &str) -> Result<String, BadName> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct New {
     pub name: String,
-    pub for_whom: For,
+    pub format: Format,
     /// Writes over everything, so that nothing old can be found again. Takes long.
     pub overwrite: bool,
 }
@@ -147,8 +168,8 @@ pub type Which = dbus::Path<'static>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// All of the disk, with one partition on it.
-    FormatAll(New),
+    /// All of the disk: this table, with one partition on it.
+    FormatAll(New, Table),
     Format(Which, New),
     Create {
         offset: u64,
@@ -158,6 +179,20 @@ pub enum Change {
     Rename(Which, String),
     Resize(Which, u64),
     Delete(Which),
+}
+
+impl Change {
+    /// For the log, where no names belong.
+    fn what(&self) -> &'static str {
+        match self {
+            Self::FormatAll(..) => "formatting all",
+            Self::Format(..) => "formatting",
+            Self::Create { .. } => "creating",
+            Self::Rename(..) => "renaming",
+            Self::Resize(..) => "resizing",
+            Self::Delete(_) => "deleting",
+        }
+    }
 }
 
 /// btrfs can't be made any smaller than that.
@@ -259,7 +294,7 @@ impl Disks {
         let ours = Lock::of(&disk.object).try_take();
         let result = ours.and_then(|_lock| self.change_it(disk, change, watch));
         let Err(trouble) = result else { return Ok(()) };
-        log::warn!("{change:?} on {}: {trouble:?}", disk.device);
+        log::warn!("{} on {}: {trouble}", change.what(), disk.device);
         if matches!(
             trouble,
             Trouble::Other(_) | Trouble::Broken | Trouble::Unknown
@@ -300,18 +335,12 @@ impl Disks {
         let now = self.still(disk)?;
         possible(&now, change)?;
         match change {
-            Change::FormatAll(new) => {
+            Change::FormatAll(new, table) => {
                 for part in &now.parts {
                     self.close(&part.volume)?;
                 }
                 let end = now.size.saturating_sub(2 * STEP);
-                let table = match new.for_whom {
-                    For::Porcelain => Table::Gpt,
-                    _ if now.size > DOS_MOST => Table::Gpt,
-                    // Cameras, cars and old computers know nothing else.
-                    _ => Table::Dos,
-                };
-                let word = if table == Table::Gpt { "gpt" } else { "dos" };
+                let word = if *table == Table::Gpt { "gpt" } else { "dos" };
                 self.ready(&now, Touches::All)?;
                 self.format(
                     &now,
@@ -323,7 +352,7 @@ impl Disks {
                 self.ready_empty(&now)?;
                 self.create(
                     &now,
-                    table,
+                    *table,
                     STEP,
                     end,
                     &New {
@@ -339,7 +368,9 @@ impl Disks {
                 let options = self.how(new, erase(quiet(), new.overwrite))?;
                 let options = with(options, "update-partition-type", true);
                 self.ready(&now, Touches::One(which))?;
-                self.format(&now, which, new.for_whom.kind(), options, watch)
+                self.format(&now, which, new.format.kind(), options, watch)?;
+                self.open_made(&now, part.offset);
+                Ok(())
             }
             Change::Create { offset, size, new } => {
                 self.ready(&now, Touches::Room)?;
@@ -469,12 +500,17 @@ impl Disks {
     }
 
     fn how(&self, new: &New, options: PropMap) -> Result<PropMap, Trouble> {
-        let name = named(&new.name, new.for_whom.kind()).map_err(Trouble::Name)?;
+        let name = named(&new.name, new.format.kind()).map_err(Trouble::Name)?;
         let options = with(options, "label", name);
-        Ok(match new.for_whom {
+        Ok(match new.format {
             // It belongs to who made it, and not to the system.
-            For::Porcelain => with(options, "take-ownership", true),
-            For::Any | For::Old => options,
+            format if format.has_owners() => with(options, "take-ownership", true),
+            // On its own it makes small ones FAT16.
+            Format::Fat32 => {
+                let args = ["-F", "32"].map(str::to_owned);
+                with(options, "mkfs-args", args.to_vec())
+            }
+            _ => options,
         })
     }
 
@@ -524,7 +560,7 @@ impl Disks {
         if table == Table::Dos {
             options = with(options, "partition-type", "primary".to_owned());
         }
-        let kind = new.for_whom;
+        let kind = new.format;
         let args = (
             offset,
             size,
@@ -541,7 +577,7 @@ impl Disks {
             made.map(|_| ())
         });
         let Err(Trouble::InUse(_)) = made else {
-            return made;
+            return made.map(|()| self.open_made(disk, offset));
         };
         // What was in the same place long ago came to light again, and something opened it.
         let new_one = |now: &Disk| {
@@ -556,7 +592,30 @@ impl Disks {
         self.close(&volume)?;
         let options = self.how(new, erase(quiet(), new.overwrite))?;
         let options = with(options, "update-partition-type", true);
-        self.format(&now, &volume.object, new.for_whom.kind(), options, watch)
+        self.format(&now, &volume.object, new.format.kind(), options, watch)?;
+        self.open_made(disk, offset);
+        Ok(())
+    }
+
+    /// Opens what was just made there, if nothing else does. ext4 waits for someone to ask, as a
+    /// rigged one could attack the system, but this one is ours. If it stays closed, it is made
+    /// all the same.
+    fn open_made(&self, disk: &Disk, offset: u64) {
+        let new = |now: &Disk| {
+            let mut parts = now.parts.iter();
+            let part = parts.find(|part| part.offset / STEP == offset / STEP)?;
+            (!part.volume.kind.is_empty()).then(|| part.volume.clone())
+        };
+        let now = self.settle(disk, |now| new(now).is_some());
+        let opened = now.and_then(|now| match new(&now) {
+            Some(new) if new.state == State::Closed && !new.by_itself => {
+                self.open(&new).map(|_| ())
+            }
+            _ => Ok(()),
+        });
+        if let Err(trouble) = opened {
+            log::warn!("{} stays closed: {trouble}", disk.device);
+        }
     }
 
     /// First what is on it and then the partition, or the other way around: whenever it breaks
@@ -597,7 +656,7 @@ impl Disks {
                 frame(size).inspect_err(|_| {
                     // As it was before.
                     if let Err(trouble) = files(0) {
-                        log::warn!("{}: {trouble:?}", part.volume.device);
+                        log::warn!("{}: {trouble}", part.volume.device);
                     }
                 })
             })
@@ -778,8 +837,8 @@ impl Lock {
 /// Everything that can be told before anything is touched.
 fn possible(disk: &Disk, change: &Change) -> Result<(), Trouble> {
     let new = |new: &New, size: u64| {
-        named(&new.name, new.for_whom.kind()).map_err(Trouble::Name)?;
-        if new.for_whom.fits(size) {
+        named(&new.name, new.format.kind()).map_err(Trouble::Name)?;
+        if new.format.fits(size) {
             Ok(())
         } else {
             Err(Trouble::Size)
@@ -795,7 +854,17 @@ fn possible(disk: &Disk, change: &Change) -> Result<(), Trouble> {
         }
     };
     match change {
-        Change::FormatAll(how) => new(how, disk.size.saturating_sub(2 * STEP)),
+        Change::FormatAll(how, table) => {
+            let can = match table {
+                Table::Gpt => true,
+                Table::Dos => disk.size <= DOS_MOST,
+                Table::None | Table::Other => false,
+            };
+            if !can {
+                return Err(Trouble::Size);
+            }
+            new(how, disk.size.saturating_sub(2 * STEP))
+        }
         Change::Format(which, how) => new(how, real(which)?.size),
         Change::Create {
             offset,
@@ -919,31 +988,53 @@ mod tests {
     #[test]
     fn what_is_possible() {
         let disk = stick(&[("exfat", 1, 300), ("btrfs", 401, 280)], Table::Gpt);
-        let new = |name: &str, for_whom| New {
+        let new = |name: &str, format| New {
             name: name.into(),
-            for_whom,
+            format,
             overwrite: false,
         };
         let ask = |change: Change| possible(&disk, &change);
+        let huge = Disk {
+            size: 3 << 40,
+            ..disk.clone()
+        };
+        let all = |format, table| possible(&huge, &Change::FormatAll(new("A", format), table));
+        assert_eq!(all(Format::ExFat, Table::Gpt), Ok(()));
+        assert_eq!(all(Format::ExFat, Table::Dos), Err(Trouble::Size));
+        assert_eq!(all(Format::Fat32, Table::Gpt), Err(Trouble::Size));
+        assert_eq!(all(Format::ExFat, Table::Other), Err(Trouble::Size));
         let which = |number: u32| -> Which { format!("/sda{number}").into() };
         let bad = Err(Trouble::Name(BadName::Long(11)));
-        assert_eq!(ask(Change::FormatAll(new("A", For::Any))), Ok(()));
-        assert_eq!(ask(Change::FormatAll(new("twelve chars", For::Any))), bad);
         assert_eq!(
-            ask(Change::Format(which(3), new("A", For::Any))),
+            ask(Change::FormatAll(new("A", Format::ExFat), Table::Dos)),
+            Ok(())
+        );
+        assert_eq!(
+            ask(Change::FormatAll(
+                new("twelve chars", Format::ExFat),
+                Table::Dos
+            )),
+            bad
+        );
+        assert_eq!(
+            ask(Change::Format(which(3), new("A", Format::ExFat))),
             Err(Trouble::Gone)
         );
-        let create = |from: u64, size: u64, for_whom| {
+        let create = |from: u64, size: u64, format| {
             ask(Change::Create {
                 offset: from * STEP,
                 size: size * STEP,
-                new: new("A", for_whom),
+                new: new("A", format),
             })
         };
-        assert_eq!(create(681, 318, For::Porcelain), Ok(()));
-        assert_eq!(create(681, 100, For::Porcelain), Err(Trouble::Size));
+        assert_eq!(create(681, 318, Format::Btrfs), Ok(()));
+        assert_eq!(create(681, 100, Format::Btrfs), Err(Trouble::Size));
         for (from, size) in [(681, 319), (680, 50), (301, 50), (401, 100)] {
-            assert_eq!(create(from, size, For::Any), Err(Trouble::Size), "{from}");
+            assert_eq!(
+                create(from, size, Format::ExFat),
+                Err(Trouble::Size),
+                "{from}"
+            );
         }
         let resize = |number, size: u64| ask(Change::Resize(which(number), size * STEP));
         // exFAT keeps its size.

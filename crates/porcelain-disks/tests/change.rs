@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use porcelain_disks::{
-    BadName, Change, Disk, Disks, For, Hold, New, STEP, State, Table, Trouble, Watch,
+    BadName, Change, Disk, Disks, Format, Hold, New, STEP, State, Table, Trouble, Watch,
     open_what_comes,
 };
 
@@ -87,16 +87,16 @@ impl Made {
     }
 
     /// Two partitions with something on them, like a stick that is in use.
-    fn with_two(self, first: For, second: For) -> Self {
-        self.does(&Change::FormatAll(new("FIRST", For::Porcelain)))
+    fn with_two(self, first: Format, second: Format) -> Self {
+        self.does(&Change::FormatAll(new("FIRST", Format::Btrfs), Table::Gpt))
             .unwrap();
         self.does(&Change::Delete(self.which(0))).unwrap();
         self.settled(|disk| disk.parts.is_empty());
-        for (at, name, for_whom) in [(1, "FIRST", first), (401, "SECOND", second)] {
+        for (at, name, format) in [(1, "FIRST", first), (401, "SECOND", second)] {
             self.does(&Change::Create {
                 offset: at * STEP,
                 size: 300 * STEP,
-                new: new(name, for_whom),
+                new: new(name, format),
             })
             .unwrap();
         }
@@ -196,10 +196,10 @@ fn until(what: &str, so: impl Fn() -> bool) {
     }
 }
 
-fn new(name: &str, for_whom: For) -> New {
+fn new(name: &str, format: Format) -> New {
     New {
         name: name.into(),
-        for_whom,
+        format,
         overwrite: false,
     }
 }
@@ -210,23 +210,29 @@ fn formats_all_of_it() {
     let disk = Made::new("all", 600);
     assert_eq!(disk.now().table, Table::None);
     assert!(disk.now().parts.is_empty());
-    for (for_whom, name, table, kind) in [
-        (For::Any, "Holiday", Table::Dos, "0x7"),
-        (For::Old, "HOLIDAY", Table::Dos, "0xc"),
-        (
-            For::Porcelain,
-            "Žluťoučký kůň",
-            Table::Gpt,
-            "0fc63daf-8483-4772-8e79-3d69d8477de4",
-        ),
-        (For::Any, "", Table::Dos, "0x7"),
+    let windows = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
+    let linux = "0fc63daf-8483-4772-8e79-3d69d8477de4";
+    for (format, name, table, kind) in [
+        (Format::ExFat, "Holiday", Table::Dos, "0x7"),
+        (Format::Fat32, "HOLIDAY", Table::Dos, "0xc"),
+        (Format::Btrfs, "Žluťoučký kůň", Table::Gpt, linux),
+        (Format::Fat32, "SMALL", Table::Gpt, windows),
+        (Format::Ntfs, "Žluťoučký kůň", Table::Dos, "0x7"),
+        (Format::Ntfs, "Holiday", Table::Gpt, windows),
+        (Format::Ext4, "Holiday", Table::Dos, "0x83"),
+        (Format::Xfs, "Holiday", Table::Gpt, linux),
+        (Format::ExFat, "", Table::Dos, "0x7"),
     ] {
-        disk.does(&Change::FormatAll(new(name, for_whom))).unwrap();
+        disk.does(&Change::FormatAll(new(name, format), table))
+            .unwrap();
         disk.settled(|disk| disk.parts.len() == 1);
         let now = disk.now();
         let part = &now.parts[0];
         assert_eq!((now.table, part.volume.label.as_str()), (table, name));
-        assert_eq!(part.volume.kind, for_whom.kind());
+        assert_eq!(part.volume.kind, format.kind());
+        if format == Format::Fat32 {
+            assert_eq!(part.volume.version, "FAT32", "no older one");
+        }
         assert!(part.size > 595 * MB, "{}", part.size / MB);
         let is = sh(&format!(
             "blkid -p -s PART_ENTRY_TYPE -o value {}",
@@ -252,17 +258,20 @@ fn formats_all_of_it() {
         disk.table == Table::None && camera
     });
     disk.open(0);
-    disk.does(&Change::FormatAll(new("Holiday", For::Any)))
-        .unwrap();
+    disk.does(&Change::FormatAll(
+        new("Holiday", Format::ExFat),
+        Table::Dos,
+    ))
+    .unwrap();
     disk.settled(|disk| disk.table == Table::Dos && disk.parts.len() == 1);
 }
 
 #[test]
 #[ignore = "porcelain/test-disks.sh runs it"]
 fn leaves_the_others_alone() {
-    let disk = Made::new("others", 1000).with_two(For::Any, For::Porcelain);
+    let disk = Made::new("others", 1000).with_two(Format::ExFat, Format::Btrfs);
     // Formatted: the other one stays open meanwhile.
-    disk.does(&Change::Format(disk.which(0), new("AGAIN", For::Old)))
+    disk.does(&Change::Format(disk.which(0), new("AGAIN", Format::Fat32)))
         .unwrap();
     disk.settled(|disk| disk.parts[0].volume.label == "AGAIN");
     assert!(!disk.open(0).join("data").exists());
@@ -284,7 +293,7 @@ fn leaves_the_others_alone() {
     disk.does(&Change::Create {
         offset: room.offset,
         size: room.size,
-        new: new("THIRD", For::Any),
+        new: new("THIRD", Format::ExFat),
     })
     .unwrap();
     disk.settled(|disk| disk.parts.len() == 3);
@@ -311,18 +320,18 @@ fn leaves_the_others_alone() {
 #[test]
 #[ignore = "porcelain/test-disks.sh runs it"]
 fn touches_nothing_when_it_refuses() {
-    let disk = Made::plug("refuses", 1000, "/dev/loop50").with_two(For::Any, For::Porcelain);
+    let disk = Made::plug("refuses", 1000, "/dev/loop50").with_two(Format::ExFat, Format::Btrfs);
     disk.close_all();
     let was = disk.now();
     let first = was.parts[0].volume.object.clone();
     let every = |name: &str| {
         [
-            Change::FormatAll(new(name, For::Any)),
-            Change::Format(first.clone(), new(name, For::Any)),
+            Change::FormatAll(new(name, Format::ExFat), Table::Dos),
+            Change::Format(first.clone(), new(name, Format::ExFat)),
             Change::Create {
                 offset: 701 * STEP,
                 size: 100 * STEP,
-                new: new(name, For::Any),
+                new: new(name, Format::ExFat),
             },
             Change::Rename(first.clone(), name.into()),
         ]
@@ -420,7 +429,8 @@ fn tempfile(name: &str) -> PathBuf {
 #[ignore = "porcelain/test-disks.sh runs it"]
 fn only_reads_what_is_locked() {
     let disk = Made::new("locked", 300);
-    disk.does(&Change::FormatAll(new("A", For::Any))).unwrap();
+    disk.does(&Change::FormatAll(new("A", Format::ExFat), Table::Dos))
+        .unwrap();
     disk.close_all();
     let kept = disk.image.with_file_name("kept");
     fs::rename(&disk.image, &kept).unwrap();
@@ -429,7 +439,7 @@ fn only_reads_what_is_locked() {
     assert_eq!(disk.now().hold, Hold::ReadOnly);
     disk.refuses(
         &disk.now(),
-        &Change::FormatAll(new("B", For::Any)),
+        &Change::FormatAll(new("B", Format::ExFat), Table::Dos),
         Trouble::ReadOnly,
     );
 }
@@ -443,8 +453,8 @@ fn sizes_change() {
         ("xfs", "mkfs.xfs -fq"),
     ] {
         for open in [true, false] {
-            let disk =
-                Made::new(&format!("sizes-{kind}-{open}"), 2000).with_two(For::Porcelain, For::Any);
+            let disk = Made::new(&format!("sizes-{kind}-{open}"), 2000)
+                .with_two(Format::Btrfs, Format::ExFat);
             disk.close_all();
             // Behind the second one there is room.
             let device = disk.now().parts[1].volume.device.clone();
@@ -456,7 +466,7 @@ fn sizes_change() {
             disk.does(&Change::Create {
                 offset: 401 * STEP,
                 size: 700 * STEP,
-                new: new("A", For::Any),
+                new: new("A", Format::ExFat),
             })
             .unwrap();
             disk.close_all();
@@ -538,14 +548,14 @@ fn sizes_break_off() {
     for (kind, make) in [("btrfs", "mkfs.btrfs -fq"), ("ext4", "mkfs.ext4 -qF")] {
         for (step, size) in [("smaller", 300), ("larger", 900)] {
             let disk = Made::new(&format!("break-{kind}-{step}"), 1000);
-            disk.does(&Change::FormatAll(new("A", For::Porcelain)))
+            disk.does(&Change::FormatAll(new("A", Format::Btrfs), Table::Gpt))
                 .unwrap();
             disk.does(&Change::Delete(disk.which(0))).unwrap();
             disk.settled(|disk| disk.parts.is_empty());
             disk.does(&Change::Create {
                 offset: STEP,
                 size: 600 * STEP,
-                new: new("A", For::Any),
+                new: new("A", Format::ExFat),
             })
             .unwrap();
             disk.close_all();
@@ -621,7 +631,8 @@ fn writes_over_everything() {
             .status();
         found.unwrap().success()
     };
-    disk.does(&Change::FormatAll(new("A", For::Any))).unwrap();
+    disk.does(&Change::FormatAll(new("A", Format::ExFat), Table::Dos))
+        .unwrap();
     disk.close_all();
     // As a file would leave it, far from what a new format writes itself.
     sh(&format!(
@@ -636,10 +647,10 @@ fn writes_over_everything() {
         disk.now(),
         New {
             overwrite: true,
-            ..new("C", For::Any)
+            ..new("C", Format::ExFat)
         },
     );
-    let all = Change::FormatAll(over.clone());
+    let all = Change::FormatAll(over.clone(), Table::Dos);
     let work = thread::spawn(move || Disks::connect().unwrap().change(&now, &all, &looks));
     let mut far = Vec::new();
     let mut could_stop = false;
@@ -661,7 +672,7 @@ fn writes_over_everything() {
     // Stopped in the middle.
     let watch = Arc::new(Watch::default());
     let looks = Arc::clone(&watch);
-    let (now, all) = (disk.now(), Change::FormatAll(over.clone()));
+    let (now, all) = (disk.now(), Change::FormatAll(over.clone(), Table::Dos));
     let work = thread::spawn(move || Disks::connect().unwrap().change(&now, &all, &looks));
     until("it can be stopped", || {
         watch.can_stop() || work.is_finished()
@@ -670,7 +681,8 @@ fn writes_over_everything() {
     assert_eq!(work.join().unwrap(), Err(Trouble::Stopped));
     // It is empty, and can be formatted.
     disk.settled(|disk| disk.parts.is_empty());
-    disk.does(&Change::FormatAll(new("D", For::Any))).unwrap();
+    disk.does(&Change::FormatAll(new("D", Format::ExFat), Table::Dos))
+        .unwrap();
     disk.fill(0);
 }
 
@@ -681,7 +693,8 @@ fn writes_over_everything() {
 fn nothing_opens_meanwhile() {
     let disk = Made::new("meanwhile", 300);
     for turn in 0..25 {
-        disk.does(&Change::FormatAll(new("A", For::Any))).unwrap();
+        disk.does(&Change::FormatAll(new("A", Format::ExFat), Table::Dos))
+            .unwrap();
         thread::sleep(Duration::from_millis(turn * 10));
         disk.does(&Change::Delete(disk.which(0))).unwrap();
         assert!(disk.now().parts.is_empty(), "{turn}");

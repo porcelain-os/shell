@@ -11,7 +11,7 @@
 //!   sticks overwrite DISK NAME
 //!   sticks format-later DISK NAME    asks about it as it is now, and does it after a line came in
 
-use porcelain_disks::{Change, Disks, New, Trouble, Watch, open_what_comes};
+use porcelain_disks::{Change, Disks, New, Table, Trouble, Watch, open_what_comes};
 
 /// All of a disk, as it is now.
 fn format(disks: &Disks, device: &str, name: &str, how: &str) -> Result<(), Trouble> {
@@ -29,7 +29,7 @@ fn format(disks: &Disks, device: &str, name: &str, how: &str) -> Result<(), Trou
         overwrite: how == "overwrite",
         ..New::default()
     };
-    disks.change(disk, &Change::FormatAll(new), &Watch::default())
+    disks.change(disk, &Change::FormatAll(new, Table::Dos), &Watch::default())
 }
 
 fn main() {

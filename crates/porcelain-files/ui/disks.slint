@@ -1,7 +1,7 @@
 // The Disks window: all disks on the left, what is on the chosen one on the right.
 import {
     PorcelainWindow, Theme, Tokens, Picks, Choice, UprightLine, Line, Scroller, Parts, Bar, Card, CardPick, CardPicks, ListRow, Small, Words,
-    Button, Middle, Dots, Transfer, State, Dialog, DialogButton, Field, Segments, Toggle, Slider,
+    Button, Middle, Dots, Transfer, State, Dialog, DialogButton, Field, Dropdown, Segments, Toggle, Slider,
 } from "@porcelain";
 
 // What is being done to the chosen disk.
@@ -19,7 +19,8 @@ export struct Asking {
     title: string,
     text: string,
     name: bool,
-    for-whom: bool,
+    format: bool,
+    table: bool,
     size: bool,
     overwrite: bool,
     buttons: [DialogButton],
@@ -28,6 +29,8 @@ export struct Asking {
 export component DisksWindow inherits PorcelainWindow {
     in property <[Choice]> places;
     in-out property <int> place: -1;
+    // Its device, model, size and partition table.
+    in property <string> facts;
     in property <[Bar]> bars;
     in property <float> whole;
     in property <float> free;
@@ -50,9 +53,13 @@ export component DisksWindow inherits PorcelainWindow {
     in-out property <bool> asks;
     in property <Asking> asking;
     in-out property <string> name;
-    in-out property <int> for-whom;
+    in property <[string]> formats;
+    in-out property <int> format;
+    // GPT or MBR.
+    in-out property <int> table;
     in-out property <float> size;
-    in property <string> size-text;
+    in-out property <string> size-text;
+    in property <bool> wrong-size;
     in-out property <bool> overwrite;
     // Under the controls: how things will be, or what doesn't work.
     in property <string> note;
@@ -63,6 +70,8 @@ export component DisksWindow inherits PorcelainWindow {
     callback act(what: string);
     callback answered(button: int);
     callback edited;
+    callback slid;
+    callback size-typed;
     callback stopped;
     // Called from other threads.
     callback news;
@@ -120,6 +129,9 @@ export component DisksWindow inherits PorcelainWindow {
                     padding: Tokens.space-huge;
                     padding-top: Tokens.space-large;
                     spacing: Tokens.space-large;
+                    Small {
+                        text: root.facts;
+                    }
                     Parts {
                         parts: root.bars;
                         whole: root.whole;
@@ -265,38 +277,66 @@ export component DisksWindow inherits PorcelainWindow {
                 root.edited();
             }
         }
-        if root.asking.for-whom: Segments {
-            name: "For";
-            each: (dialog.inside-width - 2 * Tokens.settings-segment-inset) / 3;
-            choices: [{ text: "Any computer" }, { text: "Old devices" }, { text: "Porcelain OS" }];
-            current <=> root.for-whom;
-            picked => {
-                root.edited();
+        if root.asking.format: HorizontalLayout {
+            Words {
+                text: "Format";
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Dropdown {
+                name: "Format";
+                choices: root.formats;
+                current <=> root.format;
+                picked => {
+                    root.edited();
+                }
+            }
+        }
+        if root.asking.table: HorizontalLayout {
+            Words {
+                text: "Partition table";
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Segments {
+                name: "Partition table";
+                choices: [{ text: "GPT" }, { text: "MBR" }];
+                current <=> root.table;
+                picked => {
+                    root.edited();
+                }
             }
         }
         if root.asking.size: HorizontalLayout {
             spacing: Tokens.space-medium;
-            Slider {
-                name: "Size";
+            Middle {
                 horizontal-stretch: 1;
-                value <=> root.size;
-                changed-to => {
-                    root.edited();
+                Slider {
+                    name: "Size";
+                    value <=> root.size;
+                    changed-to => {
+                        root.slid();
+                    }
                 }
             }
-            Words {
-                text: root.size-text;
-                vertical-alignment: center;
+            Field {
+                width: Tokens.field-narrowest;
+                hint: "Size";
+                text <=> root.size-text;
+                wrong: root.wrong-size;
+                edited => {
+                    root.size-typed();
+                }
             }
         }
         if root.asking.overwrite: HorizontalLayout {
             Words {
-                text: "Overwrite everything";
+                text: "Overwrite with zeros";
                 horizontal-stretch: 1;
                 vertical-alignment: center;
             }
             Toggle {
-                name: "Overwrite everything";
+                name: "Overwrite with zeros";
                 on <=> root.overwrite;
             }
         }

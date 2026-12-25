@@ -59,6 +59,7 @@ Requires:       btrfs-progs
 Requires:       dosfstools
 Requires:       e2fsprogs
 Requires:       exfatprogs
+Requires:       ntfsprogs
 Requires:       xfsprogs
 # UDisks2 calls its eject.
 Requires:       util-linux

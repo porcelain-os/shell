@@ -41,6 +41,8 @@ pub struct Volume {
     pub label: String,
     /// Like "vfat".
     pub kind: String,
+    /// Which one of these: "FAT32". For most it is only a number.
+    pub version: String,
     pub size: u64,
     pub read_only: bool,
     /// It may open without anyone asking. Not so for ext4: a rigged one could attack the system,
@@ -189,6 +191,7 @@ pub fn about(object: &Path<'static>, interfaces: &HashMap<String, PropMap>) -> O
         id: text(block, "IdUUID"),
         label: text(block, "IdLabel"),
         kind: text(block, "IdType"),
+        version: text(block, "IdVersion"),
         size: prop_cast::<u64>(block, "Size").copied().unwrap_or_default(),
         read_only: is(block, "ReadOnly"),
         by_itself: is(block, "HintAuto"),

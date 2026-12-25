@@ -18,7 +18,9 @@ use dbus::blocking::stdintf::org_freedesktop_dbus::ObjectManager as _;
 use dbus::message::MatchRule;
 
 use change::Lock;
-pub use change::{BadName, Change, For, New, SMALLEST, Sizes, Watch, Which, named, renames, sizes};
+pub use change::{
+    BadName, Change, DOS_MOST, Format, New, SMALLEST, Sizes, Watch, Which, named, renames, sizes,
+};
 pub use disk::{Disk, Hold, Part, Role, Room, STEP, Table};
 use volumes::{Drive, Objects};
 pub use volumes::{State, Volume};
@@ -84,7 +86,8 @@ impl fmt::Display for Trouble {
             Self::Size => write!(f, "that size isn't possible"),
             Self::Full => write!(f, "there is more on it than fits"),
             Self::Broken => write!(f, "it can't be read or written"),
-            Self::Other(what) => write!(f, "{what}"),
+            // The reason may name what is on the disk, and this is for the log.
+            Self::Other(_) => write!(f, "it didn't work"),
         }
     }
 }
@@ -92,8 +95,8 @@ impl fmt::Display for Trouble {
 impl From<dbus::Error> for Trouble {
     fn from(error: dbus::Error) -> Self {
         let words = error.message().unwrap_or_default();
-        // The windows say it in their own words, so this is the only place for these.
-        log::info!("UDisks2: {}: {words}", error.name().unwrap_or_default());
+        let name = error.name().unwrap_or_default();
+        log::info!("UDisks2: {name}: {}", for_the_log(words));
         // The system's own words, which start with a big letter or not.
         let small = words.to_lowercase();
         let has = |what: &str| small.contains(what);
@@ -117,9 +120,51 @@ impl From<dbus::Error> for Trouble {
             _ if has("input/output error") => Self::Broken,
             _ if has("read-only file system") => Self::ReadOnly,
             _ if has("no space left") || has("smaller than minimum") => Self::Full,
-            _ => Self::Other(words.to_owned()),
+            _ => Self::Other(reason(words)),
         }
     }
+}
+
+/// Only why, out of "Error doing this to /dev/sda1: Command-line `…' exited with non-zero exit
+/// status 1: why".
+fn reason(words: &str) -> String {
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut why = words.as_str();
+    if why.starts_with("GDBus.Error:") {
+        why = why.split_once(": ").map_or("", |(_, rest)| rest);
+    }
+    if why.starts_with("Error ") {
+        why = why.split_once(": ").map_or(why, |(_, rest)| rest);
+    }
+    let status;
+    if why.starts_with("Command-line ")
+        && let Some((_, ended)) = why.split_once("exited with non-zero exit status ")
+    {
+        let (number, said) = ended.split_once(':').unwrap_or((ended, ""));
+        status = format!("exit status {}", number.trim());
+        why = match said.trim() {
+            "" => &status,
+            said => said,
+        };
+    }
+    // Some programs say a lot.
+    const MOST: usize = 240;
+    let mut short: String = why.chars().take(MOST).collect();
+    if short.len() < why.len() {
+        short.push('…');
+    }
+    short
+}
+
+/// The start, up to where a path or a name may come, and how a program ended.
+fn for_the_log(words: &str) -> String {
+    let start = words.split(['/', '`', '\'', '"', '“', '\n']).next();
+    let start = start.unwrap_or_default().trim_end();
+    let status = words.split_once("exit status ").map(|(_, rest)| {
+        let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        format!(" (exit status {number})")
+    });
+    format!("{start}{}", status.unwrap_or_default())
 }
 
 /// A connection to UDisks2.
@@ -147,7 +192,20 @@ impl Disks {
     /// Opens it, and says where. Not while it is being changed.
     pub fn mount(&self, volume: &Volume) -> Result<PathBuf, Trouble> {
         let _lock = Lock::of(&self.disk_of(volume)?).try_take()?;
+        // It may have opened by itself a moment ago.
+        let is_open = || {
+            let all = self.volumes().ok()?;
+            let now = all.into_iter().find(|one| one.object == volume.object)?;
+            match now.state {
+                State::Open(at) => Some(at),
+                _ => None,
+            }
+        };
+        if let Some(at) = is_open() {
+            return Ok(at);
+        }
         self.open(volume)
+            .or_else(|trouble| is_open().ok_or(trouble))
     }
 
     fn open(&self, volume: &Volume) -> Result<PathBuf, Trouble> {
@@ -358,7 +416,7 @@ pub fn open_what_comes() {
                 let open = move || {
                     let result = Disks::connect().and_then(|disks| disks.open_new(&volume));
                     match result {
-                        Ok(at) => log::info!("opened {} at {}", volume.device, at.display()),
+                        Ok(_) => log::info!("opened {}", volume.device),
                         // Something else is there now, which gets a turn of its own.
                         Err(Trouble::Gone) => {}
                         Err(trouble) => log::warn!("can't open {}: {trouble}", volume.device),
@@ -433,6 +491,24 @@ mod tests {
     }
 
     #[test]
+    fn only_the_reason() {
+        let mkfs = "Error creating file system on /dev/sda1: Command-line `mkfs.exfat -n MINE \
+                    /dev/sda1' exited with non-zero exit status 1: mkfs.exfat: bad\nblock 5\n";
+        assert_eq!(reason(mkfs), "mkfs.exfat: bad block 5");
+        assert_eq!(
+            for_the_log(mkfs),
+            "Error creating file system on (exit status 1)"
+        );
+        let mount = "GDBus.Error:org.freedesktop.UDisks2.Error.Failed: Error mounting /dev/sda1 \
+                     at /run/media/u/MINE: bad option";
+        assert_eq!(reason(mount), "bad option");
+        assert!(!for_the_log(mount).contains("MINE"));
+        let quiet = "Command-line `x' exited with non-zero exit status 2: ";
+        assert_eq!(reason(quiet), "exit status 2");
+        assert_eq!(reason(&"é".repeat(500)).chars().count(), 241);
+    }
+
+    #[test]
     fn why_it_is_not_open() {
         let failed = "org.freedesktop.UDisks2.Error.Failed";
         let says = |name: &str, words: &str| Trouble::from(dbus::Error::new_custom(name, words));
@@ -458,6 +534,7 @@ mod tests {
         assert_eq!(mount("fsconfig() failed: No such device"), Trouble::Gone);
         let other = says(failed, "Something else");
         assert_eq!(other, Trouble::Other("Something else".into()));
+        assert_eq!(other.to_string(), "it didn't work");
         let busy = says("org.freedesktop.UDisks2.Error.DeviceBusy", "It is busy");
         assert_eq!(busy, Trouble::InUse(Vec::new()));
     }

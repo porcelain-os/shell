@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use chrono::{Local, TimeZone as _};
+use porcelain_disks::{Format, Volume};
 use porcelain_files_engine::Kind;
 
 /// "3.8 MB", in the thousands that disks are sold in.
@@ -27,6 +28,74 @@ pub fn size(bytes: u64) -> String {
     } else {
         format!("{left:.0} {unit}")
     }
+}
+
+/// "21.97 GB", to be typed and changed.
+pub fn exact(bytes: u64) -> String {
+    let (one, unit) = match bytes {
+        0..1_000_000_000 => (1e6, "MB"),
+        1_000_000_000..1_000_000_000_000 => (1e9, "GB"),
+        _ => (1e12, "TB"),
+    };
+    let number = format!("{:.2}", bytes as f64 / one);
+    let number = number.trim_end_matches('0').trim_end_matches('.');
+    format!("{number} {unit}")
+}
+
+/// What someone typed: "22", "21.97 GB", "500 MB", "4GiB". Without a unit it is GB.
+pub fn bytes(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let end = text.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','));
+    let (number, unit) = text.split_at(end.unwrap_or(text.len()));
+    let number: f64 = number.replace(',', ".").parse().ok()?;
+    let one = match unit.trim().to_lowercase().as_str() {
+        "b" => 1.,
+        "k" | "kb" => 1e3,
+        "m" | "mb" => 1e6,
+        "" | "g" | "gb" => 1e9,
+        "t" | "tb" => 1e12,
+        "kib" => 1024.,
+        "mib" => 1024_f64.powi(2),
+        "gib" => 1024_f64.powi(3),
+        "tib" => 1024_f64.powi(4),
+        _ => return None,
+    };
+    Some((number * one).round() as u64)
+}
+
+pub fn formats(format: Format) -> &'static str {
+    match format {
+        Format::ExFat => "exFAT",
+        Format::Fat32 => "FAT32",
+        Format::Ntfs => "NTFS",
+        Format::Ext4 => "ext4",
+        Format::Btrfs => "Btrfs",
+        Format::Xfs => "XFS",
+    }
+}
+
+/// What a partition is formatted as.
+pub fn format(volume: &Volume) -> String {
+    if let Some(ours) = Format::of(&volume.kind).filter(|ours| *ours != Format::Fat32) {
+        return formats(ours).into();
+    }
+    match volume.kind.as_str() {
+        // FAT12, FAT16 or FAT32.
+        "vfat" if volume.version.starts_with("FAT") => return volume.version.clone(),
+        "vfat" => "FAT",
+        "f2fs" => "F2FS",
+        "hfsplus" => "HFS+",
+        "apfs" => "APFS",
+        "iso9660" => "ISO 9660",
+        "udf" => "UDF",
+        "crypto_LUKS" if volume.version == "2" => "LUKS2",
+        "crypto_LUKS" => "LUKS",
+        "LVM2_member" => "LVM",
+        "linux_raid_member" => "Linux RAID",
+        "" => "Unknown format",
+        other => other,
+    }
+    .into()
 }
 
 /// "18 Dec 2026"
@@ -128,6 +197,25 @@ mod tests {
         for (bytes, text) in all {
             assert_eq!(size(bytes), text);
         }
+    }
+
+    #[test]
+    fn typed_sizes() {
+        let all = [
+            ("22", 22_000_000_000),
+            (" 21,97 gb", 21_970_000_000),
+            ("500MB", 500_000_000),
+            ("4 GiB", 4 << 30),
+        ];
+        for (text, size) in all {
+            assert_eq!(bytes(text), Some(size), "{text}");
+        }
+        for text in ["", "GB", "1.2.3", "5 apples", "-5"] {
+            assert_eq!(bytes(text), None, "{text}");
+        }
+        assert_eq!(exact(20_000_000_000), "20 GB");
+        assert_eq!(exact(21_973_000_000), "21.97 GB");
+        assert_eq!(exact(8 << 20), "8.39 MB");
     }
 
     #[test]
