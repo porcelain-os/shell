@@ -16,6 +16,7 @@ use porcelain_kit::art;
 use porcelain_password::helper::Said;
 use porcelain_password::people::{Person, asked, person};
 use porcelain_password::question::{End, Question};
+use porcelain_password::seal;
 use porcelain_password::secret::{wipe, wipe_text};
 use porcelain_theme::motion;
 use slint::platform::software_renderer::{
@@ -69,6 +70,7 @@ use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_wm_base};
 
 use crate::check::Check;
 use crate::keys::{Edit, Typed};
+use crate::watch::{self, Watch};
 use crate::{Art, Colors, PasswordWindow, Theme};
 
 /// The layer-shell namespace. niri's layer-rule matches it for the glass; it gives no rights.
@@ -184,7 +186,11 @@ pub fn run(question: Question, listener: UnixStream) -> anyhow::Result<()> {
         anyhow::bail!("nobody can say yes");
     }
 
-    let conn = Connection::connect_to_env().context("no desktop")?;
+    // Only niri's own socket, by its name: never a connection that someone else has made.
+    let desktop = std::env::var("WAYLAND_DISPLAY").context("no desktop")?;
+    let socket = UnixStream::connect(format!("/run/user/{me}/{desktop}")).context("no desktop")?;
+    let conn = Connection::from_socket(socket)?;
+    seal::leave_the_group()?;
     let (globals, queue) = registry_queue_init::<App>(&conn)?;
     let qh = queue.handle();
     let mut events: EventLoop<'static, App> = EventLoop::try_new()?;
@@ -307,6 +313,10 @@ pub fn run(question: Question, listener: UnixStream) -> anyhow::Result<()> {
         over: false,
         ui,
     };
+    // The last one, so that it's told last before a rest.
+    handle
+        .insert_source(Watch(watch::WORK), |_, _, _| {})
+        .map_err(|err| err.error)?;
     app.connect();
     app.open(viewporter.as_ref())?;
     app.start_check();
@@ -1305,6 +1315,7 @@ mod tests {
         let anna = Person {
             login: "anna".into(),
             name: "Anna".into(),
+            home: "/home/anna".into(),
         };
         let one = std::slice::from_ref(&anna);
         assert_eq!(hint(one, Some(&anna)), "Password");

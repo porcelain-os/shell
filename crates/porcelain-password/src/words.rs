@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::people::me;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Words {
     pub title: String,
@@ -29,6 +31,7 @@ const LOCKDOWN_OFF: &str = "to stop 'porcelain-lockdown.service'";
 /// other program can bring its own. `details` are polkit's, about who asks.
 pub fn words(action: &str, message: &str, details: &HashMap<String, String>) -> Words {
     let detail = |name: &str| details.get(name).map(String::as_str);
+    let theirs = short_and_plain(message);
     let (title, button, text) = match action {
         SUDO_MODE => {
             return Words {
@@ -41,17 +44,35 @@ pub fn words(action: &str, message: &str, details: &HashMap<String, String>) -> 
         "org.freedesktop.systemd1.manage-units" if message.contains(LOCKDOWN_OFF) => {
             ("Turn off Lockdown", "Turn off", "")
         }
-        _ => (message.trim(), "Allow", ""),
+        _ => (&*theirs, "Allow", ""),
     };
     Words {
         title: title.into(),
         asker: detail("polkit.subject-pid")
             .and_then(|number| number.parse().ok())
-            .map(asker)
+            .map(|number| short_and_plain(&asker(number)))
             .unwrap_or_default(),
         text: text.into(),
         button: button.into(),
     }
+}
+
+/// Some sentences have a part that the program chose, such as the command it wants to run. It can't
+/// push the buttons off the screen, start lines of its own, or turn the writing around.
+fn short_and_plain(text: &str) -> String {
+    const MOST: usize = 240;
+    let turns = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let plain: String = text
+        .chars()
+        .map(|c| if c.is_control() || turns(c) { ' ' } else { c })
+        .collect();
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    let letters: Vec<char> = words.join(" ").chars().collect();
+    if letters.len() <= MOST {
+        return letters.into_iter().collect();
+    }
+    let (start, end) = (&letters[..MOST / 2], &letters[letters.len() - MOST / 2..]);
+    start.iter().chain(&['…']).chain(end).collect()
 }
 
 /// What the program with this number is called.
@@ -110,7 +131,7 @@ fn name(program: &Path) -> String {
 
 /// `~` for the person's own folder.
 fn short(program: &Path) -> PathBuf {
-    match std::env::home_dir().map(|home| program.strip_prefix(home).map(Path::to_owned)) {
+    match me().map(|me| program.strip_prefix(me.home).map(Path::to_owned)) {
         Some(Ok(rest)) => Path::new("~").join(rest),
         _ => program.to_owned(),
     }
@@ -161,7 +182,7 @@ mod tests {
             "/usr/local/bin/porcelain-files"
         );
         assert_eq!(name(Path::new("/tmp/Files")), "/tmp/Files");
-        let home = std::env::home_dir().unwrap();
+        let home = me().unwrap().home;
         assert_eq!(name(&home.join("Downloads/setup")), "~/Downloads/setup");
     }
 
@@ -170,6 +191,14 @@ mod tests {
         assert!(is_systems("Name:\tudisksd\nUid:\t0\t0\t0\t0\nGid:\t0\n"));
         assert!(!is_systems("Name:\tFiles\nUid:\t1000\t0\t0\t0\n"));
         assert!(!is_systems(""));
+    }
+
+    #[test]
+    fn a_program_cant_take_over_the_text() {
+        assert_eq!(short_and_plain(" a\n\n b\u{202e}c "), "a b c");
+        let long = short_and_plain(&format!("start{}end", "x".repeat(5000)));
+        assert_eq!(long.chars().count(), 241);
+        assert!(long.starts_with("start") && long.ends_with("end"));
     }
 
     #[test]

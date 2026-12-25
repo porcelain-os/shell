@@ -1,6 +1,7 @@
 //! The accounts that may say yes.
 
 use std::ffi::CStr;
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Person {
@@ -8,6 +9,13 @@ pub struct Person {
     pub login: String,
     /// The name people read.
     pub name: String,
+    pub home: PathBuf,
+}
+
+/// Whoever this program runs for.
+pub fn me() -> Option<Person> {
+    // SAFETY: can't fail.
+    person(unsafe { libc::getuid() })
 }
 
 /// The account with this number.
@@ -15,7 +23,7 @@ pub fn person(number: u32) -> Option<Person> {
     let mut room = vec![0; 16 * 1024];
     let mut found = std::ptr::null_mut();
     // SAFETY: all zeros is a valid passwd; `room` is as long as we say, and outlives `entry`.
-    let (login, full) = unsafe {
+    let (login, full, home) = unsafe {
         let mut entry: libc::passwd = std::mem::zeroed();
         libc::getpwuid_r(
             number,
@@ -33,7 +41,11 @@ pub fn person(number: u32) -> Option<Person> {
             }
             CStr::from_ptr(at).to_string_lossy().into_owned()
         };
-        (text(entry.pw_name), text(entry.pw_gecos))
+        (
+            text(entry.pw_name),
+            text(entry.pw_gecos),
+            text(entry.pw_dir),
+        )
     };
     // The rest of that field is an office and phone numbers.
     let full = full.split(',').next().unwrap_or("").trim();
@@ -41,6 +53,7 @@ pub fn person(number: u32) -> Option<Person> {
     Some(Person {
         name: name.to_owned(),
         login,
+        home: home.into(),
     })
 }
 

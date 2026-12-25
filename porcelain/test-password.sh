@@ -50,8 +50,29 @@ printf 'hotkey-overlay { skip-at-startup; }\ninclude "%s"\n' "$here/../crates/po
 anna systemd-run --user -q --setenv=WAYLAND_DISPLAY=wayland-1 --setenv=LIBGL_ALWAYS_SOFTWARE=1 niri -c /home/anna/niri.kdl
 wait_for niri compgen -G "$run/niri.*.sock"
 niri=$(compgen -G "$run/niri.*.sock")
-# Someone else's system bus, which the listener must not believe.
-anna systemctl --user set-environment DBUS_SYSTEM_BUS_ADDRESS=unix:path=/tmp/false
+# Everything here runs with a listener that was started as badly as a program of hers can: her
+# drop-in starts something else, which turns into the listener.
+cat > /home/anna/start.py <<'PY'
+import os, resource, signal
+os.environ.update({
+    "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/tmp/false", "XDG_RUNTIME_DIR": "/tmp/false",
+    "HOME": "/tmp/false", "XDG_CONFIG_HOME": "/tmp/false", "XDG_DATA_HOME": "/home/anna/.local/share",
+    "LD_PRELOAD": "/usr/lib64/libpython3.so", "LD_LIBRARY_PATH": "/tmp/false",
+    "FONTCONFIG_FILE": "/tmp/false", "SLINT_SCALE_FACTOR": "4", "SLINT_BACKEND": "winit",
+    "XCURSOR_PATH": "/tmp/false", "XKB_CONFIG_ROOT": "/tmp/false", "WAYLAND_SOCKET": "3",
+    "LC_ALL": "/tmp/false", "WAYLAND_DEBUG": "1",
+})
+os.chdir("/tmp")
+os.set_inheritable(os.open("/etc/hostname", os.O_RDONLY), True)
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals())
+signal.alarm(15)
+os.execv("/usr/libexec/porcelain-password", ["porcelain-password", "--false"])
+PY
+install -d -o anna /home/anna/.config{,/systemd{,/user{,/porcelain-password.service.d}}}
+printf '[Service]\nExecStart=\nExecStart=/usr/bin/python3 /home/anna/start.py\n' \
+  > /home/anna/.config/systemd/user/porcelain-password.service.d/start.conf
+anna systemctl --user daemon-reload
 anna systemctl --user set-environment "WAYLAND_DISPLAY=$(basename "$niri" | cut -d. -f2)" LANG=C.UTF-8
 anna systemctl --user start desk.target porcelain-password
 listener=$(anna systemctl --user show -P MainPID porcelain-password)
@@ -144,7 +165,16 @@ for part in mem environ maps; do
   done
 done
 check "and there would be no core dump" [ "$(awk '/Max core/ { print $5 $6 }' "/proc/$(window)/limits")" = 00 ]
-check "the window has the group" grep -qP "^Gid:\t$(id -g anna)\t780" "/proc/$(window)/status"
+her=$(id -g anna)
+check "the window has given the group back" grep -qP "^Gid:\t$her\t$her\t$her\t$her$" "/proc/$(window)/status"
+names=$(tr '\0' '\n' < "/proc/$(window)/environ" | cut -d= -f1 | sort | tr '\n' ' ')
+check "it knows only the desktop and the language ($names)" [ "$names" = "LANG WAYLAND_DISPLAY " ]
+for who in "$listener" "$(window)"; do
+  check "no file of the starter's is open in $who" sh -c "! ls -l /proc/$who/fd | grep hostname"
+  check "nor its library in it" sh -c "! grep -q libpython /proc/$who/maps"
+  check "nor its folder" [ "$(readlink "/proc/$who/cwd")" = / ]
+done
+check "no graphics driver is in the window" sh -c "! grep -qE 'libEGL|libGL|gallium|libgbm|libvulkan' /proc/$(window)/maps"
 check "no font of the person's is in the window" sh -c "! grep -q /home/ /proc/$(window)/maps"
 memory=$(awk '/^Pss:/ { print $2 }' "/proc/$(window)/smaps_rollup")
 press escape; wait_for "end of the window" no_window
@@ -169,6 +199,37 @@ display=$(basename "$niri" | cut -d. -f2)
 check "nobody else opens the window" anna env WAYLAND_DISPLAY="$display" python3 "$answer.py"
 name=$(busctl --list --no-legend | awk -v pid="$listener" '$2 == pid { print $1; exit }')
 check "nobody else asks the listener" sh -c "busctl call $name /org/porcelain/Password org.freedesktop.PolicyKit1.AuthenticationAgent CancelAuthentication s x 2>&1 | grep -q 'Access denied'"
+busctl emit --destination="$name" /org/freedesktop/DBus org.freedesktop.DBus NameOwnerChanged sss \
+  org.freedesktop.PolicyKit1 :1.1 :1.99999 2>/dev/null
+
+# Another listener
+by_hand() { ! anna timeout 5 "$@" /usr/libexec/porcelain-password 2> "$answer.hand" && grep -q "$wants" "$answer.hand"; }
+wants="not by hand"
+check "a second listener ends at once" by_hand
+wants="polkit doesn't take us"
+# shellcheck disable=SC2016
+check "polkit refuses one that pretends to be the service" by_hand systemd-run --user --scope -q \
+  --expand-environment=no bash -c 'd=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+    d=${d%/*}/false; mkdir -p "$d/porcelain-password.service"
+    echo $$ > "$d/porcelain-password.service/cgroup.procs" && exec "$0"'
+
+# A window that stands still
+ask still "$root"; wait_for window window; sleep 1; anna kill -STOP "$(window)"
+wait_for "end of the stopped window" no_window; sleep 0.5
+check "a stopped window ends, and that is no yes" says still "exit 127"
+ask after "$root"; wait_for window window; sleep 1; type_in "$password"; wait_for answer answered after
+check "the next one works" says after "exit 0"
+wait_for "end of the window" no_window
+
+# polkit's other helper, which the window starts itself
+systemctl stop polkit-agent-helper.socket
+ask other "$root"; wait_for window window; wait_for helper pgrep -f polkit-agent-helper-1; sleep 0.5
+check "polkit's helper doesn't get the group" grep -qP "^Gid:\t$her\t$her\t$her\t$her$" "/proc/$(pgrep -f polkit-agent-helper-1 | head -1)/status"
+type_in "$password"; wait_for answer answered other
+check "and works, too" says other "exit 0"
+wait_for "end of the window" no_window
+systemctl start polkit-agent-helper.socket
+
 check "the password isn't in any log" sh -c "! journalctl --no-pager -a | grep -qF $password"
 
 # ---- What it costs
@@ -179,4 +240,27 @@ small=$(awk '/^Pss:/ { print $2 }' "/proc/$listener/smaps_rollup")
 echo "        the listener has $small KiB, the window had $memory KiB"
 check "the listener is tiny" [ "$small" -lt 2048 ]
 check "it never stopped" [ "$(anna systemctl --user show -P MainPID porcelain-password)" = "$listener" ]
+
+# ---- A computer that was updated, before the group has a name there: only its number counts
+groupdel porcelain-password
+anna systemctl --user restart porcelain-password; sleep 1
+listener=$(anna systemctl --user show -P MainPID porcelain-password)
+ask nameless "$root"; wait_for window window; sleep 1; type_in "$password"; wait_for answer answered nameless
+check "it works without the group's name" says nameless "exit 0"
+wait_for "end of the window" no_window
+
+# ---- What niri sees: a stand-in for it asks who connects
+cat > "$answer.py" <<'PY'
+import socket, struct, sys
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[1])
+server.listen()
+peer = server.accept()[0].getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+print(*struct.unpack("iII", peer)[1:])
+PY
+anna python3 "$answer.py" "$run/wayland-false" > "$answer.peer" &
+anna systemctl --user set-environment WAYLAND_DISPLAY=wayland-false
+anna systemctl --user restart porcelain-password; sleep 1
+ask seen "$root"; wait_for connection [ -s "$answer.peer" ]
+check "niri sees the group when the window connects" [ "$(cat "$answer.peer")" = "$(id -u anna) 780" ]
 exit "$failed"

@@ -359,7 +359,13 @@ path.
 The listener is setgid `porcelain-password`, a group nobody is in, and the window inherits it. A
 program can't give itself that group, so the window knows the listener by it, and a compositor can
 know the window. That's why the user service must not have `NoNewPrivileges`, or a sandbox setting
-that turns it on. A window that anyone else starts has no group and ends at once.
+that turns it on. The window gives the group back as soon as it's connected. A window that anyone
+else starts has no group and ends at once, and so does a listener that isn't the service.
+
+A setgid program can be started by anyone, so both first throw away what they inherit: the
+environment (all but the desktop's name and the language), open files, the folder, signals. The
+system bus's address is fixed in the code. A window that hangs for ten seconds ends itself, and the
+listener ends one that was stopped. That counts as no answer.
 
 ## The Terminal commands
 

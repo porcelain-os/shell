@@ -8,6 +8,8 @@ mod check;
 mod keys;
 #[path = "window/screen.rs"]
 mod screen;
+#[path = "window/watch.rs"]
+mod watch;
 
 use std::os::fd::AsFd as _;
 use std::os::unix::net::UnixStream;
@@ -20,6 +22,7 @@ slint::include_modules!();
 
 fn main() -> anyhow::Result<()> {
     seal::seal();
+    watch::within(watch::START);
     let mut listener = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
     // Otherwise any program could have the real window say what it likes.
     if !seal::is_ours(listener.as_fd()).context("nobody asked")? {

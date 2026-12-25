@@ -5,6 +5,7 @@ use std::os::unix::net::UnixStream;
 
 use serde::{Deserialize, Serialize};
 
+use crate::people::me;
 use crate::words::Words;
 
 /// One question of polkit's.
@@ -39,12 +40,8 @@ impl Look {
             #[serde(default)]
             appearance: Look,
         }
-        let folder = std::env::var_os("XDG_CONFIG_HOME")
-            .map(std::path::PathBuf::from)
-            .filter(|folder| folder.is_absolute())
-            .or_else(|| Some(std::env::home_dir()?.join(".config")));
-        folder
-            .and_then(|folder| std::fs::read(folder.join("porcelain/settings.json")).ok())
+        // Where the account says it is, whatever the environment says.
+        me().and_then(|me| std::fs::read(me.home.join(".config/porcelain/settings.json")).ok())
             .and_then(|text| serde_json::from_slice::<Settings>(&text).ok())
             .unwrap_or_default()
             .appearance

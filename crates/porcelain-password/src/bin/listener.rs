@@ -5,6 +5,9 @@ use porcelain_password::{agent::Agent, seal};
 
 fn main() -> anyhow::Result<()> {
     seal::seal();
+    if !seal::is_the_service() {
+        anyhow::bail!("this starts with the session, not by hand");
+    }
     seal::read_as_the_person();
     Agent::new()?.run()
 }

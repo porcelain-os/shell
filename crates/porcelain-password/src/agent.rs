@@ -2,19 +2,21 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd as _, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
 use dbus::arg::{PropMap, RefArg, Variant};
-use dbus::channel::{BusType, Channel};
+use dbus::channel::Channel;
 use dbus::message::MessageType;
 use dbus::{Message, strings};
 
 use crate::question::{End, Look, Question};
+use crate::seal;
 use crate::words::words;
 
 const POLKIT: &str = "org.freedesktop.PolicyKit1";
@@ -23,10 +25,16 @@ const AUTHORITY: &str = "org.freedesktop.PolicyKit1.Authority";
 const AGENT: &str = "org.freedesktop.PolicyKit1.AuthenticationAgent";
 /// Where polkit finds us.
 const PATH: &str = "/org/porcelain/Password";
+/// The system's bus is always here. The environment may say something else, and then anyone could
+/// play polkit.
+const SYSTEM_BUS: &str = "unix:path=/run/dbus/system_bus_socket";
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
 /// How long polkit and the bus get to answer.
 const PATIENCE: Duration = Duration::from_secs(25); // not a design value
+
+/// How long a window gets to fade out.
+const LAST_MOMENT: Duration = Duration::from_secs(3); // not a design value
 
 struct Asked {
     /// Answered when the question is over.
@@ -46,18 +54,21 @@ pub struct Agent {
     polkit: String,
     waiting: VecDeque<Asked>,
     open: Option<Open>,
+    /// Can be read when the window ended, or was stopped by someone.
+    windows: OwnedFd,
 }
 
 impl Agent {
     pub fn new() -> anyhow::Result<Self> {
-        let mut bus =
-            Channel::get_private(BusType::System).context("can't reach the system bus")?;
+        let mut bus = Channel::open_private(SYSTEM_BUS).context("can't reach the system bus")?;
+        bus.register().context("the system bus doesn't take us")?;
         bus.set_watch_enabled(true);
         let mut agent = Self {
             bus,
             polkit: String::new(),
             waiting: VecDeque::new(),
             open: None,
+            windows: hear_of_children()?,
         };
         // polkit forgets us when it starts again.
         let rule = format!(
@@ -119,7 +130,12 @@ impl Agent {
             while let Some(message) = self.bus.pop_message() {
                 self.handle(message)?;
             }
-            if self.open.as_ref().is_some_and(|open| ended(&open.socket)) {
+            if readable(self.windows.as_raw_fd(), Duration::ZERO) {
+                self.end_a_stopped_window();
+            }
+            if (self.open.as_ref())
+                .is_some_and(|open| readable(open.socket.as_raw_fd(), Duration::ZERO))
+            {
                 self.finish();
             }
             while self.open.is_none()
@@ -144,7 +160,11 @@ impl Agent {
             revents: 0,
         };
         let window = self.open.as_ref().map_or(-1, |o| o.socket.as_raw_fd());
-        let mut list = [entry(watch.fd, events), entry(window, libc::POLLIN)];
+        let mut list = [
+            entry(watch.fd, events),
+            entry(window, libc::POLLIN),
+            entry(self.windows.as_raw_fd(), libc::POLLIN),
+        ];
         // SAFETY: the list is as long as we say.
         let result = unsafe { libc::poll(list.as_mut_ptr(), list.len() as libc::nfds_t, -1) };
         if result < 0 {
@@ -158,7 +178,10 @@ impl Agent {
 
     fn handle(&mut self, message: Message) -> anyhow::Result<()> {
         if message.msg_type() == MessageType::Signal {
-            if message.member().as_deref() == Some("NameOwnerChanged")
+            // Any program can send a signal with that name.
+            if message.sender().as_deref() == Some(BUS)
+                && message.interface().as_deref() == Some(BUS)
+                && message.member().as_deref() == Some("NameOwnerChanged")
                 && let (Some(name), _, Some(new)) = message.get3::<String, String, String>()
                 && name == POLKIT
                 && new != self.polkit
@@ -256,7 +279,20 @@ impl Agent {
         self.close();
     }
 
-    /// Takes the window away. It goes by itself when nobody listens to it any more.
+    /// A window that someone stopped would keep the keyboard, and couldn't even be cancelled.
+    fn end_a_stopped_window(&mut self) {
+        forget_news(&self.windows);
+        if let Some(open) = &mut self.open
+            && is_stopped(&open.window)
+        {
+            eprintln!("the window was stopped, so it's ended");
+            if let Err(err) = open.window.kill().and_then(|()| open.window.wait()) {
+                eprintln!("can't end the window: {err}");
+            }
+        }
+    }
+
+    /// Takes the window away. It goes by itself when nobody listens to it any more, or it has to.
     fn close(&mut self) -> Option<Asked> {
         let Open {
             asked,
@@ -264,12 +300,31 @@ impl Agent {
             socket,
         } = self.open.take()?;
         drop(socket);
-        match window.wait() {
+        match self.last_moment(&mut window) {
+            Ok(status) if status.signal() == Some(libc::SIGALRM) => {
+                eprintln!("the window hung, and ended itself")
+            }
             Ok(status) if !status.success() => eprintln!("the window stopped: {status}"),
             Ok(_) => {}
             Err(err) => eprintln!("can't wait for the window: {err}"),
         }
         Some(asked)
+    }
+
+    fn last_moment(&self, window: &mut Child) -> io::Result<ExitStatus> {
+        let end = Instant::now() + LAST_MOMENT;
+        loop {
+            forget_news(&self.windows);
+            if let Some(status) = window.try_wait()? {
+                return Ok(status);
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                window.kill()?;
+                return window.wait();
+            }
+            readable(self.windows.as_raw_fd(), left);
+        }
     }
 
     fn answer(&self, asked: &Asked, end: End) {
@@ -287,15 +342,50 @@ fn message(to: &str, path: &str, interface: &str, member: &str) -> anyhow::Resul
     Message::new_method_call(to, path, interface, member).map_err(anyhow::Error::msg)
 }
 
-/// Whether there is something to read, or the other end is gone.
-fn ended(socket: &UnixStream) -> bool {
+/// Whether there is something to read, or the other end is gone. Waits that long for it.
+fn readable(file: RawFd, patience: Duration) -> bool {
     let mut list = [libc::pollfd {
-        fd: socket.as_raw_fd(),
+        fd: file,
         events: libc::POLLIN,
         revents: 0,
     }];
+    let patience = patience.as_millis().try_into().unwrap_or(libc::c_int::MAX);
     // SAFETY: a list of one.
-    unsafe { libc::poll(list.as_mut_ptr(), 1, 0) > 0 }
+    unsafe { libc::poll(list.as_mut_ptr(), 1, patience) > 0 }
+}
+
+/// From now on, news of the window can be waited for like everything else. The window itself starts
+/// without this: Rust and `seal` see to that.
+fn hear_of_children() -> io::Result<OwnedFd> {
+    // SAFETY: plain system calls; the new file is ours alone.
+    unsafe {
+        let mut children: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut children);
+        libc::sigaddset(&mut children, libc::SIGCHLD);
+        libc::sigprocmask(libc::SIG_BLOCK, &children, std::ptr::null_mut());
+        let news = libc::signalfd(-1, &children, libc::SFD_CLOEXEC | libc::SFD_NONBLOCK);
+        if news < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(OwnedFd::from_raw_fd(news))
+    }
+}
+
+fn forget_news(windows: &OwnedFd) {
+    let mut news = [0_u8; size_of::<libc::signalfd_siginfo>()];
+    // SAFETY: `news` is as long as we say. There is never more than one waiting.
+    unsafe { libc::read(windows.as_raw_fd(), news.as_mut_ptr().cast(), news.len()) };
+}
+
+/// Whether the window stands still because of a signal. Leaves how it ended for `wait`.
+fn is_stopped(window: &Child) -> bool {
+    let how = libc::WSTOPPED | libc::WNOHANG | libc::WNOWAIT;
+    // SAFETY: all zeros is a valid answer, and the system fills it in.
+    unsafe {
+        let mut news: libc::siginfo_t = std::mem::zeroed();
+        libc::waitid(libc::P_PID, window.id(), &mut news, how) == 0
+            && news.si_signo == libc::SIGCHLD
+    }
 }
 
 fn read(message: &Message) -> Option<Question> {
@@ -318,25 +408,14 @@ fn read(message: &Message) -> Option<Question> {
     })
 }
 
-/// What the window needs to know of where it runs. Not where the person's home is, for one: fonts
-/// from there could make it show other words.
-const PASSED_ON: [&str; 5] = [
-    "WAYLAND_DISPLAY",
-    "XDG_RUNTIME_DIR",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-];
-
 fn start(question: &Question) -> anyhow::Result<(Child, UnixStream)> {
     let (mut here, there) = UnixStream::pair()?;
+    // It doesn't even learn where the person's home is: fonts from there could make it show other
+    // words.
+    let kept = seal::KEPT.iter();
     let window = Command::new(window()?)
         .env_clear()
-        .envs(
-            PASSED_ON
-                .iter()
-                .filter_map(|n| Some((n, std::env::var_os(n)?))),
-        )
+        .envs(kept.filter_map(|name| Some((name, std::env::var_os(name)?))))
         .stdin(Stdio::from(OwnedFd::from(there)))
         .stdout(Stdio::null())
         .spawn()?;
@@ -344,7 +423,9 @@ fn start(question: &Question) -> anyhow::Result<(Child, UnixStream)> {
     Ok((window, here))
 }
 
-/// It's installed next to this program.
 fn window() -> io::Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name("porcelain-password-window"))
+    if cfg!(debug_assertions) {
+        return Ok(std::env::current_exe()?.with_file_name("porcelain-password-window"));
+    }
+    Ok("/usr/libexec/porcelain-password-window".into())
 }
