@@ -32,6 +32,7 @@ use crate::looks::{Finder, Looks};
 use crate::model::Rows;
 use crate::pane::{self, Pane, Place};
 use crate::places::{self, Spot};
+use crate::properties::Of;
 use crate::sticks::{self, Keeper};
 use crate::work::{self, Deed, Talker, Told, Work};
 use crate::{ui, words};
@@ -151,6 +152,7 @@ enum Act {
     Trash,
     NewFolder,
     NewWindow,
+    Properties,
     Hidden,
     Undo,
     Redo,
@@ -168,6 +170,7 @@ enum Act {
     Eject,
     Format,
     Disks,
+    DiskProperties,
 }
 
 impl Act {
@@ -180,6 +183,7 @@ impl Act {
             "trash" => Act::Trash,
             "new-folder" => Act::NewFolder,
             "new-window" => Act::NewWindow,
+            "properties" => Act::Properties,
             "hidden" => Act::Hidden,
             "open" => Act::Open,
             "delete" => Act::Delete,
@@ -1682,6 +1686,8 @@ impl App {
                 items.push(item(Act::Format, "Format", "refresh-cw", ""));
             }
             items.push(item(Act::Disks, "Show in Disks", "hard-drive", ""));
+            items.push(line());
+            items.push(item(Act::DiskProperties, "Properties", "info", ""));
         }
         self.show_menu(items, x, y);
         self.state.borrow_mut().menu_spot = Some(spot);
@@ -1711,6 +1717,12 @@ impl App {
                 let keeper = self.state.borrow().keeper.clone();
                 keeper.show_disks(device.as_deref(), act == Act::Format);
             }
+            (Act::DiskProperties, _) => {
+                if let Some(device) = device {
+                    let keeper = self.state.borrow().keeper.clone();
+                    keeper.show_properties(Of::Disk(device));
+                }
+            }
             _ => {}
         }
     }
@@ -1739,6 +1751,8 @@ impl App {
             }
             items.push(line());
             items.push(item(Act::Trash, "Move to Trash", "trash-2", "Delete"));
+            items.push(line());
+            items.push(item(Act::Properties, "Properties", "info", "Alt Enter"));
         } else {
             items.push(item(
                 Act::NewFolder,
@@ -1753,6 +1767,8 @@ impl App {
             let mut hidden = item(Act::Hidden, "Hidden files", "eye", "Ctrl H");
             hidden.1.tick = self.state.borrow().likes.hidden;
             items.push(hidden);
+            items.push(line());
+            items.push(item(Act::Properties, "Properties", "info", "Alt Enter"));
         }
         if items.is_empty() {
             return;
@@ -1776,7 +1792,9 @@ impl App {
         let chosen = rows.chosen_paths();
         log::debug!("{act:?}, {} chosen", chosen.len());
         match act {
-            Act::OpenStick | Act::Eject | Act::Format | Act::Disks => self.act_on_place(act),
+            Act::OpenStick | Act::Eject | Act::Format | Act::Disks | Act::DiskProperties => {
+                self.act_on_place(act);
+            }
             Act::Open => {
                 if let Some(&row) = rows.chosen_rows().first() {
                     self.opened(column, row);
@@ -1798,6 +1816,21 @@ impl App {
             Act::NewWindow => {
                 let keeper = self.state.borrow().keeper.clone();
                 keeper.show_folder(self.here().as_ref().and_then(Place::folder));
+            }
+            // Of the folder itself, if nothing in it is chosen.
+            Act::Properties if !trash => {
+                let here = self
+                    .here()
+                    .and_then(|here| here.folder().map(Path::to_path_buf));
+                let of = if chosen.is_empty() {
+                    here.into_iter().collect()
+                } else {
+                    chosen
+                };
+                if !of.is_empty() {
+                    let keeper = self.state.borrow().keeper.clone();
+                    keeper.show_properties(Of::Things(of));
+                }
             }
             Act::Hidden => {
                 let on = self.state.borrow().likes.hidden;
@@ -1847,7 +1880,7 @@ impl App {
                     let _ = self.window().hide();
                 }
             }
-            Act::Copy | Act::Cut | Act::Rename | Act::Trash => {}
+            Act::Copy | Act::Cut | Act::Rename | Act::Trash | Act::Properties => {}
         }
     }
 

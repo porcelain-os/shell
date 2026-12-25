@@ -2,12 +2,15 @@
 //! those that don't open or can't be let go.
 
 use std::ffi::OsStr;
+use std::io::Write as _;
+use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
 use porcelain_disks::{Disks, State, Trouble, Volume};
 
+use crate::properties::Of;
 use crate::words;
 
 /// Who opens them and lets them go. In tests, someone else.
@@ -18,6 +21,8 @@ pub trait Keeper: Send + Sync {
     fn show_disks(&self, device: Option<&str>, format: bool);
     /// A new window of Files, with this folder or the usual one.
     fn show_folder(&self, folder: Option<&Path>);
+    /// What is known about these, in a window of its own.
+    fn show_properties(&self, of: Of);
 }
 
 /// UDisks2. Each of these can take long, and has a connection of its own.
@@ -40,14 +45,37 @@ impl Keeper for System {
     fn show_folder(&self, folder: Option<&Path>) {
         start(folder);
     }
+
+    fn show_properties(&self, of: Of) {
+        match of {
+            Of::Disk(device) => start(["--properties", &device]),
+            Of::Things(paths) => {
+                let paths = paths.into_iter().map(PathBuf::into_os_string);
+                let names = paths.flat_map(|path| [path.into_vec(), vec![0]].concat());
+                start_with(["--properties"], names.collect());
+            }
+        }
+    }
 }
 
 /// Another window, as a program of its own: closing this one doesn't stop what it does.
 fn start(args: impl IntoIterator<Item = impl AsRef<OsStr>>) {
+    start_with(args, Vec::new());
+}
+
+/// The same, with something to read for it.
+fn start_with(args: impl IntoIterator<Item = impl AsRef<OsStr>>, input: Vec<u8>) {
     let me = std::env::current_exe().unwrap_or_else(|_| "porcelain-files".into());
     let mut window = Command::new(me);
-    match window.args(args).stdin(Stdio::null()).spawn() {
-        Ok(mut window) => drop(thread::spawn(move || window.wait())),
+    match window.args(args).stdin(Stdio::piped()).spawn() {
+        Ok(mut window) => drop(thread::spawn(move || {
+            // It closes at the end of this, or the window would wait for more.
+            let sent = window.stdin.take().map(|mut to| to.write_all(&input));
+            if let Some(Err(err)) = sent {
+                log::warn!("the new window didn't listen: {err}");
+            }
+            window.wait()
+        })),
         Err(err) => log::warn!("no new window: {err}"),
     }
 }

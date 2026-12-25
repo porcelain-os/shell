@@ -51,6 +51,10 @@ impl Worker for System {
     }
 }
 
+pub(crate) fn system() -> Arc<dyn Worker> {
+    Arc::new(System)
+}
+
 /// What the window opens with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Start {
@@ -96,7 +100,7 @@ enum Told {
     Disks(Vec<Disk>),
     /// The disk it was on.
     Ended(Which, Result<(), Trouble>),
-    Ejected(Disk, String, Result<(), Trouble>),
+    Ejected(Box<Disk>, String, Result<(), Trouble>),
 }
 
 struct State {
@@ -486,7 +490,7 @@ fn buttons(all: &[(&str, bool, bool)]) -> ModelRc<ui::DialogButton> {
 }
 
 /// What went wrong, in the words for those who work with disks.
-fn why(trouble: &Trouble) -> String {
+pub(crate) fn why(trouble: &Trouble) -> String {
     match trouble {
         Trouble::Unknown => "The format isn't supported.",
         Trouble::Damaged => "The file system is damaged.",
@@ -497,6 +501,21 @@ fn why(trouble: &Trouble) -> String {
         trouble => return sticks::plain(trouble),
     }
     .into()
+}
+
+/// Why it can't be called that, if it can't.
+pub(crate) fn bad_name(name: &str, kind: &str) -> Option<String> {
+    let text = match named(name, kind).err()? {
+        BadName::Long(most) if ["ext4", "btrfs", "xfs"].contains(&kind) => {
+            format!("At most {most} bytes")
+        }
+        BadName::Long(most) => format!("At most {most} characters"),
+        BadName::Plain => "Only ASCII characters".into(),
+        BadName::Has(' ') => "Without spaces".into(),
+        BadName::Has(odd) if odd.is_control() => "Without control characters".into(),
+        BadName::Has(odd) => format!("Without “{odd}”"),
+    };
+    Some(text)
 }
 
 /// From the smallest to the largest it can be.
@@ -984,18 +1003,6 @@ impl App {
         else {
             return;
         };
-        let bad_name = |name: &str, kind: &str| {
-            named(name, kind).err().map(|bad| match bad {
-                BadName::Long(most) if ["ext4", "btrfs", "xfs"].contains(&kind) => {
-                    format!("At most {most} bytes")
-                }
-                BadName::Long(most) => format!("At most {most} characters"),
-                BadName::Plain => "Only ASCII characters".into(),
-                BadName::Has(' ') => "Without spaces".into(),
-                BadName::Has(odd) if odd.is_control() => "Without control characters".into(),
-                BadName::Has(odd) => format!("Without “{odd}”"),
-            })
-        };
         let bad_new = |new: &New, size: u64| {
             let format = words::formats(new.format);
             let too = if size < new.format.least() {
@@ -1233,7 +1240,7 @@ impl App {
         let object = disk.object.clone();
         let work = move || {
             let result = worker.eject(&first);
-            say(Told::Ejected(disk, names, result));
+            say(Told::Ejected(Box::new(disk), names, result));
         };
         if let Err(err) = thread::Builder::new()
             .name("disks-eject".into())

@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use common::{Desk, Screen};
 use porcelain_disks::{State, Trouble, Volume};
+use porcelain_files::properties::Of;
 use porcelain_files::sticks::Keeper;
 use porcelain_files::ui;
 use porcelain_files_engine::{Control, Quiet, delete_all, trash, trashed};
@@ -48,7 +49,7 @@ fn the_window() {
     let desk = Desk::new();
     // Only this one, to run them side by side.
     let only = std::env::var("FILES_TEST_STEP").ok();
-    let steps: [(&str, Step); 23] = [
+    let steps: [(&str, Step); 24] = [
         ("going around", going_around),
         ("choosing", choosing),
         ("columns", columns),
@@ -56,6 +57,7 @@ fn the_window() {
         ("a name that is taken", names_taken),
         ("trash and undo", trash_and_undo),
         ("the trash itself", the_trash),
+        ("properties", properties),
         ("emptying the trash", emptying),
         ("new folder and rename", names),
         ("dragging", dragging),
@@ -662,6 +664,7 @@ struct Slow {
     disks: Mutex<Vec<(Option<String>, bool)>>,
     /// New windows of Files, with these folders.
     windows: Mutex<Vec<Option<PathBuf>>>,
+    properties: Mutex<Vec<Of>>,
 }
 
 impl Keeper for Slow {
@@ -682,6 +685,10 @@ impl Keeper for Slow {
         let folder = folder.map(Path::to_owned);
         self.windows.lock().unwrap().push(folder);
     }
+
+    fn show_properties(&self, of: Of) {
+        self.properties.lock().unwrap().push(of);
+    }
 }
 
 type Says<T> = Sender<Result<T, Trouble>>;
@@ -694,6 +701,7 @@ fn slow() -> (Arc<Slow>, Says<PathBuf>, Says<()>) {
         ejects,
         disks: Mutex::default(),
         windows: Mutex::default(),
+        properties: Mutex::default(),
     };
     (Arc::new(slow), mounted, ejected)
 }
@@ -776,19 +784,25 @@ fn sticks(desk: &Desk) {
         screen.ui().global::<ui::Menus>().invoke_close();
         screen.turn();
     };
-    let four = ["Open", "Eject", "Format", "Show in Disks"];
+    let four = ["Open", "Eject", "Format", "Show in Disks", "Properties"];
     assert_eq!(menu(&mut screen, "LINUX"), four);
     pick(&mut screen, 3);
     assert_eq!(menu(&mut screen, "LINUX"), four);
     pick(&mut screen, 4);
     // Its Format would be the end of the computer.
-    let own = ["Open", "Show in Disks"];
+    let own = ["Open", "Show in Disks", "Properties"];
     assert_eq!(menu(&mut screen, "Porcelain"), own);
     pick(&mut screen, 2);
+    menu(&mut screen, "LINUX");
+    pick(&mut screen, 6);
+    assert_eq!(
+        std::mem::take(&mut *keeper.properties.lock().unwrap()),
+        [Of::Disk("/dev/one2".into())]
+    );
     let mut locked = all.clone();
     locked[1].read_only = true;
     screen.files.sticks_are(keeper.clone(), locked);
-    let three = ["Open", "Eject", "Show in Disks"];
+    let three = ["Open", "Eject", "Show in Disks", "Properties"];
     assert_eq!(menu(&mut screen, "LINUX"), three);
     screen.ui().global::<ui::Menus>().invoke_close();
     screen.files.sticks_are(keeper.clone(), all.clone());
@@ -1491,4 +1505,27 @@ fn by_keyboard(desk: &Desk) {
         assert_eq!(screen.way(), ["Home", "Hands"]);
         assert_eq!(chosen(&screen), ["In"]);
     }
+}
+
+/// What the window of its own is asked to be about.
+fn properties(desk: &Desk) {
+    desk.file("here/a.txt", "a");
+    desk.file("here/b.txt", "b");
+    let here = desk.home.join("here");
+    let (keeper, ..) = slow();
+    let mut screen = list(desk, &here);
+    screen.files.sticks_are(keeper.clone(), Vec::new());
+    let asked = || std::mem::take(&mut *keeper.properties.lock().unwrap());
+    // Nothing is chosen: the folder.
+    screen.ctrl('i');
+    assert_eq!(asked(), [Of::Things(vec![here.clone()])]);
+    let row = screen.row("a.txt") as i32;
+    screen.ui().invoke_clicked(0, row, false, false);
+    screen.with(&[Key::Alt], Key::Return);
+    assert_eq!(asked(), [Of::Things(vec![here.join("a.txt")])]);
+    screen.ctrl('a');
+    // As large as Caps Lock makes them.
+    screen.ctrl('I');
+    let both = vec![here.join("a.txt"), here.join("b.txt")];
+    assert_eq!(asked(), [Of::Things(both)]);
 }

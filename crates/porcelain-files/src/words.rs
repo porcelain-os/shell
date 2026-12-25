@@ -5,7 +5,7 @@ use std::path::Path;
 
 use chrono::{Local, TimeZone as _};
 use porcelain_disks::{Format, Volume};
-use porcelain_files_engine::Kind;
+use porcelain_files_engine::{Count, Kind};
 
 /// "3.8 MB", in the thousands that disks are sold in.
 pub fn size(bytes: u64) -> String {
@@ -27,6 +27,57 @@ pub fn size(bytes: u64) -> String {
         format!("{left:.1} {unit}")
     } else {
         format!("{left:.0} {unit}")
+    }
+}
+
+/// "3.84 MB (3,840,112 bytes)"
+pub fn full_size(bytes: u64) -> String {
+    let all = thousands(bytes);
+    match bytes {
+        1 => "1 byte".into(),
+        ..1000 => format!("{all} bytes"),
+        _ => format!("{} ({all} bytes)", three(bytes)),
+    }
+}
+
+/// With three digits: "3.84 MB", "48.2 MB", "310 GB".
+fn three(bytes: u64) -> String {
+    let mut left = bytes as f64;
+    let mut units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"].into_iter();
+    let mut unit = units.next().unwrap_or_default();
+    while left >= 999.5
+        && let Some(next) = units.next()
+    {
+        left /= 1000.;
+        unit = next;
+    }
+    let digits = match left {
+        ..9.995 => 2,
+        ..99.95 => 1,
+        _ => 0,
+    };
+    format!("{left:.digits$} {unit}")
+}
+
+/// "3,840,112"
+fn thousands(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// What a disk gives out at once. These are powers of two: "4 KiB".
+pub fn block(bytes: u64) -> String {
+    match bytes {
+        ..1024 => format!("{bytes} bytes"),
+        1024..1_048_576 => format!("{} KiB", bytes / 1024),
+        _ => format!("{} MiB", bytes / 1_048_576),
     }
 }
 
@@ -102,6 +153,69 @@ pub fn format(volume: &Volume) -> String {
 pub fn day(seconds: i64) -> String {
     let time = Local.timestamp_opt(seconds, 0).single();
     time.map_or_else(String::new, |time| time.format("%-d %b %Y").to_string())
+}
+
+/// "14 Jul 2026, 21:15:32", or "Today, 17:02:10"
+pub fn moment(seconds: i64) -> String {
+    let Some(time) = Local.timestamp_opt(seconds, 0).single() else {
+        return String::new();
+    };
+    let today = time.date_naive() == Local::now().date_naive();
+    let form = if today {
+        "Today, %H:%M:%S"
+    } else {
+        "%-d %b %Y, %H:%M:%S"
+    };
+    time.format(form).to_string()
+}
+
+fn several(count: u64, one: &str) -> String {
+    let more = if count == 1 { "" } else { "s" };
+    format!("{} {one}{more}", thousands(count))
+}
+
+/// "248 files, 12 folders"
+pub fn inside(count: &Count) -> String {
+    let all = [(count.files, "file"), (count.folders, "folder")];
+    let all = all.into_iter().filter(|(count, _)| *count > 0);
+    let all: Vec<_> = all.map(|(count, one)| several(count, one)).collect();
+    let mut text = all.join(", ");
+    if text.is_empty() {
+        text = "Nothing".into();
+    }
+    if count.closed > 0 {
+        text += &format!(" ({} can't be read)", several(count.closed, "folder"));
+    }
+    text
+}
+
+/// "2 pictures, 1 folder"
+pub fn kinds<'a>(all: impl Iterator<Item = (&'a OsStr, Kind)>) -> String {
+    let mut groups: Vec<(&str, u64)> = Vec::new();
+    for (name, one) in all {
+        let group = match kind(name, one).0 {
+            _ if matches!(one, Kind::FolderLink | Kind::FileLink | Kind::BrokenLink) => "link",
+            "folder" => "folder",
+            "image" => "picture",
+            "film" => "video",
+            "music" => "music file",
+            "package" => "archive",
+            "file-text" => "document",
+            _ => "other",
+        };
+        match groups.iter_mut().find(|(known, _)| *known == group) {
+            Some((_, count)) => *count += 1,
+            None => groups.push((group, 1)),
+        }
+    }
+    groups.sort_by_key(|&(group, count)| (group == "other", std::cmp::Reverse(count)));
+    let alone = groups.len() == 1;
+    let words = groups.into_iter().map(|(group, count)| match group {
+        "other" if alone => several(count, "file"),
+        "other" => several(count, "other file"),
+        group => several(count, group),
+    });
+    words.collect::<Vec<_>>().join(", ")
 }
 
 pub fn items(count: u64) -> String {
@@ -249,6 +363,48 @@ mod tests {
     }
 
     #[test]
+    fn full_sizes() {
+        let all = [
+            (0, "0 bytes"),
+            (1, "1 byte"),
+            (999, "999 bytes"),
+            (1000, "1.00 KB (1,000 bytes)"),
+            (3_840_112, "3.84 MB (3,840,112 bytes)"),
+            (9_996_000, "10.0 MB (9,996,000 bytes)"),
+            (48_206_331, "48.2 MB (48,206,331 bytes)"),
+            (999_600, "1.00 MB (999,600 bytes)"),
+        ];
+        for (bytes, text) in all {
+            assert_eq!(full_size(bytes), text);
+        }
+        assert_eq!(block(131_072), "128 KiB");
+    }
+
+    #[test]
+    fn what_is_inside() {
+        let count = |files, folders, closed| Count {
+            files,
+            folders,
+            closed,
+            ..Count::default()
+        };
+        assert_eq!(inside(&count(1248, 1, 0)), "1,248 files, 1 folder");
+        assert_eq!(inside(&count(0, 0, 0)), "Nothing");
+        assert_eq!(
+            inside(&count(1, 2, 1)),
+            "1 file, 2 folders (1 folder can't be read)"
+        );
+        let all = [
+            ("Norway", Kind::Folder),
+            ("a.jpg", Kind::File),
+            ("b.png", Kind::File),
+            ("Makefile", Kind::File),
+        ];
+        let all = all.iter().map(|(name, kind)| (OsStr::new(name), *kind));
+        assert_eq!(kinds(all), "2 pictures, 1 folder, 1 other file");
+    }
+
+    #[test]
     fn typed_sizes() {
         let all = [
             ("22", 22_000_000_000),
@@ -277,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn kinds() {
+    fn each_kind() {
         let what = |name: &str| kind(name.as_ref(), Kind::File);
         assert_eq!(what("a.JPG"), ("image", "JPEG picture".into()));
         assert_eq!(what("a.xyz"), ("file", "XYZ file".into()));

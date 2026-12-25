@@ -11,6 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use porcelain_files::disks::DisksApp;
+use porcelain_files::properties::Properties;
 use porcelain_files::{Files, ui};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
@@ -228,6 +229,19 @@ impl Open for DisksApp {
         let asks = window.get_asks().then(|| window.get_asking());
         let parts: Vec<_> = window.get_parts().iter().collect();
         format!("{parts:?} {:?} question: {asks:?}", window.get_work())
+    }
+}
+
+impl Open for Properties {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let facts: Vec<_> = self.window.get_facts().iter().collect();
+        let dialogs = self.window.global::<ui::Dialogs>();
+        let asks = dialogs.get_open().then(|| dialogs.get_question());
+        format!("{facts:?} question: {asks:?}")
     }
 }
 

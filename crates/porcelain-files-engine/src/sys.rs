@@ -29,6 +29,10 @@ pub struct Id {
 }
 
 impl Id {
+    pub fn new(device: u64, number: u64) -> Self {
+        Self { device, number }
+    }
+
     pub fn of(meta: &Metadata) -> Self {
         Self {
             device: meta.dev(),

@@ -113,6 +113,8 @@ pub struct Disk {
     pub maker: String,
     pub model: String,
     pub serial: String,
+    /// How it is connected, like "usb". Empty for most that are built in.
+    pub bus: String,
     /// Linux counts everything that is plugged in: the same disk gets another number when it
     /// comes again.
     pub turn: u64,
@@ -325,6 +327,7 @@ fn disk(
         maker: word("Vendor"),
         model: word("Model"),
         serial: word("Serial"),
+        bus: word("ConnectionBus"),
         size,
         table: match table.map(|table| volumes::text(table, "Type")).as_deref() {
             None => Table::None,

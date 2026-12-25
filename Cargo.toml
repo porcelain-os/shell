@@ -35,6 +35,10 @@ libpulse-binding = { version = "2.30", default-features = false }
 libpulse-sys = { version = "1.23", default-features = false }
 libc = "0.2"
 log = "0.4"
+# Checksums, in the Properties of a file.
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
 pango = { version = "0.22", features = ["v1_44"] }
 pangocairo = "0.22"
 # App icons in the dock: SVG without text or embedded images.

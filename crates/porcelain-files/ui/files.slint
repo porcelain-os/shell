@@ -194,6 +194,8 @@ export component FilesWindow inherits PorcelainWindow {
                 root.act("up");
             } else if event.modifiers.control && !event.modifiers.shift && event.text == Key.DownArrow {
                 root.act("open");
+            } else if event.modifiers.alt && event.text == Key.Return {
+                root.act("properties");
             } else if event.modifiers.alt && event.text == Key.UpArrow {
                 root.act("up");
             } else if event.modifiers.alt && event.text == Key.LeftArrow {
@@ -228,6 +230,8 @@ export component FilesWindow inherits PorcelainWindow {
                     root.act("hidden");
                 } else if self.letter == "n" {
                     root.act(event.modifiers.shift ? "new-folder" : "new-window");
+                } else if self.letter == "i" {
+                    root.act("properties");
                 } else if self.letter == "l" {
                     root.type-path();
                 } else if self.letter == "w" {

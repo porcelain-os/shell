@@ -2,7 +2,7 @@
 # Opens the Files window in a real niri, without a screen: niri runs in a headless sway, both
 # drawn in software. Checks that the window opens and draws, that a double click opens a folder,
 # that Delete and Ctrl+Z move a file to the trash and back, that it shows what others do, and that
-# the Disks window opens.
+# the windows of Disks and Properties open.
 #   test-files.sh path/to/porcelain-files [folder for the pictures]
 # Needs niri, sway, wlrctl, wtype, grim and Mesa's software renderer.
 set -euo pipefail
@@ -103,6 +103,22 @@ same "$pictures/after" "$pictures/disks" && fail "the Disks window draws nothing
 kill -0 "$disks" 2>/dev/null || fail "Disks stopped"
 echo "Disks opens and draws: ok"
 memory "$disks" "Disks'"
+kill "$disks"
+
+echo x > "$dir/about me.txt"
+printf '%s\0' "$dir/about me.txt" | "$files" --properties > "$dir/properties.log" 2>&1 &
+properties=$!
+wait_for "Properties window" titled "about me.txt"
+sleep 1
+grab "$pictures/properties"
+same "$pictures/after" "$pictures/properties" && fail "the Properties window draws nothing"
+kill -0 "$properties" 2>/dev/null || fail "Properties stopped"
+echo "Properties opens and draws: ok"
+memory "$properties" "Properties'"
+rm "$dir/about me.txt"
+for _ in $(seq 50); do kill -0 "$properties" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$properties" 2>/dev/null && fail "Properties stays when its file is gone"
+echo "it closes when the file is gone: ok"
 
 kill -0 "$pid" 2>/dev/null || fail "Files stopped"
 memory "$pid" "Files'"
