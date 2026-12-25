@@ -13,6 +13,7 @@ use porcelain_ui::render::{Gpu, Rect, Target as RenderTarget};
 use porcelain_ui::theme::*;
 
 use crate::dock::apps::{self, App, Picture};
+use crate::dock::tile::{self, Fits, Place};
 
 /// The panel's width, and its insets.
 pub const PANEL_WIDTH: f64 = token::search::WIDTH;
@@ -24,14 +25,12 @@ const LABEL_SPACING: f64 = token::font::CAPTION_SPACING;
 const LABEL_TOP: f64 = token::search::LABEL_TOP;
 const LABEL_BOTTOM: f64 = token::search::LABEL_BOTTOM;
 const LABEL_HEIGHT: f64 = token::search::LABEL_HEIGHT;
-/// A row: an icon and the app's name.
+/// A row: an icon on its tile and the app's name.
 const ROW_HEIGHT: f64 = token::search::ROW_HEIGHT;
-const ROW_ICON: f64 = token::search::ROW_ICON;
 const ROW_GAP: f64 = token::search::ROW_GAP;
 const NAME_SIZE: f64 = token::font::INTERFACE;
-/// The best match: taller, a bigger icon and name, and "App" under it.
+/// The best match: taller, a bigger tile and name, and "App" under it.
 const BEST_HEIGHT: f64 = token::search::BEST_HEIGHT;
-const BEST_ICON: f64 = token::search::BEST_ICON;
 const BEST_NAME_SIZE: f64 = token::font::LARGE;
 const KIND_SIZE: f64 = token::font::SMALL;
 /// "No apps match": its padding.
@@ -196,6 +195,7 @@ pub struct PanelLayout {
 pub fn layout(
     listing: &Listing,
     look: &Look,
+    fits: &Fits,
     scale: f64,
     height: i32,
     scroll: f64,
@@ -303,32 +303,24 @@ pub fn layout(
         } else {
             palette.secondary_text
         };
-        let icon_size = if best { BEST_ICON } else { ROW_ICON };
-        let icon = match &entry.picture {
-            Picture::Glyph(icon) => Piece::Glyph {
-                icon: *icon,
-                size: icon_size,
-                color,
-            },
-            Picture::Image(path) => Piece::Image {
-                path: path.clone(),
-                size: icon_size,
-                tint: None,
-            },
-        };
+        let size = if best { APP_TILE } else { APP_TILE_SMALL };
         let top = p(y);
         let band = p(row_h);
-        let icon_px = p(icon_size);
-        put(
-            &mut placed,
-            icon,
-            p(INSET),
-            top + (band - icon_px) / 2,
-            strength,
-            alpha,
-        );
-        let x = p(INSET + icon_size + ROW_GAP);
-        let max = Some(PANEL_WIDTH - INSET * 2. - icon_size - ROW_GAP);
+        let side = p(size.side);
+        let tile_y = top + (band - side) / 2;
+        // An icon out of view isn't even read, and no edge of its tile peeks in by a pixel.
+        let edge = paint::tile_margin(scale);
+        if tile_y + edge < height && tile_y + side - edge > 0 {
+            let place = Place {
+                x: p(INSET),
+                y: tile_y,
+                glow: strength,
+                alpha,
+            };
+            tile::put(&mut placed, &entry.picture, size, look, fits, scale, place);
+        }
+        let x = p(INSET + size.side + ROW_GAP);
+        let max = Some(PANEL_WIDTH - INSET * 2. - size.side - ROW_GAP);
         let bold = matched(&entry.name, &listing.query);
         let with_bold = |piece: Piece| match piece {
             Piece::Text {
@@ -535,11 +527,13 @@ impl Search {
         Hit::find(&self.hits, x, y)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         gpu: &Gpu,
         target: &RenderTarget,
         look: &Look,
+        fits: &Fits,
         scale: f64,
         now: Instant,
         before_present: impl FnOnce(bool),
@@ -552,6 +546,7 @@ impl Search {
         let laid = layout(
             &self.listing,
             look,
+            fits,
             scale,
             target.height,
             self.scroll,
@@ -710,6 +705,7 @@ mod tests {
         let laid = layout(
             &listing,
             &Look::of(Appearance::default()),
+            &Fits::default(),
             1.,
             listing.height() as i32,
             0.,
@@ -722,5 +718,34 @@ mod tests {
         assert_eq!(laid.hits[0].rect.y, 6 + 30);
         assert_eq!(laid.hits[0].rect.h, 60);
         assert_eq!(laid.hits[1].rect.y, 6 + 30 + 60 + 30);
+    }
+
+    #[test]
+    fn only_rows_in_view_have_a_tile() {
+        let many: HashMap<String, App> = (0..20)
+            .map(|i| app(&format!("app{i:02}"), &format!("App {i:02}"), &[]))
+            .map(|a| (a.id.clone(), a))
+            .collect();
+        let listing = Listing::new(&many, "");
+        for scale in [1., 1.25, 2.] {
+            let tiles = |scroll: f64| {
+                let laid = layout(
+                    &listing,
+                    &Look::default(),
+                    &Fits::default(),
+                    scale,
+                    px(listing.height(), scale),
+                    scroll,
+                    |_| Size::default(),
+                    |_| 0.,
+                    |_| 1.,
+                );
+                let tile = |p: &&Placed| matches!(p.piece, Piece::Tile { .. });
+                laid.placed.iter().filter(tile).count()
+            };
+            assert_eq!(tiles(0.), token::search::MAX_ROWS);
+            // The heading is gone, and its room shows two rows more in part.
+            assert_eq!(tiles(ROW_HEIGHT * 3.5), token::search::MAX_ROWS + 2);
+        }
     }
 }

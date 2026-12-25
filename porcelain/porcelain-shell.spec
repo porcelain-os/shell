@@ -193,6 +193,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 - Ctrl+N opens a new window, Ctrl+Shift+N creates a folder
 - A long text stays inside its field
 - help in the Terminal lists our commands, and help with a name explains one
+- Apps stand on small tiles of glass, in the dock and in search
 
 * Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.14.0-1
 - Files, the file browser: icons, a list or columns, with a preview; copying,

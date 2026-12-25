@@ -173,8 +173,9 @@ after the key each banner was drawn and shown. niri logs when it got on the scre
 ## The dock
 
 The dock at the bottom of every output: a compact glass bar 12 px above the bottom edge,
-60 px tall, centered and as wide as what it holds. Icons float with no box behind them; new
-ones grow in and closed ones narrow away (220 ms), and the dock widens and narrows with them.
+60 px tall, centered and as wide as what it holds. Each app's icon stands on a small tile of
+glass; new ones grow in and closed ones narrow away (220 ms), and the dock widens and narrows with
+them.
 
 - Left: the launcher button (the Porcelain logo, no box) and the search field.
 - Search: Windows 10's behavior with Porcelain's look. Clicking the field or the logo, or
@@ -190,13 +191,19 @@ ones grow in and closed ones narrow away (220 ms), and the dock widens and narro
   app focuses its window (cycling through its windows, and restoring a minimized one), or
   starts it; starting pulses its glow. Apps come from their `.desktop` files; icons from the
   hicolor theme (SVG or PNG), and Porcelain's own apps are drawn as 1 px Feather glyphs.
+- The tiles (`dock/tile.rs`, the search results have them too): another app's icon stands on the
+  same tile as ours. One that fills its square becomes the tile: the empty edge around it and its
+  corners are cut. One with little color that would vanish, pale in light mode or dark in dark mode,
+  gets the opposite tile. The limits are design tokens (`app-tile`).
+  This is found out the first time an icon is shown, and again when the apps are read again.
 - No trash until there is a file manager.
 
 It slides away from maximized windows like the bar, coming back at the bottom edge. It never
 magnifies. Its namespace is `porcelain-dock`; niri blurs it with a 16 px corner radius.
 
 `porcelain-shell --preview-dock dock.png [--dark] [--scale 1.5] [--hover] [--grow 0..1]
-[--search QUERY]` draws it with sample apps, and with `--search` the results panel above it
+[--search QUERY] [--icon FILE]...` draws it with sample apps, with `--search` the results panel
+above it, and with `--icon` how an app's icon sits on its tile
 (also a development feature: `cargo run -p porcelain-shell --features preview -- --preview-dock …`).
 
 ## porcelain-settings

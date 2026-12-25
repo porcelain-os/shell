@@ -46,6 +46,8 @@ fn glyph(icon: &str) -> Option<Icon> {
         "porcelain-settings" => Some(Icon::Settings),
         "porcelain-files" => Some(Icon::Folder),
         "porcelain-disks" => Some(Icon::HardDrive),
+        // Text Editor, until Porcelain has its own.
+        "org.gnome.TextEditor" => Some(Icon::Edit3),
         _ => None,
     }
 }
@@ -217,7 +219,7 @@ pub fn exec_argv(exec: &str) -> Vec<String> {
 }
 
 /// Finds an icon's file: an absolute path, or the name in hicolor (scalable first, then the
-/// largest PNG), then in pixmaps.
+/// PNG that is large enough and no larger than needed), then in pixmaps.
 pub fn find_icon(name: &str) -> Option<PathBuf> {
     let path = Path::new(name);
     if path.is_absolute() {
@@ -228,8 +230,9 @@ pub fn find_icon(name: &str) -> Option<PathBuf> {
     for dir in &dirs {
         candidates.push(dir.join(format!("icons/hicolor/scalable/apps/{name}.svg")));
     }
+    // The largest picture of an app is 40 logical pixels wide, so 128 are enough at any scale.
     for size in [
-        "512x512", "256x256", "128x128", "96x96", "64x64", "48x48", "32x32",
+        "128x128", "256x256", "512x512", "96x96", "64x64", "48x48", "32x32",
     ] {
         for dir in &dirs {
             candidates.push(dir.join(format!("icons/hicolor/{size}/apps/{name}.png")));
@@ -296,6 +299,10 @@ mod tests {
         assert_eq!(
             picture(Some("porcelain-terminal")),
             Picture::Glyph(Icon::Terminal)
+        );
+        assert_eq!(
+            picture(Some("org.gnome.TextEditor")),
+            Picture::Glyph(Icon::Edit3)
         );
         assert_eq!(
             picture(Some("no-such-icon-anywhere")),

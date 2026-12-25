@@ -9,9 +9,10 @@ use cairo::{Context, Format, ImageSurface, LineCap, LineJoin, LinearGradient, Op
 use kurbo::{BezPath, PathEl};
 use pango::FontDescription;
 
+use crate::theme::token::app_tile;
 use crate::theme::{
     Color, EDGE_ANGLE, EDGE_MIDDLE, EDGE_WIDTH, FONT_FAMILY, GLOW_RADIUS, ICON_SIZE, ICON_STROKE,
-    KNOB_SHADOW_BLUR, KNOB_SHADOW_OFFSET, KNOB_SHADOW_REACH, LIGHT,
+    KNOB_SHADOW_BLUR, KNOB_SHADOW_OFFSET, KNOB_SHADOW_REACH, LIGHT, RIM_MIDDLE,
 };
 
 /// Converts a logical length to whole physical pixels.
@@ -170,6 +171,8 @@ pub enum Icon {
     Folder,
     /// Disks' icon in the dock.
     HardDrive,
+    /// Text Editor's icon in the dock.
+    Edit3,
     Search,
     /// An app without an icon.
     Square,
@@ -333,6 +336,99 @@ pub fn shape(
     Ok(image)
 }
 
+/// Colors running across a piece of glass `w` x `h` pixels large at `EDGE_ANGLE` (counted as in
+/// CSS), the first and last landing exactly on two corners.
+fn across(w: f64, h: f64, colors: &[(f64, Color)]) -> LinearGradient {
+    let (sin, cos) = EDGE_ANGLE.to_radians().sin_cos();
+    let half = ((w * sin).abs() + (h * cos).abs()) / 2.;
+    let (dx, dy) = (sin * half, -cos * half);
+    let gradient = LinearGradient::new(w / 2. - dx, h / 2. - dy, w / 2. + dx, h / 2. + dy);
+    for &(at, c) in colors {
+        gradient.add_color_stop_rgba(at, c.r.into(), c.g.into(), c.b.into(), c.a.into());
+    }
+    gradient
+}
+
+/// The thickness of the lines along glass's edge, in whole physical pixels.
+fn edge_line(scale: f64) -> f64 {
+    (EDGE_WIDTH * scale).round().max(1.)
+}
+
+/// How far the faint line around an app's tile reaches past it, in physical pixels.
+pub fn tile_margin(scale: f64) -> i32 {
+    edge_line(scale) as i32
+}
+
+/// An app's tile: a thin slab of glass with a very soft gradient, a faint line just outside it
+/// and a hairline of light just inside it. The image is larger than the tile by `tile_margin` on
+/// every side.
+pub fn tile(
+    side: f64,
+    corner: f64,
+    [start, end]: [Color; 2],
+    edge: Color,
+    [light, middle, last]: [Color; 3],
+    scale: f64,
+) -> anyhow::Result<ImageSurface> {
+    let margin = tile_margin(scale);
+    let whole = px(side, scale).max(1);
+    let image = ImageSurface::create(Format::ARgb32, whole + 2 * margin, whole + 2 * margin)?;
+    let cr = Context::new(&image)?;
+    let (side, corner, line) = (f64::from(whole), corner * scale, edge_line(scale));
+    cr.translate(margin.into(), margin.into());
+
+    rounded_rect(&cr, 0., 0., side, side, corner);
+    cr.set_source(across(side, side, &[(0., start), (1., end)]))?;
+    cr.fill()?;
+
+    cr.set_line_width(line);
+    let half = line / 2.;
+    rounded_rect(&cr, -half, -half, side + line, side + line, corner + half);
+    set_color(&cr, edge);
+    cr.stroke()?;
+
+    rounded_rect(&cr, half, half, side - line, side - line, corner - half);
+    cr.set_source(across(
+        side,
+        side,
+        &[(0., light), (RIM_MIDDLE, middle), (1., last)],
+    ))?;
+    cr.stroke()?;
+    drop(cr);
+    Ok(image)
+}
+
+/// How far the glow around an app's tile reaches past the tile, in physical pixels.
+pub fn halo_margin(scale: f64) -> i32 {
+    soft_shadow_margin(app_tile::GLOW_RADIUS, app_tile::GLOW_SPREAD, scale)
+}
+
+/// The hover glow around an app's tile: only around it, because the glass would show it through.
+/// The image is larger than the tile by `halo_margin` on every side.
+pub fn halo(side: f64, corner: f64, color: Color, scale: f64) -> anyhow::Result<ImageSurface> {
+    let margin = halo_margin(scale);
+    let whole = px(side, scale).max(1);
+    let mut image = ImageSurface::create(Format::ARgb32, whole + 2 * margin, whole + 2 * margin)?;
+    let (at, side) = (f64::from(margin), f64::from(whole));
+    let spread = app_tile::GLOW_SPREAD * scale;
+    {
+        let cr = Context::new(&image)?;
+        let (start, wide) = (at - spread, side + 2. * spread);
+        rounded_rect(&cr, start, start, wide, wide, corner * scale + spread);
+        set_color(&cr, color);
+        cr.fill()?;
+    }
+    let radius = (app_tile::GLOW_RADIUS * scale).round().max(1.);
+    blur(&mut image, radius as usize)?;
+    let cr = Context::new(&image)?;
+    cr.set_operator(Operator::DestOut);
+    rounded_rect(&cr, at, at, side, side, corner * scale);
+    cr.set_source_rgb(0., 0., 0.);
+    cr.fill()?;
+    drop(cr);
+    Ok(image)
+}
+
 /// The light along the edge of a piece of clear glass: a line just inside its bounds, its color
 /// running across the glass as a gradient at `EDGE_ANGLE` (counted as in CSS).
 pub fn edge(
@@ -345,20 +441,17 @@ pub fn edge(
     let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
     let image = ImageSurface::create(Format::ARgb32, w, h)?;
     let (w, h) = (f64::from(w), f64::from(h));
-    let (sin, cos) = EDGE_ANGLE.to_radians().sin_cos();
-    // Long enough that the first and last colors land exactly on two corners.
-    let half = ((w * sin).abs() + (h * cos).abs()) / 2.;
-    let (dx, dy) = (sin * half, -cos * half);
-    let gradient = LinearGradient::new(w / 2. - dx, h / 2. - dy, w / 2. + dx, h / 2. + dy);
-    for (at, c) in [
-        (0., start),
-        (EDGE_MIDDLE, middle),
-        (1. - EDGE_MIDDLE, middle),
-        (1., end),
-    ] {
-        gradient.add_color_stop_rgba(at, c.r.into(), c.g.into(), c.b.into(), c.a.into());
-    }
-    let line = (EDGE_WIDTH * scale).round().max(1.);
+    let gradient = across(
+        w,
+        h,
+        &[
+            (0., start),
+            (EDGE_MIDDLE, middle),
+            (1. - EDGE_MIDDLE, middle),
+            (1., end),
+        ],
+    );
+    let line = edge_line(scale);
     let cr = Context::new(&image)?;
     rounded_rect(
         &cr,
@@ -732,6 +825,7 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.dot(6., 16.);
             p.dot(10., 16.);
         }
+        Icon::Edit3 => p.path("M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"),
         Icon::Search => {
             p.move_to(19., 11.);
             p.arc_to(8., false, true, 3., 11.);
@@ -1053,7 +1147,38 @@ pub fn image(
     }
 }
 
-/// A rounded rectangle's hairline edge (the dock's tiles), 1 physical pixel inside its bounds.
+/// A square part of a square picture: where its left and top edges are and how large it is, as
+/// shares of the picture's side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Part {
+    pub left: f64,
+    pub top: f64,
+    pub side: f64,
+}
+
+/// An image file's `part`, `size` logical pixels large, its corners cut off `corner` round.
+pub fn image_part(
+    path: &std::path::Path,
+    size: f64,
+    part: Part,
+    corner: f64,
+    scale: f64,
+) -> anyhow::Result<ImageSurface> {
+    let picture = image(path, size / part.side, scale, None)?;
+    let whole = f64::from(picture.width());
+    let side = px(size, scale).max(1);
+    let out = ImageSurface::create(Format::ARgb32, side, side)?;
+    let cr = Context::new(&out)?;
+    rounded_rect(&cr, 0., 0., side.into(), side.into(), corner * scale);
+    // Whole pixels, so that nothing gets soft.
+    let (x, y) = ((part.left * whole).round(), (part.top * whole).round());
+    cr.set_source_surface(&picture, -x, -y)?;
+    cr.fill()?;
+    drop(cr);
+    Ok(out)
+}
+
+/// A rounded rectangle's hairline edge, 1 physical pixel inside its bounds.
 pub fn frame(
     width: f64,
     height: f64,
