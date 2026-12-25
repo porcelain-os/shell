@@ -1004,6 +1004,8 @@ impl App {
         while let Ok(told) = self.told.try_recv() {
             self.hear(told);
         }
+        // Also when nothing was told: work that says nothing shows itself once it takes long.
+        self.show_works();
         let open: Vec<(Rc<Rows>, Option<pane::Shown>)> = {
             let state = self.state.borrow();
             let all = state.open.iter();
@@ -2007,7 +2009,6 @@ impl App {
             Told::Opened(stick, result) => self.stick_opened(&stick, result),
             Told::Ejected(sticks, result) => self.ejected(&sticks, result),
         }
-        self.show_works();
     }
 
     fn ended(&self, id: u64, report: Report) {

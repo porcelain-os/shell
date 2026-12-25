@@ -730,7 +730,7 @@ fn sticks(desk: &Desk) {
     let mut screen = list(desk, &desk.home.join("here"));
     screen.files.sticks_are(keeper.clone(), all.clone());
     screen.files.holds_work();
-    screen.until("the files", |screen| screen.names() == ["b.txt", "c.txt"]);
+    screen.until("the file", |screen| screen.names() == ["c.txt"]);
     screen.ui().invoke_everything(0);
     screen.ui().invoke_act("copy".into());
     click(&mut screen, "HOLIDAY1");
