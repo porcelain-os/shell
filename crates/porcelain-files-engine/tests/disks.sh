@@ -90,6 +90,8 @@ one_kind() { # kind
   local first=$!
   usual "$kind" trash_undo "$trash_undo" &
   local second=$!
+  usual "$kind" follow "$follow" &
+  local third=$!
 
   # As small as that kind can be.
   local size=40
@@ -121,6 +123,8 @@ table() {
 }
 case \$1 in
   break) table "0 $sectors error" ;;
+  leave) umount "$at/disk" ;;
+  back) mount -t $kind -o "$(options "$kind")" /dev/mapper/$name "$at/disk" ;;
   mend)
     table "0 $sectors linear $loop 0"
     umount "$at/disk"
@@ -131,7 +135,7 @@ END
   dmsetup --noudevsync create "$name" --table "0 $sectors linear $loop 0"
   dmsetup --noudevsync mknodes "$name"
   mount -t "$kind" -o "$(options "$kind")$(flush "$kind")" "/dev/mapper/$name" "$at/disk"
-  for one in a_disk_that_breaks_off an_original_on_a_disk_that_breaks_off; do
+  for one in a_followed_disk_is_taken_out a_disk_that_breaks_off an_original_on_a_disk_that_breaks_off; do
     FILES_TEST_DISK=$at/disk FILES_TEST_HOME=$at/home FILES_TEST_SCRIPT=$at/switch.sh HOME=$at/home \
       timeout 100 "$bad_disks" --exact $one --ignored >>"$at/log" 2>&1
   done
@@ -140,10 +144,12 @@ END
   losetup -d "$loop"
   wait $first
   wait $second
+  wait $third
 }
 
-copy_move=$(binary copy_move) trash_undo=$(binary trash_undo) bad_disks=$(binary bad_disks)
-[ -x "$copy_move" ] && [ -x "$trash_undo" ] && [ -x "$bad_disks" ]
+copy_move=$(binary copy_move) trash_undo=$(binary trash_undo) follow=$(binary follow)
+bad_disks=$(binary bad_disks)
+[ -x "$copy_move" ] && [ -x "$trash_undo" ] && [ -x "$follow" ] && [ -x "$bad_disks" ]
 mkdir -p "$root"
 mountpoint -q "$root" || mount -t tmpfs tmpfs "$root"
 chmod 755 "$root"

@@ -7,9 +7,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
 
-use porcelain_files_engine::{By, Control, Order, Quiet, copy, list, move_to, sort, trash, undo};
+use porcelain_files_engine::{
+    By, Control, News, Order, Quiet, copy, follow, list, move_to, sort, trash, undo,
+};
 
 /// The middle one of several.
 fn time(times: usize, mut run: impl FnMut()) -> f64 {
@@ -36,6 +39,23 @@ fn memory() -> f64 {
         .parse::<f64>()
         .unwrap()
         / 1024.0
+}
+
+/// How often the thread that follows a folder woke up so far.
+fn wakes() -> u64 {
+    let tasks = fs::read_dir("/proc/self/task").unwrap();
+    let all = tasks.filter_map(|task| fs::read_to_string(task.ok()?.path().join("status")).ok());
+    let ours = all
+        .into_iter()
+        .find(|status| status.contains("files-follow"));
+    let ours = ours.expect("it is running");
+    let line = ours.lines().find(|line| line.starts_with("voluntary"));
+    line.unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap()
 }
 
 fn main() {
@@ -132,6 +152,35 @@ fn all(folder: &str, check: bool) {
     let little = time(50, || list(&small, &control, |_| {}).unwrap());
     println!("a folder of 100: {little:.2} ms");
     most("ms for a small folder", little, 1.0);
+
+    // The big one open, and one file in it changes now and then.
+    let (send, news) = channel();
+    let open = follow(&many, move |now| drop(send.send((Instant::now(), now))));
+    while !matches!(news.recv().unwrap().1, News::Read { follows: true }) {}
+    let late = {
+        let mut all: Vec<_> = (0..9)
+            .map(|n| {
+                std::thread::sleep(Duration::from_millis(150));
+                let start = Instant::now();
+                fs::create_dir(many.join(format!("new {n}"))).unwrap();
+                (news.recv().unwrap().0 - start).as_secs_f64() * 1000.0
+            })
+            .collect();
+        all.sort_by(f64::total_cmp);
+        all[all.len() / 2]
+    };
+    println!("a change shows after {late:.2} ms");
+    most("ms until a change shows", late, 5.0);
+    std::thread::sleep(Duration::from_millis(200));
+    let before = wakes();
+    std::thread::sleep(Duration::from_secs(2));
+    let wakes = wakes() - before;
+    println!("woke up {wakes} times in 2 s in which nothing changed");
+    most("times it woke up for nothing", wakes as f64, 0.0);
+    drop(open);
+    for n in 0..9 {
+        fs::remove_dir(many.join(format!("new {n}"))).unwrap();
+    }
 
     let quiet = &mut Quiet;
     let from = [many.clone()];

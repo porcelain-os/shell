@@ -136,11 +136,7 @@ struct Turns {
 
 impl Turns {
     fn new(folder: &File) -> Self {
-        const EXT4: u32 = 0xef53;
-        const BTRFS: u32 = 0x9123_683e;
-        const EXFAT: u32 = 0x2011_bab0;
-        const FAT: u32 = 0x4d44;
-        let kind = rustix::fs::fstatfs(folder).map_or(0, |stat| stat.f_type as u32);
+        let kind = disk(folder);
         Self {
             waits: AtomicBool::new(true),
             turn: Mutex::new(()),
@@ -175,6 +171,20 @@ fn times_waited() -> i64 {
     }
 }
 
+const EXT4: u32 = 0xef53;
+const BTRFS: u32 = 0x9123_683e;
+const EXFAT: u32 = 0x2011_bab0;
+const FAT: u32 = 0x4d44;
+
+fn disk(folder: &File) -> u32 {
+    rustix::fs::fstatfs(folder).map_or(0, |stat| stat.f_type as u32)
+}
+
+/// Whether `a` and `A` are the same file there.
+pub(crate) fn mixes_cases(folder: &File) -> bool {
+    matches!(disk(folder), EXFAT | FAT)
+}
+
 struct Names(Dir);
 
 impl Names {
@@ -194,7 +204,7 @@ impl Names {
 }
 
 /// Size and time of each. What is gone by now is left out.
-fn ask(folder: &File, names: Vec<(OsString, FileType)>) -> Vec<Entry> {
+pub(crate) fn ask(folder: &File, names: Vec<(OsString, FileType)>) -> Vec<Entry> {
     let wanted = StatxFlags::TYPE | StatxFlags::SIZE | StatxFlags::MTIME;
     let one = |(name, listed): (OsString, FileType)| {
         // Not waiting for a network, and not waking disks that are only linked here.

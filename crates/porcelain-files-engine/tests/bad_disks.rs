@@ -5,9 +5,12 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use common::*;
-use porcelain_files_engine::{Control, Fault, OnClash, Phase, Progress, Quiet, clean_up};
+use porcelain_files_engine::{
+    Control, Fault, News, OnClash, Phase, Progress, Quiet, clean_up, follow,
+};
 
 fn path(name: &str) -> PathBuf {
     std::env::var_os(name)
@@ -20,11 +23,32 @@ fn free(folder: &Path) -> u64 {
     stat.f_bavail * stat.f_frsize
 }
 
-/// Runs what the script gave: `break`, or `mend`, which also mounts it again.
+/// Runs what the script gave: `break`, or `mend`, which also mounts it again. `leave` takes it out
+/// as it should be, and `back` puts it in again.
 fn disk(what: &str) {
     let script = path("FILES_TEST_SCRIPT");
     let done = Command::new("bash").arg(script).arg(what).status().unwrap();
     assert!(done.success(), "{what}");
+}
+
+/// Following a folder doesn't hold on to its disk.
+#[test]
+#[ignore]
+fn a_followed_disk_is_taken_out() {
+    let stick = Temp::other_disk();
+    stick.file("Box/a.txt", "a");
+    let (send, news) = std::sync::mpsc::channel();
+    let follow = follow(&stick.path("Box"), move |now| drop(send.send(now)));
+    let next = || news.recv_timeout(Duration::from_secs(20));
+    while !matches!(next().unwrap(), News::Read { follows: true }) {}
+    stick.file("Box/b.txt", "b");
+    assert!(matches!(next(), Ok(News::Changed { .. } | News::All(_))));
+    std::thread::sleep(Duration::from_millis(500));
+    disk("leave");
+    let last = news.iter().last();
+    disk("back");
+    assert!(matches!(last, Some(News::Ended(Fault::Gone))), "{last:?}");
+    drop(follow);
 }
 
 /// A 40 MB disk.

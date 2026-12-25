@@ -16,6 +16,7 @@
 
 mod copy;
 mod fault;
+mod follow;
 mod job;
 mod list;
 mod name;
@@ -27,6 +28,7 @@ mod undo;
 mod work;
 
 pub use fault::Fault;
+pub use follow::{Follow, News, follow};
 pub use job::{Clash, Control, OnClash, OnProblem, Phase, Problem, Progress, Quiet, Report, Talk};
 pub use list::{By, Entry, Kind, Order, list, sort};
 pub use name::check as check_name;
