@@ -23,6 +23,7 @@ macro_rules! connect {
         let art = Art::get($window);
         art.on_icon(|name, size, scale| $crate::art::icon(&name, size, scale));
         art.on_icon_glow(|name, size, scale| $crate::art::icon_glow(&name, size, scale));
+        art.on_icon_middle(|size, scale| $crate::art::icon_middle(size, scale));
         art.on_around(|w, h, radius, scale| $crate::art::around(w, h, radius, scale));
         art.on_edge(
             |strip, w, h, radius, outside, line, start, middle, end, scale| {

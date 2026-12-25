@@ -151,7 +151,6 @@ export component MessageLayer inherits Rectangle {
         }
         Icon {
             x: Tokens.space-large;
-            y: (parent.height - self.height) / 2;
             name: Overlays.icon;
         }
         Progress {
@@ -417,11 +416,9 @@ export component Banner inherits Rectangle {
         padding-left: Tokens.notice-toast-padding;
         padding-right: Tokens.notice-toast-padding;
         spacing: Tokens.space-medium;
-        Middle {
-            Icon {
-                name: root.kind == Kind.info ? "info" : root.kind == Kind.good ? "check-circle" : root.kind == Kind.care ? "alert-triangle" : "alert-circle";
-                ink: root.kind == Kind.info ? Colors.secondary-text : root.kind == Kind.good ? Colors.status-green : root.kind == Kind.care ? Colors.status-yellow : Colors.status-red;
-            }
+        Icon {
+            name: root.kind == Kind.info ? "info" : root.kind == Kind.good ? "check-circle" : root.kind == Kind.care ? "alert-triangle" : "alert-circle";
+            ink: root.kind == Kind.info ? Colors.secondary-text : root.kind == Kind.good ? Colors.status-green : root.kind == Kind.care ? Colors.status-yellow : Colors.status-red;
         }
         HorizontalLayout {
             horizontal-stretch: 1;

@@ -148,12 +148,10 @@ component MenuRow inherits Rectangle {
         padding-left: Tokens.menu-inset;
         padding-right: Tokens.menu-inset;
         spacing: Tokens.menu-row-icon-gap;
-        if root.item.icon != "": Middle {
-            Icon {
-                name: root.item.icon;
-                lit: root.lit;
-                pressed: root.pressed;
-            }
+        if root.item.icon != "": Icon {
+            name: root.item.icon;
+            lit: root.lit;
+            pressed: root.pressed;
         }
         Words {
             text: root.item.text;
@@ -166,19 +164,15 @@ component MenuRow inherits Rectangle {
             color: Colors.menu-secondary-text;
             overflow: clip;
         }
-        if root.item.items.length > 0: Middle {
-            Icon {
-                name: "chevron-right";
-                size: Tokens.button-icon;
-                ink: Colors.menu-secondary-text;
-            }
+        if root.item.items.length > 0: Icon {
+            name: "chevron-right";
+            size: Tokens.button-icon;
+            ink: Colors.menu-secondary-text;
         }
-        if root.ticks: Middle {
-            Icon {
-                name: "check";
-                ink: Colors.accent;
-                opacity: root.item.tick ? 1 : 0;
-            }
+        if root.ticks: Icon {
+            name: "check";
+            ink: Colors.accent;
+            opacity: root.item.tick ? 1 : 0;
         }
     }
 }
@@ -457,22 +451,18 @@ export component MenuLayer inherits Rectangle {
                     padding-left: Tokens.settings-dropdown-inset;
                     padding-right: Tokens.settings-dropdown-inset;
                     spacing: Tokens.menu-row-icon-gap;
-                    if Menus.apps.length > 0: Middle {
-                        AppIcon {
-                            app: Menus.apps[i];
-                            size: Tokens.bar-icon-size;
-                        }
+                    if Menus.apps.length > 0: AppIcon {
+                        app: Menus.apps[i];
+                        size: Tokens.bar-icon-size;
                     }
                     Words {
                         text: choice;
                         lit: i == root.at;
                         horizontal-stretch: 1;
                     }
-                    if i == Menus.current: Middle {
-                        Icon {
-                            name: "check";
-                            ink: Colors.accent;
-                        }
+                    if i == Menus.current: Icon {
+                        name: "check";
+                        ink: Colors.accent;
                     }
                 }
             }

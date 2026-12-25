@@ -71,6 +71,8 @@ export global Theme {
 export global Art {
     pure callback icon(name: string, size: length, scale: float) -> image;
     pure callback icon-glow(name: string, size: length, scale: float) -> image;
+    // Where the middle of an icon's lines is in its picture, in screen pixels.
+    pure callback icon-middle(size: length, scale: float) -> float;
     pure callback around(width: length, height: length, radius: length, scale: float) -> image;
     pure callback edge(strip: int, width: length, height: length, radius: length, outside: length, line: color, start: color, middle: color, end: color, scale: float) -> image;
     pure callback behind(look: int, x: length, y: length, width: length, height: length, scale: float) -> image;

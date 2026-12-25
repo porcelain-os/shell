@@ -39,13 +39,11 @@ export component ListRow inherits Press {
         padding-left: root.inset;
         padding-right: root.inset;
         spacing: Tokens.menu-row-icon-gap;
-        if root.icon != "": Middle {
-            Icon {
-                name: root.icon;
-                size: root.icon-size;
-                lit: root.lit && root.presses;
-                pressed: root.pressed;
-            }
+        if root.icon != "": Icon {
+            name: root.icon;
+            size: root.icon-size;
+            lit: root.lit && root.presses;
+            pressed: root.pressed;
         }
         VerticalLayout {
             horizontal-stretch: 1;
@@ -231,13 +229,11 @@ export component Picks inherits Rectangle {
                     padding-left: Tokens.settings-sidebar-inset;
                     padding-right: Tokens.settings-sidebar-inset;
                     spacing: Tokens.menu-row-icon-gap;
-                    if item.icon != "": Middle {
-                        Icon {
-                            name: item.icon;
-                            ink: touch.chosen ? Colors.accent : Colors.text;
-                            lit: touch.has-hover;
-                            pressed: touch.pressed;
-                        }
+                    if item.icon != "": Icon {
+                        name: item.icon;
+                        ink: touch.chosen ? Colors.accent : Colors.text;
+                        lit: touch.has-hover;
+                        pressed: touch.pressed;
                     }
                     Words {
                         text: item.text;
@@ -427,33 +423,25 @@ export component Sortable inherits Rectangle {
             padding-left: Tokens.menu-inset;
             padding-right: root.removes ? Tokens.menu-inset - (Tokens.button-icon-button - Tokens.button-icon) / 2 : Tokens.menu-inset;
             spacing: Tokens.menu-row-icon-gap;
-            if root.removes: Middle {
-                Icon {
-                    name: "menu";
-                    size: Tokens.button-icon;
-                    lit: grip.has-hover || row.held;
-                }
+            if root.removes: Icon {
+                name: "menu";
+                size: Tokens.button-icon;
+                lit: grip.has-hover || row.held;
             }
-            if item.app != "": Middle {
-                AppIcon {
-                    app: item.app;
-                }
+            if item.app != "": AppIcon {
+                app: item.app;
             }
-            if item.icon != "": Middle {
-                Icon {
-                    name: item.icon;
-                }
+            if item.icon != "": Icon {
+                name: item.icon;
             }
             words := Words {
                 text: item.text;
                 horizontal-stretch: 1;
             }
-            if !root.removes: Middle {
-                Icon {
-                    name: "menu";
-                    size: Tokens.button-icon;
-                    lit: grip.has-hover || row.held;
-                }
+            if !root.removes: Icon {
+                name: "menu";
+                size: Tokens.button-icon;
+                lit: grip.has-hover || row.held;
             }
             if root.removes: Middle {
                 IconButton {
@@ -756,11 +744,9 @@ export component Head inherits Press {
             lit: root.lit;
             overflow: clip;
         }
-        if root.on: Middle {
-            Icon {
-                name: root.down ? "chevron-down" : "chevron-up";
-                size: Tokens.button-arrow;
-            }
+        if root.on: Icon {
+            name: root.down ? "chevron-down" : "chevron-up";
+            size: Tokens.button-arrow;
         }
     }
 }
@@ -948,7 +934,6 @@ export component Tree inherits LongList {
         }
         if touch.item.folder: Icon {
             x: touch.indent;
-            y: (parent.height - self.height) / 2;
             name: touch.item.open ? "chevron-down" : "chevron-right";
             size: Tokens.button-icon;
             ink: Colors.secondary-text;
@@ -956,7 +941,6 @@ export component Tree inherits LongList {
         }
         Icon {
             x: touch.indent + Tokens.button-icon + Tokens.button-gap;
-            y: (parent.height - self.height) / 2;
             name: touch.item.icon != "" ? touch.item.icon : touch.item.folder ? "folder" : "file";
             ink: touch.chosen ? Colors.accent : Colors.text;
             lit: touch.has-hover;

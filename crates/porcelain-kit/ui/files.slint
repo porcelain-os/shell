@@ -315,8 +315,9 @@ export component Files inherits LongList {
             }
             if !root.as-list: Rectangle {
                 if !touch.file.has-picture: Icon {
-                    x: (parent.width - self.width) / 2;
+                    width: 100%;
                     y: Tokens.space-medium;
+                    height: self.size;
                     name: touch.picture-name;
                     size: Tokens.file-picture;
                     lit: touch.has-hover;
@@ -351,12 +352,10 @@ export component Files inherits LongList {
                 padding-left: Tokens.space-medium;
                 padding-right: root.in-columns ? Tokens.space-small : Tokens.space-medium;
                 spacing: root.in-columns ? Tokens.space-snug : Tokens.menu-row-icon-gap;
-                Middle {
-                    Icon {
-                        name: touch.picture-name;
-                        lit: touch.has-hover;
-                        pressed: touch.pressed;
-                    }
+                Icon {
+                    name: touch.picture-name;
+                    lit: touch.has-hover;
+                    pressed: touch.pressed;
                 }
                 Words {
                     text: touch.file.name;
@@ -379,12 +378,10 @@ export component Files inherits LongList {
                         horizontal-alignment: column.end ? right : left;
                     }
                 }
-                if root.in-columns && touch.file.folder: Middle {
-                    Icon {
-                        name: "chevron-right";
-                        size: Tokens.button-arrow;
-                        ink: Colors.secondary-text;
-                    }
+                if root.in-columns && touch.file.folder: Icon {
+                    name: "chevron-right";
+                    size: Tokens.button-arrow;
+                    ink: Colors.secondary-text;
                 }
             }
         }
@@ -722,8 +719,9 @@ export component Preview inherits Rectangle {
                 vertical-stretch: 0;
                 height: Tokens.file-preview-icon + 2 * Tokens.space-large;
                 Icon {
-                    x: (parent.width - self.width) / 2;
+                    width: 100%;
                     y: Tokens.space-large;
+                    height: self.size;
                     name: root.icon;
                     size: Tokens.file-preview-icon;
                 }
@@ -838,12 +836,10 @@ export component Transfer inherits HorizontalLayout {
     callback pause-changed(paused: bool);
     callback stopped;
     spacing: Tokens.space-medium;
-    Middle {
-        Icon {
-            name: root.icon;
-            size: Tokens.dock-tile-icon;
-            ink: Colors.secondary-text;
-        }
+    Icon {
+        name: root.icon;
+        size: Tokens.dock-tile-icon;
+        ink: Colors.secondary-text;
     }
     VerticalLayout {
         horizontal-stretch: 1;
@@ -961,8 +957,7 @@ export component Player inherits HorizontalLayout {
                 radius: Tokens.radius-row;
             }
             Icon {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+                width: 100%;
                 name: root.icon;
                 size: Tokens.dock-tile-icon;
                 ink: Colors.secondary-text;

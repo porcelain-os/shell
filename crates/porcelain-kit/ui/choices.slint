@@ -160,8 +160,7 @@ export component Check inherits Press {
             opacity: root.full * root.strength;
         }
         Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            width: 100%;
             name: root.some ? "minus" : "check";
             size: Tokens.check-icon;
             ink: Colors.ink-text;
@@ -353,13 +352,11 @@ export component Segments inherits Press {
         HorizontalLayout {
             alignment: center;
             spacing: Tokens.space-small;
-            if choice.icon != "": Middle {
-                Icon {
-                    name: choice.icon;
-                    size: Tokens.button-icon;
-                    ink: words-color.color;
-                    lit: over;
-                }
+            if choice.icon != "": Icon {
+                name: choice.icon;
+                size: Tokens.button-icon;
+                ink: words-color.color;
+                lit: over;
             }
             if choice.text != "": Words {
                 text: choice.text;
@@ -426,14 +423,12 @@ export component Dropdown inherits Press {
             color: root.ink;
             overflow: clip;
         }
-        Middle {
-            Icon {
-                name: "chevron-down";
-                size: Tokens.settings-small-icon;
-                ink: root.ink;
-                lit: root.lit;
-                pressed: root.pressed;
-            }
+        Icon {
+            name: "chevron-down";
+            size: Tokens.settings-small-icon;
+            ink: root.ink;
+            lit: root.lit;
+            pressed: root.pressed;
         }
     }
 }
@@ -516,8 +511,7 @@ export component TickDot inherits Rectangle {
         border-radius: self.width / 2;
         background: Colors.accent;
         Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            width: 100%;
             name: "check";
             size: Tokens.check-icon;
             ink: Colors.solid;

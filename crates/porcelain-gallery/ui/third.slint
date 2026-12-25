@@ -252,7 +252,7 @@ export component Icons inherits Page {
                 height: 78px;
                 visible: self.i < list.total;
                 clicked => { Toasts.say(self.icon, ""); }
-                Icon { x: (parent.width - self.width) / 2; y: 20px; name: item.icon; size: 20px; lit: item.lit; }
+                Icon { y: 20px; width: 100%; height: 20px; name: item.icon; size: 20px; lit: item.lit; }
                 Small { x: 5px; y: 48px; width: parent.width - 10px; height: 15px; text: item.icon; font-size: Tokens.font-caption; horizontal-alignment: center; lit: item.lit; }
             }
         }
