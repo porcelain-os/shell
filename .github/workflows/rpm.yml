@@ -72,7 +72,7 @@ jobs:
 
       - name: Show the banner in niri
         run: |
-          dnf5 -y install --setopt=install_weak_deps=False jq
+          dnf5 -y install --setopt=install_weak_deps=False jq grim python3
           porcelain/test-banner.sh target/debug/porcelain-shell
 
       - name: Count the wakeups at rest in niri

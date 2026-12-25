@@ -147,7 +147,8 @@ all of them side by side and the new one filled.
 - Every press shows it, also when nothing changes, as at full volume: otherwise it isn't clear
   whether the key works.
 - It shows for keys only. A change in a menu, in Settings or by an app doesn't show it.
-- Pressing again changes the banner that is there, and it stays 1.2 s from the last press.
+- Pressing again changes the banner that is there, and it stays 1.2 s from the last press's
+  picture.
 - It sits 96 px above the screen's edge, whether the dock is there or not, and 24 px over a
   full-screen window. Clicks go through it and it never takes the keyboard.
 - It exists only while it shows: at rest there is no surface and no timer.
@@ -166,7 +167,8 @@ The names are `volume-up`, `volume-down`, `mute`, `microphone-mute`, `brightness
 
 It is a popup of an invisible surface on the overlay layer, so niri draws its glass and its motion
 as for menus. `banner::Panel::show` takes what to show. With `RUST_LOG=debug`, the shell logs how long
-after the key each banner was drawn.
+after the key each banner was drawn and shown. niri logs when it got on the screen, and for how long:
+`popup of porcelain-banner on screen ...` and `... gone after ...`.
 
 ## The dock
 

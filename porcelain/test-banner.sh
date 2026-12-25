@@ -1,11 +1,13 @@
 #!/bin/bash
 # Shows the banner in a real niri, without a screen: niri runs in a headless sway, both drawn in
 # software. A key that switches the language shows it, a change of the languages doesn't; it goes
-# away by itself, clicks go through it, and it lives with the menus and the search.
+# away by itself, clicks go through it, and it lives with the menus and the search. One key press
+# on a still screen has to show it at once and for its full time, looking at the screen itself.
 #   test-banner.sh path/to/porcelain-shell
-# Needs niri, sway, wlrctl, jq and Mesa's software renderer.
+# Needs niri, sway, wlrctl, jq, grim, python3 and Mesa's software renderer.
 set -euo pipefail
 shell=$(realpath "$1")
+here=$(dirname "$(realpath "$0")")
 dir=$(mktemp -d)
 export XDG_RUNTIME_DIR=$dir HOME=$dir XDG_CONFIG_HOME=$dir
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1
@@ -113,4 +115,17 @@ check any language search
 check 1 super_d language moment
 check 1 language moment bell language super_d language moment
 check 0 bell language super_d super_d gone
+
+# On screen: one press, no mouse, nothing else moving.
+"$shell" > "$dir/shell.log" 2>&1 &
+wait_for "wallpaper, bar and dock" sh -c 'niri msg layers | grep -c porcelain- | grep -qx 3'
+sleep 2
+for press in first second third; do
+  if WAYLAND_DISPLAY=wayland-1 "$here/on-screen.py" 740 770 120 50 niri msg action switch-layout next; then
+    echo "on screen, $press press: ok"
+  else
+    echo "on screen, $press press: FAILED"; failed=1
+  fi
+  sleep 1
+done
 exit $failed
