@@ -58,6 +58,11 @@ key Left
 wait 400
 scroll 700 260 0 200
 wait 300
+scroll 700 800 3000
+wait 300
+click 960 700
+wait 300
+shot preview
 page 6
 wait 200
 press 566 383

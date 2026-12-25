@@ -1490,6 +1490,18 @@ pub mod file {
     pub const SIZE_WIDTH: f64 = 66.0;
     /// In a list, what stands after the name: the day it changed, its size, what kind of file it is.
     pub const KIND_WIDTH: f64 = 96.0;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_WIDTH: f64 = 240.0;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_ICON: f64 = 72.0;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_PICTURE: f64 = 0.72;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_PICTURE_TALLEST: f64 = 234.0;
     /// A bar of buttons above the files.
     pub const TOOLBAR_HEIGHT: f64 = 42.0;
     /// The drop area.

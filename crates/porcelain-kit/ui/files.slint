@@ -3,7 +3,7 @@ import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
 import { Glow, Ring, Groove, Crisp, Icon, Words, Small, Press, Middle, Line, Carried, Landing, Touch } from "base.slint";
 import { IconButton, Button } from "buttons.slint";
-import { LongList, SideScroller, Head } from "lists.slint";
+import { LongList, Scroller, SideScroller, Head, Fact, Facts, TreeItem, Tree } from "lists.slint";
 import { Divider } from "windows.slint";
 import { Incoming } from "loading.slint";
 import { Slider } from "sliders.slint";
@@ -608,6 +608,118 @@ export component FileColumns inherits Rectangle {
                         usual: Tokens.file-column-width;
                     }
                 }
+            }
+        }
+    }
+}
+
+// What is known about the chosen files, for the side on the right: `Tokens.file-preview-width` wide,
+// or all the room after the columns. Without a picture its icon stands in, and "layers" for several.
+// A fact that `waits` fills in later, and nothing moves. `inside` is what is in an archive.
+export component Preview inherits Rectangle {
+    in property <image> picture;
+    in property <string> icon: "file";
+    in property <string> name;
+    in property <string> kind;
+    in property <[Fact]> facts;
+    in property <string> action: "Open";
+    in property <[TreeItem]> inside;
+    callback acted;
+    callback turned(index: int, open: bool);
+    callback picked(index: int);
+    out property <length> at: view.at;
+    private property <bool> has-picture: root.picture.width > 0;
+    private property <bool> has-more: root.inside.length > 0;
+    private property <length> rest: root.has-more ? max(root.height - top.height, 3 * Tokens.list-row-height) : 0px;
+    min-width: Tokens.split-narrowest;
+    preferred-width: Tokens.file-preview-width;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: root.name;
+    // Something else was chosen: it starts at the top.
+    private property <string> of: root.name;
+    changed of => {
+        view.at = 0px;
+    }
+    view := Scroller {
+        width: 100%;
+        height: 100%;
+        content-height: top.height + root.rest;
+        top := VerticalLayout {
+            y: 0px;
+            width: root.width;
+            height: self.preferred-height;
+            padding: Tokens.space-large;
+            spacing: Tokens.space-large;
+            if root.has-picture: Rectangle {
+                vertical-stretch: 0;
+                height: min(self.width * Tokens.file-preview-picture, Tokens.file-preview-picture-tallest);
+                border-radius: Tokens.radius-row;
+                clip: true;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.picture;
+                    image-fit: cover;
+                }
+            }
+            if !root.has-picture: Rectangle {
+                vertical-stretch: 0;
+                height: Tokens.file-preview-icon + 2 * Tokens.space-large;
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: Tokens.space-large;
+                    name: root.icon;
+                    size: Tokens.file-preview-icon;
+                }
+            }
+            VerticalLayout {
+                spacing: Tokens.space-hair;
+                Words {
+                    text: root.name;
+                    strong: true;
+                    font-size: Tokens.font-large;
+                    wrap: word-wrap;
+                    overflow: clip;
+                }
+                Small {
+                    text: root.kind;
+                }
+            }
+            Line {
+                inset: 0px;
+            }
+            if root.facts.length > 0: Facts {
+                facts: root.facts;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: root.action;
+                    clicked => {
+                        root.acted();
+                    }
+                }
+            }
+            if root.has-more: Line {
+                inset: 0px;
+            }
+        }
+        if root.has-more: Tree {
+            private property <string> of: root.name;
+            x: Tokens.space-large;
+            y: top.height;
+            width: root.width - 2 * Tokens.space-large;
+            height: root.rest;
+            items: root.inside;
+            changed of => {
+                self.at = 0px;
+                self.current = -1;
+            }
+            turned(i, open) => {
+                root.turned(i, open);
+            }
+            picked(i) => {
+                root.picked(i);
             }
         }
     }

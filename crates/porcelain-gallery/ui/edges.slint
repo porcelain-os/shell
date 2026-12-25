@@ -1,7 +1,7 @@
 // Only for tests (headless.rs). First, the edges of slabs at all kinds of places between pixels.
 import {
     PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow, Info, Tips,
-    File, FileList, FileColumns, Shelf, Picks, PathBar, Carried, Divider, Theme } from "@porcelain";
+    File, FileList, FileColumns, Shelf, Picks, PathBar, Carried, Divider, Theme, Preview, TreeItem } from "@porcelain";
 
 export component Edges inherits Window {
     background: white;
@@ -70,6 +70,23 @@ export component Keys inherits PorcelainWindow {
             ListRow { text: "Last"; presses: true; clicked => { root.last(); } }
             Info { name: "What is it?"; text: "One line.\nAnd another."; }
         }
+    }
+}
+
+// What is known about a file, whose size comes later. It counts the presses on its button.
+export component Known inherits PorcelainWindow {
+    in property <bool> knows;
+    in property <string> of: "A name that is far too long for one line, and has_a_part_without_any_spaces.txt";
+    in property <[TreeItem]> inside;
+    in-out property <int> acted;
+    out property <length> at: preview.at;
+    preview := Preview {
+        icon: "folder";
+        name: root.of;
+        kind: "Folder";
+        facts: [{ name: "Items", value: "42" }, { name: "Size", value: root.knows ? "212 MB" : "", waits: !root.knows }];
+        inside: root.inside;
+        acted => { root.acted += 1; }
     }
 }
 

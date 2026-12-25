@@ -1,7 +1,7 @@
 // Windows, files, graphs, icons, and text and colors.
 import {
     Tokens, Colors, Theme, WindowFrame, Words, Small, Large, Tabs, Toolbar, Joined, PathBar, IconButton, Middle, Divider, Picks, State, Line, StatusBar,
-    Files, FileList, FileColumns, FileColumn, Segments, DropZone, Transfer, Facts, Photo, Player, Toasts, Overlays, Meter, Graph, Bars, Parts, Field, LongList, Icon, Press, Slab, Card, Groove,
+    Files, FileList, FileColumns, FileColumn, Segments, DropZone, Transfer, Facts, Photo, Player, Preview, TreeItem, UprightLine, Toasts, Overlays, Meter, Graph, Bars, Parts, Field, LongList, Icon, Press, Slab, Card, Groove,
 } from "@porcelain";
 import { Cell, Look, Page } from "pieces.slint";
 import { Demo } from "demo.slint";
@@ -169,6 +169,44 @@ export component FilesPage inherits Page {
                     Joined {
                         items: [{ icon: "volume-1", name: "Quieter" }, { icon: "volume-2", name: "Louder" }];
                         clicked(i) => { root.loud = clamp(root.loud + (i == 0 ? -0.1 : 0.1), 0, 1); Overlays.show(i == 0 ? "volume-1" : "volume-2", root.loud); }
+                    }
+                }
+            }
+        }
+        Row {
+            Cell {
+                name: "Preview: a picture, a folder, several, an archive";
+                colspan: 3;
+                look: Look.flush;
+                HorizontalLayout {
+                    height: 498px;
+                    Preview { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; picture: Demo.photos[1]; name: "Harbour.jpg"; kind: "JPEG picture"; facts: [{ name: "Size", value: "3 MB" }, { name: "Changed", value: "12 Jul 2026" }, { name: "Taken", value: "12 Jul 2026" }, { name: "Pixels", value: "4032 × 3024" }]; acted => { Toasts.say("Opens", ""); } }
+                    UprightLine { }
+                    folder := Preview {
+                        private property <bool> knows;
+                        horizontal-stretch: 1; min-width: 0px; preferred-width: 0px;
+                        icon: "folder";
+                        name: "Norway";
+                        kind: "Folder";
+                        facts: [{ name: "Items", value: "42" }, { name: "Size", value: self.knows ? "212 MB" : "", waits: !self.knows }, { name: "Changed", value: "12 Dec 2026" }];
+                        acted => { Toasts.say("Opens", ""); }
+                        Timer { interval: 4s; running: !folder.knows; triggered => { folder.knows = true; } } // not a design value
+                    }
+                    UprightLine { }
+                    Preview { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; icon: "layers"; name: "3 chosen"; kind: "JPEG pictures"; facts: [{ name: "Size", value: "10.8 MB" }]; acted => { Toasts.say("Opens", ""); } }
+                    UprightLine { }
+                    archive := Preview {
+                        private property <bool> open: true;
+                        private property <TreeItem> last: { text: "Notes.txt", icon: "file-text" };
+                        horizontal-stretch: 1; min-width: 0px; preferred-width: 0px;
+                        icon: "package";
+                        name: "Export.zip";
+                        kind: "Zip archive";
+                        action: "Unpack";
+                        facts: [{ name: "Size", value: "184 MB" }, { name: "Unpacked", value: "231 MB" }, { name: "Items", value: "64" }];
+                        inside: self.open ? [{ text: "Prints", folder: true, open: true }, { text: "Cover.png", icon: "image", depth: 1 }, { text: "Dunes.png", icon: "image", depth: 1 }, { text: "Harbour.png", icon: "image", depth: 1 }, self.last] : [{ text: "Prints", folder: true }, self.last];
+                        turned(_, open) => { self.open = open; }
+                        acted => { Toasts.say("Unpacks it", ""); }
                     }
                 }
             }

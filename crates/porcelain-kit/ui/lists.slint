@@ -3,6 +3,7 @@ import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
 import { Ring, Edge, Slab, Icon, AppIcon, Words, Small, Heading, Line, Press, Middle, Glow, Landing, Touch } from "base.slint";
 import { IconButton } from "buttons.slint";
+import { Dots } from "loading.slint";
 import { Menus } from "menus.slint";
 
 // A row in a card. What belongs at its end, like a switch, goes inside it. With `presses` the
@@ -674,6 +675,8 @@ export component Avatar inherits Rectangle {
 export struct Fact {
     name: string,
     value: string,
+    // Still being found out: dots stand where it will be.
+    waits: bool,
 }
 
 // Names and what they are, for a details panel.
@@ -689,10 +692,24 @@ export component Facts inherits VerticalLayout {
             horizontal-stretch: 0;
             overflow: clip;
         }
-        Words {
-            text: fact.value;
-            horizontal-alignment: right;
+        Rectangle {
             horizontal-stretch: 1;
+            preferred-width: value.preferred-width;
+            if fact.waits: Dots {
+                x: parent.width - self.width;
+                y: (parent.height - self.height) / 2;
+            }
+            value := Words {
+                width: 100%;
+                height: 100%;
+                text: fact.value;
+                horizontal-alignment: right;
+                opacity: fact.waits ? 0 : 1;
+                animate opacity {
+                    duration: Tokens.motion-hover-in;
+                    easing: Tokens.motion-glide;
+                }
+            }
         }
     }
 }

@@ -718,6 +718,85 @@ mod tests {
         }
     }
 
+    /// A size that comes later moves nothing, a long name is all there, and in a low window
+    /// everything can still be reached.
+    #[test]
+    fn a_preview_fills_in() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let now = Rc::new(Cell::new(Duration::ZERO));
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: now.clone(),
+        }))
+        .expect("no other platform yet");
+        let known = crate::Known::new().unwrap();
+        porcelain_kit::connect!(&known);
+        known.show().unwrap();
+        let draw = |tall: u32| {
+            window.set_size(PhysicalSize::new(240, tall));
+            let mut pixels = vec![PremultipliedRgbaColor::default(); 240 * tall as usize];
+            for _ in 0..3 {
+                now.set(now.get() + Duration::from_millis(400));
+                slint::platform::update_timers_and_animations();
+                window.request_redraw();
+                window.draw_if_needed(|renderer| {
+                    renderer.render(&mut pixels, 240);
+                });
+            }
+            pixels
+        };
+        // Which rows have words or lines in them, but not the fact that is filled in.
+        let rows = |pixels: &[PremultipliedRgbaColor]| -> Vec<bool> {
+            pixels
+                .chunks(240)
+                .map(|row| row[..100].iter().any(|pixel| pixel.alpha > 60))
+                .collect()
+        };
+        let press = |y: f32| {
+            let position = LogicalPosition::new(45., y);
+            let button = PointerEventButton::Left;
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        };
+        let before = draw(600);
+        known.set_knows(true);
+        let after = draw(600);
+        let differs = before.iter().zip(&after).any(|(a, b)| a.alpha != b.alpha);
+        assert!(differs, "the size is there");
+        assert_eq!(rows(&before), rows(&after), "nothing moved");
+        // The button is the last thing in it.
+        let end = rows(&after).iter().rposition(|there| *there).unwrap();
+        press(end as f32 - 12.);
+        assert_eq!(known.get_acted(), 1);
+        // A shorter name takes less room.
+        known.set_of("Norway".into());
+        let short = rows(&draw(600)).iter().rposition(|there| *there).unwrap();
+        assert!(short + 40 < end, "{short} and {end}");
+        // A low window: it scrolls, and another file starts at the top again.
+        draw(200);
+        window.dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(120., 100.),
+            delta_x: 0.,
+            delta_y: -900.,
+        });
+        let low = rows(&draw(200)).iter().rposition(|there| *there).unwrap();
+        press(low as f32 - 12.);
+        assert_eq!(known.get_acted(), 2);
+        assert!(known.get_at() < 0.);
+        known.set_of("Sweden".into());
+        draw(200);
+        assert_eq!(known.get_at(), 0.);
+        // What is in an archive takes the rest of the height.
+        known.set_inside(slint::ModelRc::from([crate::TreeItem {
+            text: "Prints".into(),
+            ..Default::default()
+        }]));
+        let full = rows(&draw(600));
+        assert!(full[short + 18..].iter().any(|there| *there), "the tree");
+        assert_eq!(known.get_at(), 0.);
+    }
+
     /// Only the files that can be seen are looked at, wherever the list is scrolled to; and the
     /// keyboard scrolls no further than it has to.
     #[test]
