@@ -107,13 +107,6 @@ export component FilesWindow inherits PorcelainWindow {
     changed answers => {
         root.menu-picked(Menus.answer.ticket, Menus.answer.index);
     }
-    // A menu lets go of the keyboard when it closes.
-    private property <bool> menu-open: Menus.open;
-    changed menu-open => {
-        if !self.menu-open {
-            root.holds += 1;
-        }
-    }
 
     // The glass: niri blurs what's behind it.
     Rectangle {
@@ -277,10 +270,7 @@ export component FilesWindow inherits PorcelainWindow {
                         }
                         private property <int> holds: root.holds;
                         changed holds => {
-                            // A question keeps it.
-                            if !Dialogs.open {
-                                self.focus();
-                            }
+                            self.focus();
                         }
                         init => {
                             self.focus();
@@ -324,10 +314,7 @@ export component FilesWindow inherits PorcelainWindow {
                         }
                         private property <int> holds: root.holds;
                         changed holds => {
-                            // A question keeps it.
-                            if !Dialogs.open {
-                                self.focus();
-                            }
+                            self.focus();
                         }
                         init => {
                             self.focus();
@@ -393,10 +380,7 @@ export component FilesWindow inherits PorcelainWindow {
                         }
                         private property <int> holds: root.holds;
                         changed holds => {
-                            // A question keeps it.
-                            if !Dialogs.open {
-                                self.focus();
-                            }
+                            self.focus();
                         }
                         shelves: root.shelves;
                         active <=> root.active;

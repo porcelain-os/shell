@@ -190,6 +190,24 @@ fn columns(desk: &Desk) {
     screen.until("it goes itself", |screen| {
         screen.columns()[1].0 == ["z.txt"]
     });
+    // Out of a folder, it isn't chosen: it would be open.
+    screen.ui().invoke_stepped(0);
+    screen.wait(50);
+    assert_eq!(screen.columns(), [(vec!["Side".to_owned()], vec![])]);
+    // Going somewhere else chooses nothing there, and the keys start at the top.
+    let places = screen.ui().get_places();
+    let trash = places
+        .iter()
+        .position(|place| place.text == "Trash")
+        .unwrap();
+    screen.ui().invoke_went(trash as i32);
+    screen.wait(50);
+    screen.ui().invoke_went(0);
+    screen.wait(50);
+    assert_eq!(screen.columns()[0].1.len(), 0);
+    screen.key(Key::DownArrow);
+    assert_eq!(screen.columns()[0].1, ["Side"]);
+    assert_eq!(screen.columns()[1].0, ["z.txt"]);
     screen.ui().invoke_viewed(0);
     screen.turn();
     assert_eq!(screen.way(), ["Home", "Side"]);
@@ -445,6 +463,15 @@ fn preview(desk: &Desk) {
     screen.ui().invoke_preview_changed(false);
     screen.wait(50);
     assert!(screen.ui().get_columns_width() > 700.);
+    // The column you are in moves into view when the preview takes its room.
+    let mut screen = desk.open(&desk.home.join("Look/Folder/In"));
+    assert_eq!(screen.columns().len(), 4);
+    screen.ui().invoke_preview_changed(true);
+    screen.wait(400);
+    screen.click((560., 65.));
+    assert_eq!(screen.columns()[3].1, ["d.txt"]);
+    screen.ui().invoke_preview_changed(false);
+    screen.ui().invoke_viewed(0);
 }
 
 fn following(desk: &Desk) {

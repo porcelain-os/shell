@@ -583,8 +583,10 @@ impl App {
             }
             return self.window().invoke_hold();
         }
-        // Coming out of a folder, that one is where you are.
+        // Coming out of a folder, that one is where you are. In columns it would be open.
+        let columns = self.window().get_view() == COLUMNS;
         let from = match (&here, &place) {
+            _ if columns => None,
             (Place::Folder(here), Place::Folder(to)) => here
                 .strip_prefix(to)
                 .ok()
@@ -1393,7 +1395,9 @@ impl App {
         };
         match place {
             Some(place) => {
+                let columns = self.window().get_view() == COLUMNS;
                 let from = match (&here, &place) {
+                    _ if columns => None,
                     (Place::Folder(here), Place::Folder(to)) if here.parent() == Some(to) => {
                         here.file_name().map(OsStr::to_owned)
                     }
@@ -1435,7 +1439,6 @@ impl App {
         let Some((_, then)) = asking.filter(|(mine, _)| *mine == ticket) else {
             return;
         };
-        self.window().invoke_hold();
         // The question closes first, so that the next one gets the keyboard.
         let app = self.clone();
         Timer::single_shot(Duration::ZERO, move || {
