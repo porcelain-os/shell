@@ -20,6 +20,9 @@ pub struct Spot {
     pub stick: Option<Volume>,
 }
 
+/// The disk that the running system is on, whatever the installer called it.
+pub const SYSTEM: &str = "Porcelain";
+
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from)
 }
@@ -67,7 +70,7 @@ pub fn all(volumes: &[Volume]) -> Vec<Spot> {
         is_disk: false,
         stick: None,
     });
-    spots.push(spot("hard-drive", "Porcelain", "/".into(), true));
+    spots.push(spot("hard-drive", SYSTEM, "/".into(), true));
     for volume in volumes {
         let path = sticks::place(volume).unwrap_or(Path::new(""));
         let name = sticks::name(volume);

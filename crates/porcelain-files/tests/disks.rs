@@ -119,12 +119,12 @@ fn samsung() -> Disk {
     let mut parts = vec![
         part("nvme0n1p", 1, "", "vfat", (0, 2 * GB)),
         part("nvme0n1p", 2, "", "ntfs", (2 * GB, 120 * GB)),
-        part("nvme0n1p", 3, "fedora", "btrfs", (122 * GB, 388 * GB)),
+        part("nvme0n1p", 3, "installer", "btrfs", (122 * GB, 388 * GB)),
     ];
     parts[0].role = Role::Efi;
     parts[0].volume.version = "FAT32".into();
     parts[0].system = true;
-    parts[2].system = true;
+    (parts[2].system, parts[2].root) = (true, true);
     Disk {
         built_in: true,
         hold: Hold::System,
@@ -294,12 +294,20 @@ fn shows(desk: &Desk) {
         ),
         row("No name", "nvme0n1p2 · NTFS · 36 GB used", "120 GB"),
         row(
-            "fedora",
+            "Porcelain",
             "nvme0n1p3 · Btrfs · 116 GB used · in use by the system",
             "388 GB",
         ),
     ];
     assert_eq!(rows(&screen), all);
+    let legend = |screen: &Window| -> Vec<String> {
+        let bars = ui(screen).get_bars();
+        bars.iter().map(|bar| bar.name.into()).collect()
+    };
+    assert_eq!(
+        legend(&screen)[..3],
+        ["EFI system partition", "No name", "Porcelain"]
+    );
     assert!(ui(&screen).get_shown_only());
     for what in [
         "format",
@@ -314,6 +322,15 @@ fn shows(desk: &Desk) {
         act(&mut screen, what);
         assert_eq!(title(&screen), None, "{what}");
     }
+
+    // Only where the running system itself is: the same label elsewhere is someone's own, also on
+    // a disk that the system uses.
+    let mut other = samsung();
+    other.parts[2].root = false;
+    screen.files.disks_are(ends.worker.clone(), vec![other]);
+    screen.turn();
+    assert_eq!(rows(&screen)[2].0, "installer");
+    assert_eq!(legend(&screen)[2], "installer");
 
     // More than the bar has colors for.
     let many = (0..6).map(|n| part("sdb", n, "P", "exfat", (n * GB, (n + 1) * GB / 2)));

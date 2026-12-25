@@ -83,6 +83,8 @@ pub struct Part {
     pub role: Role,
     /// The running system uses it.
     pub system: bool,
+    /// The running system itself is on it, and not only something that it uses.
+    pub root: bool,
 }
 
 /// How much is on what is open there.
@@ -280,6 +282,7 @@ fn disk(
             parts.push(Part {
                 used: used(&volume),
                 system: name.is_some_and(|name| system.is_on(name)),
+                root: name.is_some_and(|name| system.is_root(name, 8)),
                 volume,
                 offset: number(part, "Offset"),
                 size: number(part, "Size"),
@@ -293,6 +296,7 @@ fn disk(
             let part = Part {
                 used: used(&whole),
                 system: system.is_on(&name),
+                root: system.is_root(&name, 8),
                 volume: whole,
                 size,
                 ..Part::default()
@@ -336,7 +340,7 @@ fn disk(
 
 /// What the running system uses, straight from Linux. Not asked of UDisks2: it is what keeps the
 /// system safe, so it doesn't rest on one source.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct System {
     /// Where Linux tells about disks, "/sys/class/block".
     blocks: std::path::PathBuf,
@@ -391,6 +395,19 @@ impl System {
         };
         let mut holders = holders.flatten().map(|one| one.file_name());
         holders.any(|one| depth == 0 || self.is_on_within(&one, depth - 1))
+    }
+
+    /// Whether the system itself is on it, or on something that lies on it. Where the system is an
+    /// image, `/` is only put together from what is in `/sysroot`.
+    fn is_root(&self, name: &OsStr, depth: usize) -> bool {
+        let root = [&b"/"[..], b"/sysroot"];
+        let names = self.names(name);
+        if names.is_some_and(|names| self.places(&names).any(|at| root.contains(&at))) {
+            return true;
+        }
+        let holders = fs::read_dir(self.blocks.join(name).join("holders"));
+        let mut holders = holders.into_iter().flatten().flatten();
+        depth > 0 && holders.any(|one| self.is_root(&one.file_name(), depth - 1))
     }
 
     /// Whether what is on it is open anywhere, or unlocked. One that can't be looked at is.
@@ -523,6 +540,18 @@ mod tests {
             "with something on it that can't be looked at"
         );
         assert!(is_on("sdz1"), "unknown");
+        // Of all these only the one with the system itself, not /boot or /home.
+        let mut root = system.clone();
+        let is_root = |system: &System| {
+            let all = ["sda1", "sdb1", "sdc1", "sdd1", "sde1", "sdf1", "sdz1"];
+            let mut all = all.into_iter();
+            all.find(|name| system.is_root(OsStr::new(name), 8))
+        };
+        assert_eq!(is_root(&system), Some("sdc1"));
+        root.mounts = b"30 1 8:49 / / rw - ext4 /dev/sdd1 rw\n".to_vec();
+        assert_eq!(is_root(&root), Some("sdd1"));
+        root.mounts = b"30 1 8:49 / /mnt/data rw - ext4 /dev/sdd1 rw\n".to_vec();
+        assert_eq!(is_root(&root), None);
         let is_open = |device: &str| system.is_open(device);
         assert!(is_open("/dev/sdb1") && !is_open("/dev/sdd1") && is_open("/dev/dm-0"));
         assert!(is_open("/dev/sdc1"), "unlocked");

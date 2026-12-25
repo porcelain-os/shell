@@ -19,7 +19,7 @@ use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, Timer, TimerMode, VecModel, Weak};
 
-use crate::{sticks, ui, words};
+use crate::{places, sticks, ui, words};
 
 /// The app id, which the dock and niri's rules know the window by.
 const APP_ID: &str = "porcelain-disks";
@@ -320,6 +320,15 @@ fn maker(disk: &Disk, all: &[Disk]) -> String {
     }
 }
 
+/// What it is called, if anything. The same as on the left in Files.
+fn own_name(part: &Part) -> &str {
+    if part.root {
+        places::SYSTEM
+    } else {
+        &part.volume.label
+    }
+}
+
 /// Its name on its own row.
 fn row_name(part: &Part) -> String {
     let volume = &part.volume;
@@ -329,7 +338,7 @@ fn row_name(part: &Part) -> String {
         (Role::BiosBoot, _) => "BIOS boot partition".into(),
         (Role::Reserved, _) => "Microsoft reserved partition".into(),
         (Role::Recovery, _) => "Windows recovery partition".into(),
-        (Role::Files, _) if !volume.label.is_empty() => volume.label.clone(),
+        (Role::Files, _) if !own_name(part).is_empty() => own_name(part).into(),
         (Role::Files, Is::Open(at)) if part.system => at.display().to_string(),
         (Role::Files, _) => "No name".into(),
     }
@@ -343,9 +352,9 @@ fn short(device: &str) -> &str {
 /// In the middle of a sentence: "“HOLIDAY” (sda1)" or "sda1".
 fn called(part: &Part) -> String {
     let device = short(&part.volume.device);
-    match part.volume.label.as_str() {
+    match own_name(part) {
         "" => device.into(),
-        label => format!("“{label}” ({device})"),
+        name => format!("“{name}” ({device})"),
     }
 }
 
