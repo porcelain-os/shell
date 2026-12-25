@@ -1,7 +1,7 @@
 //! The files of one folder as the kit's lists want them, and which of them are chosen. Only the
 //! rows that can be seen are ever made.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -22,6 +22,8 @@ pub struct Rows {
     place: Place,
     shown: RefCell<Shown>,
     chosen: RefCell<HashSet<OsString>>,
+    /// All were chosen while the folder was still being read: those that come belong to them.
+    all: Cell<bool>,
     /// Where a range starts that Shift chooses.
     anchor: RefCell<Option<OsString>>,
     /// How many things are in each folder, as far as it is known, and whether that is still so.
@@ -65,6 +67,7 @@ impl Rows {
                 ..Default::default()
             }),
             chosen: RefCell::default(),
+            all: Cell::new(false),
             anchor: RefCell::default(),
             counts: RefCell::default(),
             to_count,
@@ -87,6 +90,11 @@ impl Rows {
                 .filter(|&key| chosen.contains(key))
                 .map(OsStr::to_owned)
                 .collect();
+        }
+        if self.all.get() {
+            let keys = (0..shown.len()).map(|row| shown.key(row));
+            *chosen = keys.map(OsStr::to_owned).collect();
+            self.all.set(shown.reading);
         }
         drop(chosen);
         // They may have changed as well. Until they are counted again, the old number stays.
@@ -160,6 +168,7 @@ impl Rows {
     /// Chooses only these.
     pub fn choose(&self, keys: impl IntoIterator<Item = OsString>) {
         *self.chosen.borrow_mut() = keys.into_iter().collect();
+        self.all.set(false);
         self.notify.reset();
     }
 
@@ -168,8 +177,10 @@ impl Rows {
         let keys: Vec<_> = (0..shown.len())
             .map(|row| shown.key(row).to_owned())
             .collect();
+        let reading = shown.reading;
         drop(shown);
         self.choose(keys);
+        self.all.set(reading);
     }
 
     /// A click, with Ctrl (`more`) or Shift (`range`).
@@ -179,6 +190,7 @@ impl Rows {
             return;
         }
         let key = shown.key(row).to_owned();
+        self.all.set(false);
         let mut chosen = self.chosen.borrow_mut();
         if range {
             let anchor = self.anchor.borrow();
@@ -204,6 +216,7 @@ impl Rows {
     /// A box was drawn around these. With Ctrl they join the ones from before.
     pub fn boxed(&self, rows: impl Iterator<Item = usize>, more: bool) {
         let shown = self.shown.borrow();
+        self.all.set(false);
         let mut chosen = self.chosen.borrow_mut();
         if !more {
             chosen.clear();
@@ -286,5 +299,55 @@ impl Model for Rows {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use porcelain_files_engine::{Entry, Kind};
+
+    use super::*;
+
+    fn folder(files: u32, reading: bool) -> Shown {
+        let entry = |i| Entry {
+            name: OsString::from(format!("{i}.txt")).into(),
+            kind: Kind::File,
+            size: 1,
+            modified: 0,
+            hidden: false,
+        };
+        Shown {
+            entries: Arc::new((0..files).map(entry).collect()),
+            order: (0..files).collect(),
+            reading,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn all_of_a_folder_that_is_still_read() {
+        let rows = Rows::new(Place::Trash, Rc::new(Looks::new(|| {})), || {});
+        rows.show(folder(2, true));
+        rows.choose_all();
+        assert_eq!(rows.chosen_rows().len(), 2);
+        rows.show(folder(3, true));
+        assert_eq!(rows.chosen_rows().len(), 3);
+        rows.show(folder(5, false));
+        assert_eq!(rows.chosen_rows().len(), 5);
+        // What is new after that wasn't meant.
+        rows.show(folder(6, false));
+        assert_eq!(rows.chosen_rows().len(), 5);
+
+        // Nor is what comes after something else was chosen.
+        rows.show(folder(2, true));
+        rows.choose_all();
+        rows.click(1, true, false);
+        rows.show(folder(5, false));
+        assert_eq!(rows.chosen_rows(), [0]);
+        rows.show(folder(2, true));
+        rows.choose_all();
+        rows.choose([]);
+        rows.show(folder(5, false));
+        assert!(rows.chosen_rows().is_empty());
     }
 }

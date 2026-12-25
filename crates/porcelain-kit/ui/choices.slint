@@ -699,7 +699,7 @@ export component Shortcut inherits Press {
                 root.take-focus();
                 return accept;
             }
-            if event.text == Key.Control || event.text == Key.Shift || event.text == Key.Alt || event.text == Key.Meta || event.text == Key.ShiftR || event.text == Key.ControlR || event.text == Key.MetaR || event.text == Key.AltGr {
+            if Theme.only-held(event.text) {
                 return accept;
             }
             root.letter = event.text.to-uppercase();

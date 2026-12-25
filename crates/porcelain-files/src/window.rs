@@ -146,6 +146,8 @@ enum Act {
     PutBack,
     Delete,
     EmptyTrash,
+    Everything,
+    Close,
 }
 
 impl Act {
@@ -164,6 +166,8 @@ impl Act {
             "back" => Act::Back,
             "forward" => Act::Forward,
             "again" => Act::Again,
+            "everything" => Act::Everything,
+            "close" => Act::Close,
             _ => return None,
         })
     }
@@ -527,12 +531,7 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
         app.choice_changed(c as usize);
     });
-    on!(on_everything, |app, c| {
-        if let Some(rows) = app.rows(c as usize) {
-            rows.choose_all();
-        }
-        app.choice_changed(c as usize);
-    });
+    on!(on_everything, |app, c| app.everything(c as usize));
     on!(on_grabbed, |app, c, _i| app.state.borrow_mut().dragged =
         c as usize);
     on!(on_takes, |app, c, folder| {
@@ -1599,6 +1598,13 @@ impl App {
         self.state.borrow_mut().menu = (ticket, acts);
     }
 
+    fn everything(&self, column: usize) {
+        if let Some(rows) = self.rows(column) {
+            rows.choose_all();
+        }
+        self.choice_changed(column);
+    }
+
     fn act(self: &Rc<Self>, act: Act) {
         let column = self.active();
         let Some(rows) = self.rows(column) else {
@@ -1668,6 +1674,13 @@ impl App {
                 let all = rows.shown().trashed.clone();
                 if !all.is_empty() {
                     self.ask_delete(all, true);
+                }
+            }
+            Act::Everything => self.everything(column),
+            // The same as the x of the window.
+            Act::Close => {
+                if let CloseRequestResponse::HideWindow = self.close() {
+                    let _ = self.window().hide();
                 }
             }
             Act::Copy | Act::Cut | Act::Rename | Act::Trash => {}

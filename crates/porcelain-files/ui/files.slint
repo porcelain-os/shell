@@ -116,6 +116,7 @@ export component FilesWindow inherits PorcelainWindow {
         background: Theme.glass;
     }
     FocusScope {
+        private property <string> letter;
         focus-on-click: false;
         focus-on-tab-navigation: false;
         capture-key-pressed(event) => {
@@ -132,20 +133,28 @@ export component FilesWindow inherits PorcelainWindow {
         }
         key-pressed(event) => {
             if event.modifiers.control {
-                if event.text == "z" && !event.modifiers.shift {
+                // With Caps Lock the letters come large, and small with Shift.
+                self.letter = event.text.to-lowercase();
+                if self.letter == "z" && !event.modifiers.shift {
                     root.act("undo");
-                } else if event.text == "y" || event.text == "z" || event.text == "Z" {
+                } else if self.letter == "y" || self.letter == "z" {
                     root.act("redo");
-                } else if event.text == "c" {
+                } else if self.letter == "a" {
+                    root.act("everything");
+                } else if self.letter == "c" {
                     root.act("copy");
-                } else if event.text == "x" {
+                } else if self.letter == "x" {
                     root.act("cut");
-                } else if event.text == "v" {
+                } else if self.letter == "v" {
                     root.act("paste");
-                } else if event.text == "h" {
+                } else if self.letter == "h" {
                     root.act("hidden");
-                } else if event.text == "n" || event.text == "N" {
+                } else if self.letter == "n" {
                     root.act("new-folder");
+                } else if self.letter == "w" {
+                    root.act("close");
+                } else if event.text == Key.Backspace {
+                    root.act("trash");
                 } else if event.text == "1" {
                     root.viewed(0);
                 } else if event.text == "2" {
@@ -168,7 +177,7 @@ export component FilesWindow inherits PorcelainWindow {
                 root.act("again");
             } else if event.text == Key.Backspace {
                 root.act("up");
-            } else if event.text != Key.Tab && event.text != Key.Backtab && event.text != Key.Escape && event.text != Key.Return && event.text != Key.Shift && event.text != Key.ShiftR && event.text != Key.CapsLock {
+            } else if event.text != Key.Tab && event.text != Key.Backtab && event.text != Key.Escape && event.text != Key.Return && !Theme.only-held(event.text) {
                 root.typed(event.text);
             } else {
                 return reject;

@@ -62,7 +62,9 @@ export component PorcelainWindow inherits Window {
                 Carried.on = false;
                 return accept;
             }
-            Theme.keyboard = true;
+            if !Theme.only-held(event.text) {
+                Theme.keyboard = true;
+            }
             return reject;
         }
         // Where dragged files are when nothing under them takes them.

@@ -48,7 +48,7 @@ fn the_window() {
     let desk = Desk::new();
     // Only this one, to run them side by side.
     let only = std::env::var("FILES_TEST_STEP").ok();
-    let steps: [(&str, Step); 14] = [
+    let steps: [(&str, Step); 18] = [
         ("going around", going_around),
         ("choosing", choosing),
         ("columns", columns),
@@ -63,6 +63,10 @@ fn the_window() {
         ("preview", preview),
         ("sticks", sticks),
         ("closing while copying", closing),
+        ("shortcuts", shortcuts),
+        ("shortcuts with Caps Lock", caps_lock),
+        ("all of them", everything),
+        ("Ctrl+Backspace", ctrl_backspace),
     ];
     for (name, step) in steps {
         if only.as_deref().is_some_and(|only| only != name) {
@@ -852,6 +856,19 @@ fn sticks(desk: &Desk) {
 }
 
 fn closing(desk: &Desk) {
+    // With nothing to lose, it just closes.
+    let mut screen = list(desk, &desk.home);
+    screen.ctrl('w');
+    assert!(!screen.ui().window().is_visible());
+    closing_with(desk, |screen| {
+        let window = screen.ui().window();
+        window.dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    });
+    desk.clean_home();
+    closing_with(desk, |screen| screen.ctrl('w'));
+}
+
+fn closing_with(desk: &Desk, close: fn(&mut Screen)) {
     for i in 0..300 {
         desk.file(&format!("Big/{i}.bin"), vec![1; 1_000_000]);
     }
@@ -864,8 +881,7 @@ fn closing(desk: &Desk) {
     screen.ui().invoke_opened(0, screen.row("Into") as i32);
     screen.turn();
     screen.ctrl('v');
-    let window = screen.ui().window();
-    window.dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    close(&mut screen);
     assert!(screen.ui().window().is_visible());
     screen.answer("Stop and close?", "Stop");
     screen.until("it closes", |screen| !screen.ui().window().is_visible());
@@ -874,4 +890,238 @@ fn closing(desk: &Desk) {
         assert_eq!(file.unwrap().metadata().unwrap().len(), 1_000_000);
     }
     assert_eq!(fs::read_dir(desk.home.join("Big")).unwrap().count(), 300);
+}
+
+/// What a keyboard sends for Ctrl and a letter, with Caps Lock on.
+fn caps(screen: &mut Screen, letter: char) {
+    screen.ctrl(letter.to_ascii_uppercase());
+}
+
+fn shortcuts(desk: &Desk) {
+    every_shortcut(desk, Screen::ctrl);
+}
+
+fn caps_lock(desk: &Desk) {
+    every_shortcut(desk, caps);
+}
+
+fn every_shortcut(desk: &Desk, ctrl: fn(&mut Screen, char)) {
+    desk.file("Keys/a.txt", "a");
+    desk.file("Keys/b.txt", "b");
+    desk.file("Keys/.secret", "");
+    desk.folder("Keys/Into");
+    let keys = desk.home.join("Keys");
+    let mut screen = list(desk, &keys);
+    ctrl(&mut screen, 'a');
+    assert_eq!(screen.chosen(), ["Into", "a.txt", "b.txt"]);
+    ctrl(&mut screen, 'h');
+    screen.until("hidden files", |screen| screen.names().len() == 4);
+    ctrl(&mut screen, 'h');
+    screen.until("no hidden files", |screen| screen.names().len() == 3);
+
+    let into = |screen: &mut Screen| {
+        let row = screen.row("Into") as i32;
+        screen.ui().invoke_opened(0, row);
+        screen.turn();
+    };
+    screen.ui().invoke_clicked(0, 1, false, false);
+    ctrl(&mut screen, 'c');
+    into(&mut screen);
+    ctrl(&mut screen, 'v');
+    screen.until("the copy", |screen| screen.names() == ["a.txt"]);
+    screen.key(Key::Backspace);
+    assert_eq!(screen.way().last().unwrap(), "Keys");
+    let row = screen.row("b.txt") as i32;
+    screen.ui().invoke_clicked(0, row, false, false);
+    ctrl(&mut screen, 'x');
+    into(&mut screen);
+    ctrl(&mut screen, 'v');
+    let both = |screen: &Screen| screen.names() == ["a.txt", "b.txt"];
+    screen.until("it moved", both);
+    assert!(!there(keys.join("b.txt")));
+
+    let one = |screen: &Screen| screen.names() == ["a.txt"];
+    ctrl(&mut screen, 'z');
+    screen.until("undone", one);
+    ctrl(&mut screen, 'y');
+    screen.until("again", both);
+    ctrl(&mut screen, 'z');
+    screen.until("undone", one);
+    // Shift turns the letter around: with Caps Lock it is a small one.
+    for letter in ['Z', 'z'] {
+        screen.hold(Key::Shift);
+        screen.ctrl(letter);
+        screen.let_go(Key::Shift);
+        screen.until("again", both);
+        ctrl(&mut screen, 'z');
+        screen.until("undone", one);
+    }
+
+    ctrl(&mut screen, 'n');
+    screen.answer("New folder", "Cancel");
+    for (key, view) in [('1', 0), ('3', 2), ('2', 1)] {
+        ctrl(&mut screen, key);
+        assert_eq!(screen.ui().get_view(), view);
+    }
+    ctrl(&mut screen, 'w');
+    assert!(!screen.ui().window().is_visible());
+}
+
+/// Ctrl+A, wherever the keyboard is, and with more files than fit.
+fn everything(desk: &Desk) {
+    const MANY: usize = 300;
+    for i in 0..MANY {
+        desk.file(&format!("Many/{i}.txt"), "a");
+    }
+    let many = desk.home.join("Many");
+    // How many are chosen and how many there are; of columns, in the one that was used last.
+    let count = |screen: &Screen| match screen.ui().get_view() {
+        2 => {
+            let column = &screen.columns()[screen.ui().get_active() as usize];
+            (column.1.len(), column.0.len())
+        }
+        _ => (screen.chosen().len(), screen.names().len()),
+    };
+    for view in 0..3 {
+        let mut screen = desk.open(&many);
+        screen.ui().invoke_viewed(view);
+        screen.turn();
+        let all = |screen: &mut Screen, after: &str| {
+            for key in ['a', 'A'] {
+                screen.ctrl(key);
+                let (chosen, all) = count(screen);
+                assert!(all > 0);
+                assert_eq!(chosen, all, "view {view}, {key}, {after}");
+                let column = screen.ui().get_active();
+                screen.ui().invoke_nothing(column);
+                screen.turn();
+                assert_eq!(count(screen).0, 0);
+            }
+        };
+        assert_eq!(count(&screen).1, MANY);
+        all(&mut screen, "opened");
+        screen.ui().invoke_act("new-folder".into());
+        screen.answer("New folder", "Cancel");
+        screen.wait(300);
+        all(&mut screen, "a question");
+        screen.right_click((900., 500.));
+        screen.key(Key::Escape);
+        screen.wait(300);
+        let column = screen.ui().get_active();
+        screen.ui().invoke_nothing(column);
+        all(&mut screen, "a menu");
+    }
+    // From everything the keyboard can go to.
+    for view in 0..3 {
+        for tab in 1..=16 {
+            let mut screen = desk.open(&many);
+            screen.ui().invoke_viewed(view);
+            screen.turn();
+            for _ in 0..tab {
+                screen.key(Key::Tab);
+            }
+            screen.ctrl(if tab % 2 == 0 { 'a' } else { 'A' });
+            let (chosen, all) = count(&screen);
+            assert!(all > 0);
+            assert_eq!(chosen, all, "view {view}, {tab} times Tab");
+        }
+    }
+    // The buttons and the places, with the mouse.
+    let mut screen = desk.open(&many);
+    screen.ui().invoke_viewed(1);
+    screen.turn();
+    let end = 1018.;
+    for (x, y) in [
+        (end - 30., 22.),
+        (end - 30., 22.),
+        (end - 110., 22.),
+        (430., 22.),
+    ] {
+        screen.click((x, y));
+        screen.ctrl('a');
+        let (chosen, all) = count(&screen);
+        assert!(all > 0);
+        assert_eq!(chosen, all, "{x} {y}");
+    }
+    screen.click((80., 20.));
+    assert_eq!(screen.way(), ["Home"]);
+    screen.ctrl('a');
+    let (chosen, all) = count(&screen);
+    assert_eq!(chosen, all);
+
+    // In the Trash.
+    let mut screen = to_trash(desk, &["a", "b", "c"]);
+    screen.ctrl('A');
+    assert_eq!(screen.chosen().len(), 3);
+
+    // Ctrl alone marks nothing, and leaves a mark where it is.
+    let mut screen = list(desk, &many);
+    screen.click(in_list(1));
+    let shows = |screen: &Screen| screen.ui().global::<ui::Theme>().get_keyboard();
+    assert!(!shows(&screen));
+    for key in [
+        Key::Control,
+        Key::ControlR,
+        Key::Shift,
+        Key::ShiftR,
+        Key::Alt,
+        Key::AltGr,
+        Key::Meta,
+        Key::MetaR,
+        Key::CapsLock,
+    ] {
+        screen.key(key);
+        assert!(!shows(&screen), "{key:?}");
+    }
+    screen.key(Key::DownArrow);
+    assert!(shows(&screen));
+    screen.key(Key::Control);
+    assert!(shows(&screen));
+}
+
+fn ctrl_backspace(desk: &Desk) {
+    for name in ["a", "b", "c"] {
+        desk.file(&format!("Back/{name} one.txt"), "a");
+    }
+    let mut screen = list(desk, &desk.home.join("Back"));
+    let press = |screen: &mut Screen| {
+        screen.hold(Key::Control);
+        screen.key(Key::Backspace);
+        screen.let_go(Key::Control);
+    };
+    // Nothing chosen, nothing gone, and it doesn't go up either.
+    press(&mut screen);
+    assert_eq!(screen.way().last().unwrap(), "Back");
+    assert_eq!(screen.names().len(), 3);
+    // In a name it takes a word, and no file.
+    screen.ui().invoke_clicked(0, 1, false, false);
+    screen.key(Key::F2);
+    screen.until("the question", |screen| screen.question().is_some());
+    screen.wait(300);
+    let words = |screen: &Screen| screen.ui().global::<ui::Dialogs>().get_words().to_string();
+    assert_eq!(words(&screen), "b one.txt");
+    screen.key(Key::End);
+    while !words(&screen).is_empty() {
+        let before = words(&screen).len();
+        press(&mut screen);
+        assert!(words(&screen).len() < before);
+    }
+    press(&mut screen);
+    screen.wait(100);
+    assert!(screen.question().is_some());
+    screen.answer("Rename", "Cancel");
+    screen.wait(300);
+    assert_eq!(screen.names().len(), 3);
+    // Among the files it is what Delete is.
+    press(&mut screen);
+    screen.until("gone", |screen| {
+        screen.names() == ["a one.txt", "c one.txt"]
+    });
+    screen.ctrl('z');
+    screen.until("back", |screen| screen.names().len() == 3);
+    let mut screen = to_trash(desk, &["x", "y"]);
+    screen.ui().invoke_clicked(0, 0, false, false);
+    press(&mut screen);
+    screen.answer("Delete “x” for good?", "Delete");
+    screen.until("one left", |screen| screen.names() == ["y"]);
 }

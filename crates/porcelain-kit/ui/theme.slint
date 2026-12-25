@@ -16,6 +16,11 @@ export global Theme {
 
     // Whether the keyboard was used last. Only then does what holds it show a ring.
     in-out property <bool> keyboard;
+    // Keys that do nothing alone. Holding one isn't using the keyboard yet.
+    public pure function only-held(key: string) -> bool {
+        return key == Key.Control || key == Key.ControlR || key == Key.Shift || key == Key.ShiftR || key == Key.Alt
+            || key == Key.AltGr || key == Key.Meta || key == Key.MetaR || key == Key.CapsLock;
+    }
 
     // Where the thing is that the keyboard just went to: a Scroller around it brings it into view.
     in-out property <int> holds;

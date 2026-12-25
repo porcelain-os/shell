@@ -190,7 +190,7 @@ export component Files inherits LongList {
                 root.opened(root.current);
             } else if event.text == Key.Escape {
                 root.nothing();
-            } else if event.text == "a" && event.modifiers.control {
+            } else if event.text.to-lowercase() == "a" && event.modifiers.control {
                 root.everything();
             } else {
                 return reject;
