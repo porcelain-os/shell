@@ -3659,6 +3659,7 @@ dependencies = [
  "env_logger",
  "image",
  "kamadak-exif",
+ "libc",
  "log",
  "porcelain-files-engine",
  "porcelain-kit",

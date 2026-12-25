@@ -405,7 +405,7 @@ def close(app):
 
 
 def open_():
-    editor, terminal = "org.gnome.TextEditor", "foot"
+    editor, terminal, files = "org.gnome.TextEditor", "foot", "porcelain-files"
     user("echo hello > note.txt; mkdir -p folder")
     start = time.monotonic()
     result = user("open note.txt")
@@ -413,7 +413,11 @@ def open_():
     check("open comes back at once", result.returncode == 0 and took < 2, f"{took:.1f} s, {result}")
     wait_for("open opens a text file in Text Editor", lambda: any("note" in found["title"] for found in window(editor)), 40)
     close(editor)
-    for words, problem in [("nothing.txt", "there is no nothing.txt"), ("folder", "no app for folders yet"),
+    result = user("open folder")
+    check("open takes a folder", result.returncode == 0 and not result.stderr, result)
+    wait_for("  and opens it in Files", lambda: [found["title"] for found in window(files)] == ["folder"], 40)
+    close(files)
+    for words, problem in [("nothing.txt", "there is no nothing.txt"),
                            ("https://example.com", "no app for web pages yet"), ("-a Nothing", "there is no app Nothing")]:
         result = user(f"open {words}")
         check(f"open {words} says what is wrong", result.returncode == 1 and problem in result.stderr, result)

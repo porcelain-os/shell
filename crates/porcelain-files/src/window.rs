@@ -46,7 +46,7 @@ const TYPING: Duration = Duration::from_millis(900); // not a design value
 const COLUMNS: i32 = 2;
 
 /// How the user likes it, for the next window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct Likes {
     /// 0 icons, 1 list, 2 columns.
@@ -56,6 +56,18 @@ struct Likes {
     down: bool,
     hidden: bool,
     preview: bool,
+}
+
+impl Default for Likes {
+    fn default() -> Self {
+        Self {
+            view: 0,
+            sort_by: 0,
+            down: false,
+            hidden: false,
+            preview: true,
+        }
+    }
 }
 
 impl Likes {

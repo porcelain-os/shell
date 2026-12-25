@@ -431,6 +431,22 @@ fn dragging(desk: &Desk) {
 }
 
 fn preview(desk: &Desk) {
+    // On from the start, also for who has an older file, and off stays off.
+    let empty = desk.folder("Empty");
+    let likes = desk.home.join(".local/state/porcelain/files.json");
+    assert!(!there(&likes));
+    assert!(desk.open(&empty).ui().get_preview());
+    desk.file(".local/state/porcelain/files.json", r#"{"view":1}"#);
+    let mut screen = desk.open(&empty);
+    assert_eq!(screen.ui().get_view(), 1);
+    assert!(screen.ui().get_preview());
+    screen.ui().invoke_preview_changed(false);
+    screen.turn();
+    drop(screen);
+    let screen = desk.open(&empty);
+    assert!(!screen.ui().get_preview());
+    screen.ui().invoke_viewed(0);
+    drop(screen);
     desk.photo("Look/a.jpg", (640, 480));
     desk.file("Look/b.jpg", "this is no picture");
     desk.file("Look/c.txt", "12345");
