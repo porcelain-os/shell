@@ -1,15 +1,16 @@
 //! The few things asked of the system directly.
 
+use std::ffi::CString;
 use std::fs::{self, File, FileType, Metadata};
 use std::io;
-use std::os::fd::AsRawFd as _;
+use std::os::fd::{AsFd, AsRawFd as _, OwnedFd};
 use std::os::unix::fs::{
     DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::fs::{AtFlags, CWD, Dir, Mode, OFlags, RenameFlags, openat, renameat_with, unlinkat};
 use rustix::io::Errno;
 
 use crate::fault::Fault;
@@ -184,6 +185,26 @@ pub fn is_in(inner: &Path, outer: Id) -> io::Result<bool> {
     Ok(false)
 }
 
+pub const FAT: u32 = 0x4d44;
+pub const EXFAT: u32 = 0x2011_bab0;
+const NTFS3: u32 = 0x7366_746e;
+
+/// What the disk calls itself, or 0.
+pub fn kind_of_disk(on_it: impl AsFd) -> u32 {
+    rustix::fs::fstatfs(on_it).map_or(0, |stat| stat.f_type as u32)
+}
+
+/// Whether empty stretches of a file take no room there. The others fill them with zeros in one
+/// go, which can take minutes, can't be stopped and doesn't say how far it is.
+pub fn leaves_out(disk: &File) -> bool {
+    !matches!(kind_of_disk(disk), FAT | EXFAT | NTFS3)
+}
+
+/// How much of a file is empty stretches, about.
+pub fn empty(meta: &Metadata) -> u64 {
+    meta.len().saturating_sub(meta.blocks() * 512)
+}
+
 /// Waits until the disk of this folder has all that was written to it, and fails if it doesn't.
 pub fn safe_on_disk(folder: &File) -> io::Result<()> {
     let ask = || match rustix::fs::fsync(folder) {
@@ -211,7 +232,7 @@ pub fn remove(path: &Path) -> io::Result<()> {
     }
     let mut tries = 0;
     loop {
-        let Err(error) = fs::remove_dir_all(path) else {
+        let Err(error) = remove_folder(path) else {
             return Ok(());
         };
         tries += 1;
@@ -225,6 +246,97 @@ pub fn remove(path: &Path) -> io::Result<()> {
             _ => return Err(error),
         }
     }
+}
+
+/// A folder that is being emptied.
+struct Level {
+    name: CString,
+    id: (u64, u64),
+    /// The folders in it that still have to go.
+    left: Vec<CString>,
+}
+
+/// Like `fs::remove_dir_all`, which keeps a file open for every folder in a folder: that fails for
+/// very deep ones, and meanwhile the whole program can't open anything. This has three open at most.
+/// It goes from folder to folder without their paths, so nobody can lead it elsewhere with a link.
+fn remove_folder(path: &Path) -> io::Result<()> {
+    let id = |folder: &OwnedFd| -> io::Result<(u64, u64)> {
+        let stat = rustix::fs::fstat(folder)?;
+        Ok((stat.st_dev as u64, stat.st_ino))
+    };
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut here = openat(CWD, path, flags, Mode::empty())?;
+    let mut levels = vec![Level {
+        name: CString::default(),
+        id: id(&here)?,
+        left: remove_files(&here)?,
+    }];
+    while let Some(level) = levels.last_mut() {
+        if let Some(name) = level.left.pop() {
+            let next = match openat(&here, &name, flags, Mode::empty()) {
+                Err(Errno::NOENT) => continue,
+                // It isn't a folder anymore.
+                Err(Errno::LOOP | Errno::NOTDIR) => {
+                    unlinkat(&here, &name, AtFlags::empty())?;
+                    continue;
+                }
+                next => next?,
+            };
+            levels.push(Level {
+                name,
+                id: id(&next)?,
+                left: remove_files(&next)?,
+            });
+            here = next;
+            continue;
+        }
+        let empty = levels.pop();
+        let (Some(empty), Some(around)) = (empty, levels.last()) else {
+            break;
+        };
+        let up = openat(&here, "..", flags, Mode::empty())?;
+        if id(&up)? != around.id {
+            // Someone moved it meanwhile, or this disk gives new numbers each time.
+            return fs::remove_dir_all(path);
+        }
+        match unlinkat(&up, &empty.name, AtFlags::REMOVEDIR) {
+            Err(Errno::NOENT) => {}
+            result => result?,
+        }
+        here = up;
+    }
+    fs::remove_dir(path)
+}
+
+/// Removes all from a folder but the folders in it, and says which those are.
+fn remove_files(folder: &OwnedFd) -> io::Result<Vec<CString>> {
+    let mut folders = Vec::new();
+    for entry in Dir::read_from(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        let is_folder = match entry.file_type() {
+            // Not every disk says it right away.
+            rustix::fs::FileType::Unknown => {
+                match rustix::fs::statat(folder, name, AtFlags::SYMLINK_NOFOLLOW) {
+                    Err(Errno::NOENT) => continue,
+                    stat => rustix::fs::FileType::from_raw_mode(stat?.st_mode).is_dir(),
+                }
+            }
+            kind => kind.is_dir(),
+        };
+        if is_folder {
+            folders.push(name.to_owned());
+            continue;
+        }
+        match unlinkat(folder, name, AtFlags::empty()) {
+            Err(Errno::NOENT) => {}
+            result => result?,
+        }
+    }
+    Ok(folders)
 }
 
 fn unlock(folder: &Path) -> io::Result<()> {

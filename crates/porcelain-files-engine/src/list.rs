@@ -13,6 +13,7 @@ use std::thread;
 use rustix::fs::{AtFlags, Dir, FileType, OFlags, StatxFlags, statx};
 use unicode_normalization::UnicodeNormalization as _;
 
+use crate::sys::{EXFAT, FAT, kind_of_disk};
 use crate::{Control, Fault, parts};
 
 /// Handed over at once. Small enough that the first ones are there right away.
@@ -136,7 +137,7 @@ struct Turns {
 
 impl Turns {
     fn new(folder: &File) -> Self {
-        let kind = disk(folder);
+        let kind = kind_of_disk(folder);
         Self {
             waits: AtomicBool::new(true),
             turn: Mutex::new(()),
@@ -173,16 +174,10 @@ fn times_waited() -> i64 {
 
 const EXT4: u32 = 0xef53;
 const BTRFS: u32 = 0x9123_683e;
-const EXFAT: u32 = 0x2011_bab0;
-const FAT: u32 = 0x4d44;
-
-fn disk(folder: &File) -> u32 {
-    rustix::fs::fstatfs(folder).map_or(0, |stat| stat.f_type as u32)
-}
 
 /// Whether `a` and `A` are the same file there.
 pub(crate) fn mixes_cases(folder: &File) -> bool {
-    matches!(disk(folder), EXFAT | FAT)
+    matches!(kind_of_disk(folder), EXFAT | FAT)
 }
 
 struct Names(Dir);

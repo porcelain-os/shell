@@ -726,17 +726,11 @@ fn sticks(desk: &Desk) {
     }
 
     // Not while something is copied to it.
-    let big = desk.file("here/big.bin", "");
-    fs::File::options()
-        .write(true)
-        .open(big)
-        .unwrap()
-        .set_len(40_000_000_000)
-        .unwrap();
     drop(screen);
     let mut screen = list(desk, &desk.home.join("here"));
     screen.files.sticks_are(keeper.clone(), all.clone());
-    screen.until("both files", |screen| screen.names().len() == 2);
+    screen.files.holds_work();
+    screen.until("the files", |screen| screen.names() == ["b.txt", "c.txt"]);
     screen.ui().invoke_everything(0);
     screen.ui().invoke_act("copy".into());
     click(&mut screen, "HOLIDAY1");

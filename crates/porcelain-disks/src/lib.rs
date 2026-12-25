@@ -66,7 +66,9 @@ impl fmt::Display for Trouble {
 impl From<dbus::Error> for Trouble {
     fn from(error: dbus::Error) -> Self {
         let words = error.message().unwrap_or_default();
-        let has = |what: &str| words.contains(what);
+        // The system's own words, which start with a big letter or not.
+        let small = words.to_lowercase();
+        let has = |what: &str| small.contains(what);
         match error.name().unwrap_or_default() {
             "org.freedesktop.UDisks2.Error.DeviceBusy" => Self::InUse(Vec::new()),
             "org.freedesktop.UDisks2.Error.NotAuthorized"
@@ -79,7 +81,7 @@ impl From<dbus::Error> for Trouble {
             _ if has("wrong fs type") || has("superblock") || has("structure needs cleaning") => {
                 Self::Damaged
             }
-            _ if has("No such device") || has("no such device") => Self::Gone,
+            _ if has("no such device") => Self::Gone,
             _ => Self::Other(words.to_owned()),
         }
     }
@@ -355,6 +357,30 @@ mod tests {
             state,
             ..Volume::default()
         }
+    }
+
+    #[test]
+    fn why_it_is_not_open() {
+        let failed = "org.freedesktop.UDisks2.Error.Failed";
+        let says = |name: &str, words: &str| Trouble::from(dbus::Error::new_custom(name, words));
+        let mount = |why: &str| {
+            let words = format!("Error mounting /dev/sda at /media/a/B: {why}");
+            says(failed, &words)
+        };
+        for damaged in [
+            "mount(2) system call failed: Structure needs cleaning",
+            "wrong fs type, bad option, bad superblock on /dev/sda, missing codepage or helper \
+             program, or other error",
+            "can't read superblock on /dev/sda",
+        ] {
+            assert_eq!(mount(damaged), Trouble::Damaged, "{damaged}");
+        }
+        assert_eq!(mount("unknown filesystem type 'zfs'"), Trouble::Unknown);
+        assert_eq!(mount("fsconfig() failed: No such device"), Trouble::Gone);
+        let other = says(failed, "Something else");
+        assert_eq!(other, Trouble::Other("Something else".into()));
+        let busy = says("org.freedesktop.UDisks2.Error.DeviceBusy", "It is busy");
+        assert_eq!(busy, Trouble::InUse(Vec::new()));
     }
 
     #[test]

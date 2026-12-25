@@ -204,6 +204,8 @@ struct State {
     /// Which column the dragged files are from.
     dragged: usize,
     works: Vec<Work>,
+    /// For tests: new work waits before its first step.
+    holds: bool,
     next: u64,
     asks: VecDeque<Ask>,
     asking: Option<(i32, Then)>,
@@ -253,6 +255,11 @@ impl Files {
         self.app.state.borrow_mut().keeper = keeper;
         self.app.hear(Told::Sticks(sticks));
     }
+
+    /// For tests: what is started from now on waits until it is stopped.
+    pub fn holds_work(&self) {
+        self.app.state.borrow_mut().holds = true;
+    }
 }
 
 /// The window, not shown yet.
@@ -276,6 +283,7 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
             held: None,
             dragged: 0,
             works: Vec::new(),
+            holds: false,
             next: 0,
             asks: VecDeque::new(),
             asking: None,
@@ -1841,6 +1849,7 @@ impl App {
             let mut state = self.state.borrow_mut();
             state.next += 1;
             let work = Work::new(state.next, deed, to, touches);
+            work.control.pause(state.holds);
             let made = (work.id, work.control.clone());
             state.works.push(work);
             made

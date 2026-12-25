@@ -100,6 +100,8 @@ one_kind() { # kind
   local second=$!
   usual "$kind" follow "$follow" &
   local third=$!
+  usual "$kind" open_files "$open_files" &
+  local fourth=$!
 
   # As small as that kind can be.
   local size=40
@@ -165,11 +167,12 @@ END
   wait $first
   wait $second
   wait $third
+  wait $fourth
 }
 
-copy_move=$(binary copy_move) trash_undo=$(binary trash_undo) follow=$(binary follow)
+copy_move=$(binary copy_move) trash_undo=$(binary trash_undo) follow=$(binary follow) open_files=$(binary open_files)
 bad_disks=$(binary bad_disks)
-for test in "$copy_move" "$trash_undo" "$follow" "$bad_disks"; do
+for test in "$copy_move" "$trash_undo" "$follow" "$open_files" "$bad_disks"; do
   [ -x "$test" ] || { echo "The tests can't be built: cargo test -p porcelain-files-engine --no-run"; exit 1; }
 done
 mkdir -p "$root"

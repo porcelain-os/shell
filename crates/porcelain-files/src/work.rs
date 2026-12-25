@@ -111,7 +111,7 @@ impl Work {
 
     pub fn progress(&mut self, now: Progress) {
         if self.moving.is_none() && now.phase == Phase::Working {
-            self.moving = Some((Instant::now(), now.bytes));
+            self.moving = Some((Instant::now(), now.written()));
         }
         self.now = now;
     }
@@ -156,9 +156,8 @@ impl Work {
     fn left(&self) -> Option<f64> {
         let (start, before) = self.moving?;
         let took = start.elapsed().as_secs_f64();
-        let done = self.now.bytes.saturating_sub(before) as f64;
-        let all = self.now.all_bytes.saturating_sub(self.now.bytes) as f64;
-        (took > 2. && done > 0.).then(|| all * took / done)
+        let done = self.now.written().saturating_sub(before) as f64;
+        (took > 2. && done > 0.).then(|| self.now.to_write() as f64 * took / done)
     }
 
     pub fn value(&self) -> f32 {
@@ -245,6 +244,24 @@ impl<F: Fn(Told)> Talk for Talker<F> {
 mod tests {
     use super::*;
     use porcelain_files_engine::Problem;
+    use std::time::Duration;
+
+    #[test]
+    fn empty_stretches_are_no_speed() {
+        let mut work = Work::new(1, Deed::Copy, None, None);
+        work.moving = Some((Instant::now() - Duration::from_secs(10), 0));
+        work.now = Progress {
+            phase: Phase::Working,
+            bytes: 31_000_000_000,
+            all_bytes: 40_000_000_000,
+            empty: 30_000_000_000,
+            all_empty: 37_000_000_000,
+            ..Progress::default()
+        };
+        // 1 GB in 10 seconds, and 2 more to write.
+        let left = work.left().unwrap();
+        assert!((20. ..21.).contains(&left), "{left}");
+    }
 
     #[test]
     fn what_went_wrong() {

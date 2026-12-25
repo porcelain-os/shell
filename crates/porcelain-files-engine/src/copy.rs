@@ -14,15 +14,14 @@ use rustix::io::Errno;
 
 use crate::job::Teller;
 use crate::space::Space;
-use crate::sys::{Held, Stamp};
+use crate::sys::{self, Held, Stamp};
 use crate::{Fault, OnProblem, Problem};
 
 /// Copied at once. Stopping waits for this much at most.
 const PIECE: u64 = 8 << 20;
 /// Folders in each other. Each takes room in memory until it is done.
 const DEEPEST: usize = 500;
-/// What FAT calls itself, and the most a file there can hold.
-const FAT: i64 = 0x4d44;
+/// The most a file on FAT can hold.
 const FAT_MOST: u64 = u32::MAX as u64;
 
 /// What was copied and how it was then, to remove the original after a move.
@@ -42,8 +41,8 @@ pub struct Copier<'a, 'b> {
     pub other_disk: bool,
     /// The disk can share the content, so that a copy takes no time and no room.
     pub shares: &'a mut bool,
-    /// What all of it takes on a disk, as far as we know.
-    pub needs: u64,
+    /// The disk can leave out empty stretches.
+    pub leaves_out: bool,
     /// Something was left out.
     pub missed: bool,
     /// How many folders in we are.
@@ -146,12 +145,12 @@ impl Copier<'_, '_> {
     fn file(&mut self, from: &Path, to: &Path) -> Result<Stamp, Fault> {
         let mut again = false;
         loop {
-            let bytes = self.teller.now.bytes;
+            let (bytes, empty) = (self.teller.now.bytes, self.teller.now.empty);
             match self.file_once(from, to) {
                 // Once more, for a program that was just saving it.
                 Err(Fault::Changed) if !again => {
                     again = true;
-                    self.teller.now.bytes = bytes;
+                    (self.teller.now.bytes, self.teller.now.empty) = (bytes, empty);
                 }
                 result => return result,
             }
@@ -187,15 +186,17 @@ impl Copier<'_, '_> {
             // "Invalid" is only this file, like a virtual machine's disk on btrfs.
             if !matches!(shared, Ok(()) | Err(Errno::INVAL)) {
                 *self.shares = false;
-                let left = self.needs.saturating_sub(self.teller.now.bytes);
-                self.space.fits(left)?;
+                self.space.fits(self.teller.now.to_write())?;
             }
             shared.is_ok()
         };
         if shared {
             self.teller.now.bytes += meta.len();
+            if self.leaves_out {
+                self.teller.now.empty += sys::empty(meta);
+            }
         } else {
-            if meta.len() > FAT_MOST && rustix::fs::fstatfs(&*target)?.f_type as i64 == FAT {
+            if meta.len() > FAT_MOST && sys::kind_of_disk(&*target) == sys::FAT {
                 return Err(Fault::TooBig);
             }
             self.content(source, target, meta)?;
@@ -213,7 +214,7 @@ impl Copier<'_, '_> {
 
     fn content(&mut self, from: &File, to: &mut File, meta: &Metadata) -> Result<(), Fault> {
         let size = meta.len();
-        let holes = meta.blocks() * 512 < size;
+        let holes = self.leaves_out && sys::empty(meta) > 0;
         let mut at = 0;
         while at < size {
             let mut end = size;
@@ -221,13 +222,14 @@ impl Copier<'_, '_> {
                 // Empty stretches aren't written, as in a virtual machine's disk.
                 match rustix::fs::seek(from, SeekFrom::Data(at)) {
                     Ok(data) => {
-                        self.teller.now.bytes += data.min(size) - at;
-                        at = data.min(size);
+                        let data = data.min(size);
+                        self.left_out(data - at);
+                        at = data;
                         end = rustix::fs::seek(from, SeekFrom::Hole(at))?.min(size);
                     }
                     // Nothing but emptiness from here.
                     Err(Errno::NXIO) => {
-                        self.teller.now.bytes += size - at;
+                        self.left_out(size - at);
                         break;
                     }
                     Err(_) => {}
@@ -244,6 +246,11 @@ impl Copier<'_, '_> {
             to.set_len(size)?;
         }
         Ok(())
+    }
+
+    fn left_out(&mut self, bytes: u64) {
+        self.teller.now.bytes += bytes;
+        self.teller.now.empty += bytes;
     }
 
     /// One stretch of content. Counts what is really written.

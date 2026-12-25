@@ -167,8 +167,8 @@ pub(crate) struct Work<'a> {
     disk: File,
     device: u64,
     shares: bool,
-    /// What all of it takes on a disk, as far as we know.
-    needs: u64,
+    /// The disk can leave out empty stretches.
+    leaves_out: bool,
     /// The disk has to say that it has everything before this ends.
     sync: bool,
     later: Vec<Later>,
@@ -186,10 +186,10 @@ impl<'a> Work<'a> {
             report: Report::default(),
             parts: Parts::new(),
             space: Space::on(into)?,
+            leaves_out: sys::leaves_out(&disk),
             disk,
             device: meta.dev(),
             shares: true,
-            needs: 0,
             sync: false,
             later: Vec::new(),
         })
@@ -211,8 +211,9 @@ impl<'a> Work<'a> {
                 self.teller.check()?;
                 if meta.is_file() {
                     self.teller.now.all_bytes += meta.len();
-                    // Less, if there are long empty stretches in it.
-                    self.needs += meta.len().min(meta.blocks() * 512);
+                    if self.leaves_out {
+                        self.teller.now.all_empty += sys::empty(&meta);
+                    }
                 } else if meta.is_dir()
                     && let Ok(entries) = fs::read_dir(&path)
                 {
@@ -358,7 +359,7 @@ impl<'a> Work<'a> {
     ) -> Result<(), Fault> {
         let meta = fs::symlink_metadata(from)?;
         let other_disk = meta.dev() != self.device;
-        let (items, bytes) = (self.teller.now.items, self.teller.now.bytes);
+        let before = self.teller.now.clone();
         let part = self.parts.next(into);
         let mut copier = Copier {
             teller: &mut self.teller,
@@ -366,7 +367,7 @@ impl<'a> Work<'a> {
             problems: &mut self.report.problems,
             other_disk,
             shares: &mut self.shares,
-            needs: self.needs,
+            leaves_out: self.leaves_out,
             missed: false,
             depth: 0,
         };
@@ -381,7 +382,7 @@ impl<'a> Work<'a> {
             Ok(placed) => placed,
             Err(fault) => {
                 self.parts.remove(part);
-                (self.teller.now.items, self.teller.now.bytes) = (items, bytes);
+                self.teller.now = before;
                 return Err(fault);
             }
         };

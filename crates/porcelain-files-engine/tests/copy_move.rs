@@ -116,12 +116,36 @@ fn a_big_empty_file_stays_small() {
     file.write_at(b"in the middle", 40 << 20).unwrap();
     drop(file);
     let before = here.look();
-    whole(copy(&[&disk], &there.0));
+    // Not every disk can leave them out: FAT, exFAT and NTFS.
+    let kind = rustix::fs::statfs(&there.0).unwrap().f_type as u32;
+    let leaves_out = ![0x4d44, 0x2011_bab0, 0x7366_746e].contains(&kind);
+    let mut last = Progress::default();
+    let mut talk = Answers {
+        clash: OnClash::KeepBoth,
+        on: |now: &Progress| last = now.clone(),
+    };
+    let from = [disk];
+    whole(porcelain_files_engine::copy(
+        &from,
+        &there.0,
+        &Control::new(),
+        &mut talk,
+    ));
     assert_eq!(there.look(), before);
-    // Not every disk can leave them out.
-    let probe = File::create(there.path("probe")).unwrap();
-    probe.set_len(8 << 20).unwrap();
-    if probe.metadata().unwrap().blocks() == 0 {
+    assert_eq!((last.bytes, last.all_bytes), (64 << 20, 64 << 20));
+    // Only what is really written counts for the time it takes.
+    let near = |bytes: u64| {
+        if leaves_out {
+            bytes < 8 << 20
+        } else {
+            bytes == 64 << 20
+        }
+    };
+    assert!(
+        near(last.written()) && last.to_write() < 8 << 20,
+        "{last:?}"
+    );
+    if leaves_out {
         let blocks = fs::metadata(there.path("machine.img")).unwrap().blocks();
         assert!(blocks * 512 < 8 << 20, "{blocks} blocks");
     }
@@ -682,6 +706,14 @@ fn very_deep_folders() {
         assert_eq!(path.exists(), !works);
         if !works {
             assert!(matches!(one_problem(&report), Fault::TooDeep));
+        }
+        // From the inside: all at once takes an open file for each, which the other tests need.
+        let top = if works { &to.0 } else { &here.0 };
+        let mut path = top.join(path.strip_prefix(&here.0).unwrap());
+        fs::remove_file(path.join("f")).unwrap();
+        while path != *top {
+            fs::remove_dir(&path).unwrap();
+            path.pop();
         }
     }
 }

@@ -79,10 +79,25 @@ pub struct Progress {
     pub phase: Phase,
     pub bytes: u64,
     pub all_bytes: u64,
+    /// How many of `bytes` were empty stretches, which aren't written.
+    pub empty: u64,
+    pub all_empty: u64,
     pub items: u64,
     pub all_items: u64,
     /// What it is at.
     pub at: PathBuf,
+}
+
+impl Progress {
+    pub fn written(&self) -> u64 {
+        self.bytes.saturating_sub(self.empty)
+    }
+
+    /// What is still to be written, as far as we know.
+    pub fn to_write(&self) -> u64 {
+        let all = self.all_bytes.saturating_sub(self.all_empty);
+        all.saturating_sub(self.written())
+    }
 }
 
 /// Something with that name is there already.
