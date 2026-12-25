@@ -99,11 +99,16 @@ impl Temp {
 
 impl Drop for Temp {
     fn drop(&mut self) {
-        let _ = std::process::Command::new("chmod")
-            .args(["-R", "u+rwx"])
-            .arg(&self.0)
-            .stderr(std::process::Stdio::null())
-            .status();
+        // Not with chmod: a program that starts has the files of all other tests for a moment.
+        fn open_up(folder: &Path) {
+            let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+            for one in fs::read_dir(folder).into_iter().flatten().flatten() {
+                if one.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    open_up(&one.path());
+                }
+            }
+        }
+        open_up(&self.0);
         let _ = fs::remove_dir_all(&self.0);
     }
 }

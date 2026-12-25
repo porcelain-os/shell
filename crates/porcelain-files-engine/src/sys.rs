@@ -108,13 +108,14 @@ impl Held {
         if ask(F_SETSIG, libc::SIGURG) != 0 {
             return Ok(Self(Some(file)));
         }
-        let mut tries = 0;
+        let mut wait = Duration::from_millis(5);
         while ask(libc::F_SETLEASE, libc::F_RDLCK) != 0 {
             match Errno::from_io_error(&io::Error::last_os_error()) {
-                // Many are done in a moment.
-                Some(Errno::AGAIN) if tries < 10 => {
-                    tries += 1;
-                    std::thread::sleep(Duration::from_millis(10));
+                // Many are done in a moment. A program that is just being started also has all our
+                // files for a blink, which takes longer when there is a lot to do.
+                Some(Errno::AGAIN) if wait < Duration::from_millis(500) => {
+                    std::thread::sleep(wait);
+                    wait *= 2;
                 }
                 Some(Errno::AGAIN) => return Err(Fault::InUse),
                 // Someone else's file, or a disk that can't tell.

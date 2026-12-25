@@ -458,6 +458,9 @@ impl<'a> Work<'a> {
                 });
             }
         }
+        if let Some(Fault::DiskGone | Fault::ReadOnly | Fault::NoSpace { .. }) = self.report.ended {
+            self.parts.may_come_back();
+        }
         for later in std::mem::take(&mut self.later) {
             match later {
                 Later::Remove { from, taken, step } => {

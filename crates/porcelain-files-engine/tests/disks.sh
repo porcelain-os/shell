@@ -9,6 +9,8 @@
 set -euo pipefail
 
 root=/tmp/porcelain-disks
+# All containers on a computer share these names.
+me=$$-$RANDOM
 user=${FILES_TEST_USER:-nobody}
 uid=$(id -u "$user") gid=$(id -g "$user")
 kinds=("$@")
@@ -19,7 +21,7 @@ clean() {
   trap - EXIT
   pkill -P $$ || true
   mount | grep -o "$root/[^ ]*" | sort -r | xargs -r -n1 umount -l || true
-  dmsetup ls | grep -o "^porcelain-[a-z0-9]*-$$" | xargs -r -n1 dmsetup --noudevsync remove -f || true
+  dmsetup ls | grep -o "^porcelain-[a-z0-9]*-$me" | xargs -r -n1 dmsetup --noudevsync remove -f || true
   losetup -nO NAME,BACK-FILE | grep -E "/(breaks|disk|small)\.img" | cut -d' ' -f1 |
     xargs -r -n1 losetup -d || true
   umount -l "$root" || true
@@ -110,7 +112,7 @@ one_kind() { # kind
   fi
 
   # A disk with a switch.
-  local name=porcelain-$kind-$$ loop sectors
+  local name=porcelain-$kind-$me loop sectors
   make "$kind" 400 "$at/breaks.img"
   loop=$(losetup -f --show "$at/breaks.img")
   sectors=$(blockdev --getsz "$loop")
@@ -168,7 +170,7 @@ for kind in "${kinds[@]}"; do
   else
     failed=1
     echo "$kind: FAILED"
-    grep -vE '^test .* ok$|^$' "$root/$kind/log" | cut -c1-500 | head -14
+    grep -vE '^test .* (ok|ignored)$|^test result: ok|^running|^$' "$root/$kind/log" | cut -c1-500 | head -30
   fi
 done
 exit $failed

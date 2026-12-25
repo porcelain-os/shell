@@ -197,6 +197,10 @@ fn a_disk_that_breaks_off() {
         let mut talk = Answers {
             clash: OnClash::KeepBoth,
             on: |now: &Progress| {
+                // The disk has the unfinished piece, but not yet that it got its name.
+                if at_end && now.phase == Phase::Working {
+                    rustix::fs::syncfs(fs::File::open(&into).unwrap()).unwrap();
+                }
                 let now = if at_end {
                     now.phase == Phase::Finishing
                 } else {

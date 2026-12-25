@@ -27,7 +27,7 @@ pub struct Parts {
     folders: Vec<PathBuf>,
     /// Locked for as long as we are here.
     note: Option<(File, PathBuf)>,
-    /// A piece couldn't be removed: the note stays for the next time.
+    /// There may still be pieces: the note stays for the next time.
     stuck: bool,
 }
 
@@ -86,6 +86,12 @@ impl Parts {
         let folder = fs::canonicalize(folder)?;
         file.write_all(&[folder.as_os_str().as_bytes(), b"\0"].concat())?;
         file.sync_data()
+    }
+
+    /// The disk may not know what we did last: when it's back, so may be pieces that were removed or
+    /// got their name.
+    pub fn may_come_back(&mut self) {
+        self.stuck = true;
     }
 
     /// Removes a piece that won't be finished.
