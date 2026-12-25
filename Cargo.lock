@@ -3648,6 +3648,7 @@ name = "porcelain-kit"
 version = "0.13.0"
 dependencies = [
  "kurbo 0.13.2",
+ "parley",
  "porcelain-theme",
  "roxmltree 0.21.3",
  "slint",

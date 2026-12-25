@@ -12,6 +12,7 @@ pub mod art;
 pub mod glass;
 pub mod keyboard;
 pub mod liquid;
+pub mod names;
 pub mod text;
 
 /// Gives a window everything the kit draws. Call it once, right after creating the window. The
@@ -50,6 +51,8 @@ macro_rules! connect {
         art.on_weekday(|year, month, day| $crate::text::weekday(year, month, day));
         art.on_days_in(|year, month| $crate::text::days_in(year, month));
         art.on_clock(|seconds| $crate::text::clock(seconds));
+        $crate::names::ready();
+        art.on_fit_name(|name, size, room, lines| $crate::names::fit(&name, size, room, lines));
         art.on_carry(|| $crate::slint::SharedString::from("files").into());
 
         // Menus are glass over the window's own content: it is looked at when one opens.

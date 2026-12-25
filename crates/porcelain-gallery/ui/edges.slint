@@ -1,7 +1,7 @@
 // Only for tests (headless.rs). First, the edges of slabs at all kinds of places between pixels.
 import {
     PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow, Info, Tips,
-    File, FileList, FileColumns, Shelf, Choice, Picks, PathBar, Carried, Divider, Theme, Preview, TreeItem,
+    File, FileList, FileColumns, Shelf, Choice, Picks, PathBar, Carried, Divider, Theme, Preview, TreeItem, Art, Tokens,
     Field, Words, Popover, Menus, Dialogs, Dates, Day,
     Slab, IconButton, Button, Tile, Bud, Files, Tree } from "@porcelain";
 
@@ -164,6 +164,25 @@ export component Known inherits PorcelainWindow {
 }
 
 // Files in a list and in columns, and everything they can be dropped on. `say` tells what happened.
+// Very many files as icons.
+export component IconShelf inherits PorcelainWindow {
+    in property <[File]> files;
+    in-out property <length> at <=> shelf.at;
+    shelf := Files { files: root.files; }
+}
+
+// A name as `Files` fits it, and how wide Slint draws it.
+export component Named inherits PorcelainWindow {
+    in property <string> name;
+    in property <length> room;
+    in property <int> lines;
+    in property <length> size;
+    out property <string> fitted: Art.fit-name(root.name, root.size, root.room, root.lines);
+    out property <length> drawn: words.preferred-width;
+    out property <bool> flat: words.preferred-height <= Tokens.file-name-height;
+    words := Words { x: 0px; y: 0px; text: root.fitted; font-size: root.size; overflow: clip; }
+}
+
 // A sidebar with sticks that can be let go.
 export component Sticks inherits PorcelainWindow {
     in property <[Choice]> places;

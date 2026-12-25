@@ -40,6 +40,25 @@ component FactPlace inherits HorizontalLayout {
     padding-left: root.index > 0 && root.columns[root.index - 1].end && !root.columns[root.index].end ? Tokens.space-medium + Tokens.space-tight : 0px;
 }
 
+// A file's name. If it is too long, the middle is cut out, so its ending can always be read. With
+// two `lines` it goes on in the second one first.
+component FileName inherits Rectangle {
+    in property <string> name;
+    in property <int> lines: 1;
+    in property <bool> lit;
+    words := Words {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        text: Art.fit-name(root.name, self.font-size, self.width, root.lines);
+        lit: root.lit;
+        font-size: root.lines > 1 ? Tokens.font-small : Tokens.font-interface;
+        horizontal-alignment: root.lines > 1 ? center : left;
+        vertical-alignment: root.lines > 1 ? top : center;
+    }
+}
+
 // Files as pictures or as a list. The app keeps the list and which are chosen: it answers
 // `clicked` and `boxed` (a box was drawn around some). Dragged ones are its chosen ones, in the
 // list that said `grabbed` last. `takes` is asked where they may go, and `dropped` says where they
@@ -337,15 +356,14 @@ export component Files inherits LongList {
                         image-fit: cover;
                     }
                 }
-                Small {
+                FileName {
                     x: Tokens.space-small;
                     y: Tokens.space-medium + Tokens.file-picture + Tokens.space-snug;
                     width: parent.width - 2 * Tokens.space-small;
-                    height: Tokens.control-text-height;
-                    text: touch.file.name;
-                    quiet: false;
+                    height: Tokens.file-name-height;
+                    name: touch.file.name;
+                    lines: 2;
                     lit: touch.has-hover;
-                    horizontal-alignment: center;
                 }
             }
             if root.as-list: HorizontalLayout {
@@ -357,8 +375,8 @@ export component Files inherits LongList {
                     lit: touch.has-hover;
                     pressed: touch.pressed;
                 }
-                Words {
-                    text: touch.file.name;
+                FileName {
+                    name: touch.file.name;
                     lit: touch.has-hover;
                     horizontal-stretch: 1;
                 }
