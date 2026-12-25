@@ -22,6 +22,9 @@ const BLOCK: &str = volumes::BLOCK;
 pub const JOB: &str = "org.freedesktop.UDisks2.Job";
 const ENCRYPTED: &str = "org.freedesktop.UDisks2.Encrypted";
 
+/// How long a disk that was pulled out may still be listed after its first error.
+const GOES: Duration = Duration::from_secs(2); // not a design value
+
 /// How often it looks how far something is.
 const LOOK: Duration = Duration::from_millis(250); // not a design value
 /// What was just changed shows up a moment later.
@@ -311,12 +314,20 @@ impl Disks {
             trouble,
             Trouble::Other(_) | Trouble::Broken | Trouble::Unknown
         ) {
-            // A disk that was pulled out has many ways to say so.
-            let here = self
-                .disks()
-                .is_ok_and(|all| all.iter().any(|one| one.is_still(disk)));
-            if !here {
-                return Err(Trouble::Gone);
+            // A disk that was pulled out has many ways to say so, and the error can come a moment
+            // before the system knows that it's gone.
+            let start = Instant::now();
+            loop {
+                let here = self
+                    .disks()
+                    .is_ok_and(|all| all.iter().any(|one| one.is_still(disk)));
+                if !here {
+                    return Err(Trouble::Gone);
+                }
+                if start.elapsed() > GOES {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50)); // not a design value
             }
         }
         Err(trouble)
