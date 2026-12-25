@@ -1329,6 +1329,8 @@ pub mod line {
 pub mod list {
     /// Rows in lists and menus.
     pub const ROW_HEIGHT: f64 = 33.0;
+    /// A row in a list of files when "Compact" is on.
+    pub const ROW_COMPACT: f64 = 27.0;
     /// Between a name and the words under it.
     pub const UNDER_GAP: f64 = 3.0;
     /// A count at the end of a row.
@@ -1485,6 +1487,12 @@ pub mod file {
     /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
     /// when it only needs one, so all rows line up.
     pub const PHOTO: f64 = 66.0;
+    /// "Icon size" changes the picture in the grid, from the first to the second in steps of `space.small`. The
+    /// usual is `picture`.
+    pub const ICON_SMALLEST: f64 = 24.0;
+    /// "Icon size" changes the picture in the grid, from the first to the second in steps of `space.small`. The
+    /// usual is `picture`.
+    pub const ICON_LARGEST: f64 = 96.0;
     /// The small picture of a photo in the grid.
     pub const THUMB_WIDTH: f64 = 54.0;
     /// The small picture of a photo in the grid.

@@ -4,7 +4,7 @@
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use common::Desk;
@@ -132,5 +132,44 @@ fn pictures() {
             screen.wait(400);
             screen.save(&name("empty"));
         }
+        view_options(&desk, &norway, dark, &name);
     }
+}
+
+/// The panel, icons of all sizes, and the path as something to type.
+fn view_options(desk: &Desk, folder: &Path, dark: bool, name: &dyn Fn(&str) -> PathBuf) {
+    let mut screen = desk.open_sized(folder, 1.25);
+    screen.ui().global::<ui::Theme>().set_dark(dark);
+    let mut look = |view: i32, size: Option<f32>, compact: bool, panel: bool, what: &str| {
+        screen.ui().invoke_viewed(view);
+        if let Some(size) = size {
+            screen.ui().invoke_sized(size);
+        }
+        screen.ui().set_compact(compact);
+        screen.wait(600);
+        if panel {
+            screen.ui().invoke_show_options();
+            screen.wait(500);
+        }
+        screen.save(&name(what));
+        if panel {
+            screen.key(Key::Escape);
+            screen.wait(400);
+        }
+    };
+    look(0, None, false, true, "options-icons");
+    look(0, Some(0.), false, false, "size-smallest");
+    look(0, Some(0.5), false, false, "size-half");
+    look(0, Some(1.), false, false, "size-largest");
+    look(0, Some(12. / 72.), true, false, "compact-icons");
+    look(1, None, true, true, "options-list");
+    look(2, None, true, false, "compact-columns");
+    screen.ui().set_compact(false);
+    screen.ctrl('l');
+    screen.wait(400);
+    screen.save(&name("path"));
+    screen.write("/no/such");
+    screen.key(Key::Return);
+    screen.wait(400);
+    screen.save(&name("path-wrong"));
 }

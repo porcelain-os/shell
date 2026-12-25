@@ -30,7 +30,7 @@ mod work;
 
 pub use fault::Fault;
 pub use follow::{Follow, News, follow};
-pub use gone::{delete_all, finish, leftovers};
+pub use gone::{delete, delete_all, finish, leftovers};
 pub use job::{Clash, Control, OnClash, OnProblem, Phase, Problem, Progress, Quiet, Report, Talk};
 pub use list::{By, Entry, Kind, Order, list, sort};
 pub use name::check as check_name;

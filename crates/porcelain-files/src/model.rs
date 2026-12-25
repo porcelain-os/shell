@@ -10,6 +10,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use porcelain_files_engine::Entry;
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel};
 
 use crate::looks::Looks;
@@ -126,6 +127,11 @@ impl Rows {
         }
     }
 
+    /// They are shown in another way.
+    pub fn look_again(&self) {
+        self.notify.reset();
+    }
+
     /// Where something is.
     pub fn path(&self, row: usize) -> Option<PathBuf> {
         let shown = self.shown.borrow();
@@ -239,6 +245,14 @@ impl Rows {
         })
     }
 
+    /// Its name as it is shown.
+    pub fn name<'a>(&self, entry: &'a Entry) -> &'a OsStr {
+        match self.looks.endings.get() {
+            true => &entry.name,
+            false => words::without_ending(&entry.name, entry.kind),
+        }
+    }
+
     pub fn count(&self, key: &OsStr) -> Option<u64> {
         let known = self.counts.borrow().get(key).copied();
         let (count, still) = known.unwrap_or_default();
@@ -284,7 +298,7 @@ impl Model for Rows {
         Some(ui::File {
             has_picture: picture.is_some(),
             picture: picture.unwrap_or_default(),
-            name: entry.name.to_string_lossy().as_ref().into(),
+            name: self.name(entry).to_string_lossy().as_ref().into(),
             icon: icon.into(),
             folder,
             note: size.into(),
@@ -304,7 +318,7 @@ impl Model for Rows {
 
 #[cfg(test)]
 mod tests {
-    use porcelain_files_engine::{Entry, Kind};
+    use porcelain_files_engine::Kind;
 
     use super::*;
 

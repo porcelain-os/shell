@@ -1,6 +1,7 @@
 //! Sticks, cards and other disks that come and go: what they are called, and what is said about
 //! those that don't open or can't be let go.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -15,6 +16,8 @@ pub trait Keeper: Send + Sync {
     fn eject(&self, volume: &Volume) -> Result<(), Trouble>;
     /// The Disks window, with this one shown, or with the question whether to format it.
     fn show_disks(&self, device: Option<&str>, format: bool);
+    /// A new window of Files, with this folder or the usual one.
+    fn show_folder(&self, folder: Option<&Path>);
 }
 
 /// UDisks2. Each of these can take long, and has a connection of its own.
@@ -30,17 +33,22 @@ impl Keeper for System {
     }
 
     fn show_disks(&self, device: Option<&str>, format: bool) {
-        // A program of its own: closing Files doesn't stop what it does.
-        let me = std::env::current_exe().unwrap_or_else(|_| "porcelain-files".into());
-        let mut disks = Command::new(me);
-        disks
-            .arg("--disks")
-            .args(device)
-            .args(format.then_some("--format"));
-        match disks.stdin(Stdio::null()).spawn() {
-            Ok(mut disks) => drop(thread::spawn(move || disks.wait())),
-            Err(err) => log::warn!("no Disks window: {err}"),
-        }
+        let format = format.then_some("--format");
+        start(["--disks"].into_iter().chain(device).chain(format));
+    }
+
+    fn show_folder(&self, folder: Option<&Path>) {
+        start(folder);
+    }
+}
+
+/// Another window, as a program of its own: closing this one doesn't stop what it does.
+fn start(args: impl IntoIterator<Item = impl AsRef<OsStr>>) {
+    let me = std::env::current_exe().unwrap_or_else(|_| "porcelain-files".into());
+    let mut window = Command::new(me);
+    match window.args(args).stdin(Stdio::null()).spawn() {
+        Ok(mut window) => drop(thread::spawn(move || window.wait())),
+        Err(err) => log::warn!("no new window: {err}"),
     }
 }
 

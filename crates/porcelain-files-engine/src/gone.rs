@@ -24,8 +24,8 @@ use rustix::io::Errno;
 
 use crate::job::Teller;
 use crate::list::askers;
-use crate::trash::{INFO, Trashed, bins};
-use crate::{Control, Fault, Phase, Problem, Report, Talk, name, sys};
+use crate::trash::{self, INFO, Trashed, bins};
+use crate::{Control, Fault, Phase, Problem, Report, Step, Talk, name, sys};
 
 /// Everything in these is to be deleted.
 const GONE: &str = ".porcelain-gone-";
@@ -83,6 +83,60 @@ pub fn delete_all(trashed: &[Trashed], control: &Control, talk: &mut dyn Talk) -
                 Err(fault) => report.problems.push(problem(one, fault)),
                 Ok(()) => {}
             }
+        }
+    }
+    report
+}
+
+/// Deletes these for good from where they are, by way of the trash: what is cut off by a power cut
+/// is found there. Where there is no trash it is right there. If it is stopped, or something can't
+/// be deleted, what is still there goes back to its place.
+pub fn delete(paths: &[PathBuf], control: &Control, talk: &mut dyn Talk) -> Report {
+    let moved = trash::trash_all(paths, control, talk);
+    let steps = moved.done.steps.into_iter();
+    let trashed: Vec<Trashed> = steps
+        .filter_map(|step| match step {
+            Step::Trashed(one) => Some(one),
+            _ => None,
+        })
+        .collect();
+    let (no_trash, mut problems): (Vec<_>, Vec<_>) = moved
+        .problems
+        .into_iter()
+        .partition(|problem| matches!(problem.fault, Fault::NoTrash));
+    let mut report = Report {
+        ended: moved.ended,
+        ..Default::default()
+    };
+    if report.ended.is_none() {
+        report = delete_all(&trashed, control, talk);
+    }
+    for one in &trashed {
+        let is_left = |path: &Path| fs::symlink_metadata(path).is_ok();
+        if is_left(&one.item)
+            && is_left(&one.info)
+            && let Err(fault) = trash::restore(one)
+        {
+            report.problems.push(problem(one, fault));
+        }
+    }
+    problems.append(&mut report.problems);
+    report.problems = problems;
+    let mut teller = Teller::new(control, talk);
+    teller.phase(Phase::Working);
+    for Problem { path, .. } in no_trash {
+        if report.ended.is_some() {
+            break;
+        }
+        let gone = teller
+            .check()
+            .and_then(|()| sys::remove_with(&path, &mut || teller.did_one()));
+        match gone {
+            Err(fault @ (Fault::Stopped | Fault::DiskGone | Fault::ReadOnly)) => {
+                report.ended = Some(fault);
+            }
+            Err(fault) => report.problems.push(Problem { path, fault }),
+            Ok(()) => {}
         }
     }
     report

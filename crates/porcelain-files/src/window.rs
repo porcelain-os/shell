@@ -20,7 +20,7 @@ use porcelain_files_engine::{
     self as engine, Clash, Control, Done, Fault, History, OnClash, Order, Report, Step, Talk,
     Trashed,
 };
-use porcelain_theme::file;
+use porcelain_theme::{file, space};
 use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,12 @@ struct Likes {
     down: bool,
     hidden: bool,
     preview: bool,
+    /// Names show their endings, like ".jpg".
+    endings: bool,
+    folders_first: bool,
+    compact: bool,
+    /// How large the icons are.
+    picture: i32,
 }
 
 impl Default for Likes {
@@ -71,6 +77,10 @@ impl Default for Likes {
             down: false,
             hidden: false,
             preview: true,
+            endings: true,
+            folders_first: true,
+            compact: false,
+            picture: file::PICTURE as i32,
         }
     }
 }
@@ -90,6 +100,9 @@ impl Likes {
         Self {
             view: likes.view.clamp(0, COLUMNS),
             sort_by: likes.sort_by.clamp(0, 3),
+            picture: likes
+                .picture
+                .clamp(file::ICON_SMALLEST as i32, file::ICON_LARGEST as i32),
             ..likes
         }
     }
@@ -111,6 +124,7 @@ impl Likes {
         Order {
             by: pane::by(self.sort_by),
             down: self.down,
+            folders_first: self.folders_first,
         }
     }
 }
@@ -136,6 +150,7 @@ enum Act {
     Rename,
     Trash,
     NewFolder,
+    NewWindow,
     Hidden,
     Undo,
     Redo,
@@ -164,7 +179,10 @@ impl Act {
             "rename" => Act::Rename,
             "trash" => Act::Trash,
             "new-folder" => Act::NewFolder,
+            "new-window" => Act::NewWindow,
             "hidden" => Act::Hidden,
+            "open" => Act::Open,
+            "delete" => Act::Delete,
             "undo" => Act::Undo,
             "redo" => Act::Redo,
             "up" => Act::Up,
@@ -367,6 +385,13 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
     let likes = app.state.borrow().likes;
     window.set_view(likes.view);
     window.set_preview(likes.preview);
+    window.set_hidden(likes.hidden);
+    window.set_endings(likes.endings);
+    window.set_folders_first(likes.folders_first);
+    window.set_compact(likes.compact);
+    window.set_picture(part(likes.picture.into()));
+    app.looks.endings.set(likes.endings);
+    app.looks.picture.set(likes.picture.into());
     app.looks.on.set(likes.view == 0);
     window.set_sort_by(likes.sort_by);
     window.set_down(likes.down);
@@ -504,14 +529,30 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         });
     });
     on!(on_sorted, |app, column, down| {
-        let mut state = app.state.borrow_mut();
-        state.likes.sort_by = column;
-        state.likes.down = down;
-        state.likes.save();
-        for open in &state.open {
-            open.pane.sort(state.likes.order());
+        app.likes(|likes| (likes.sort_by, likes.down) = (column, down));
+        app.sort();
+    });
+    on!(on_liked, |app, what, on| {
+        match what.as_str() {
+            "hidden" => app.show_hidden(on),
+            "endings" => {
+                app.likes(|likes| likes.endings = on);
+                app.looks.endings.set(on);
+                app.look_again();
+                app.show_state();
+            }
+            "folders-first" => {
+                app.likes(|likes| likes.folders_first = on);
+                app.sort();
+            }
+            "compact" => app.likes(|likes| likes.compact = on),
+            other => log::warn!("nobody knows \"{other}\""),
         }
     });
+    on!(on_sized, |app, part| app.size(
+        file::ICON_SMALLEST + f64::from(part) * (file::ICON_LARGEST - file::ICON_SMALLEST)
+    ));
+    on!(on_path_typed, |app, text| app.go_to(&text));
     on!(on_clicked, |app, c, i, more, range| {
         app.clicked(c as usize, i as usize, more, range)
     });
@@ -672,6 +713,47 @@ impl App {
         }
     }
 
+    fn likes(&self, change: impl FnOnce(&mut Likes)) {
+        let mut state = self.state.borrow_mut();
+        let last = state.likes;
+        change(&mut state.likes);
+        if state.likes != last {
+            state.likes.save();
+        }
+    }
+
+    fn sort(&self) {
+        let state = self.state.borrow();
+        for open in &state.open {
+            open.pane.sort(state.likes.order());
+        }
+    }
+
+    fn show_hidden(&self, on: bool) {
+        self.window().set_hidden(on);
+        self.likes(|likes| likes.hidden = on);
+        for open in &self.state.borrow().open {
+            open.pane.show_hidden(on);
+        }
+    }
+
+    /// How large the icons are.
+    fn size(&self, picture: f64) {
+        let picture = (picture / space::SMALL).round() * space::SMALL;
+        let picture = picture.clamp(file::ICON_SMALLEST, file::ICON_LARGEST);
+        self.window().set_picture(part(picture));
+        self.likes(|likes| likes.picture = picture.round() as i32);
+        self.looks.picture.set(picture);
+        self.look_again();
+    }
+
+    fn look_again(&self) {
+        let state = self.state.borrow();
+        let all: Vec<_> = state.open.iter().map(|open| open.rows.clone()).collect();
+        drop(state);
+        all.iter().for_each(|rows| rows.look_again());
+    }
+
     /// The folder that is open: new things go there.
     fn here(&self) -> Option<Place> {
         let state = self.state.borrow();
@@ -701,6 +783,36 @@ impl App {
         };
         self.remember(here);
         self.open_at(place, from);
+    }
+
+    /// Where someone typed to go; says whether there is such a place.
+    fn go_to(&self, text: &str) -> bool {
+        let text = text.trim();
+        let path = match text.strip_prefix('~') {
+            Some("") => places::home(),
+            Some(rest) if rest.starts_with('/') => places::home().join(&rest[1..]),
+            _ => {
+                let here = self.here();
+                let here = here.as_ref().and_then(Place::folder);
+                here.unwrap_or(Path::new("/")).join(text)
+            }
+        };
+        let Some(path) = fs::canonicalize(path).ok().filter(|_| !text.is_empty()) else {
+            return false;
+        };
+        match (path.is_dir(), path.parent(), self.here()) {
+            (true, ..) => self.go(Place::Folder(path)),
+            // A file: the folder it is in, with it chosen.
+            (false, Some(folder), Some(here)) => {
+                let folder = Place::Folder(folder.to_path_buf());
+                if here != folder {
+                    self.remember(here);
+                }
+                self.open_at(folder, path.file_name().map(OsStr::to_owned));
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn remember(&self, here: Place) {
@@ -859,6 +971,8 @@ impl App {
         window.set_path(ModelRc::new(VecModel::from(names)));
         window.set_place(places::around(&state.spots, &here).map_or(-1, |i| i as i32));
         window.set_trash(here == Place::Trash);
+        let folder = here.folder().unwrap_or(Path::new(""));
+        window.set_folder(folder.to_string_lossy().as_ref().into());
         window.set_can_back(!state.back.is_empty());
         window.set_can_forward(!state.forward.is_empty());
     }
@@ -1260,7 +1374,7 @@ impl App {
                     facts.push(("Pixels", None));
                 }
                 facts.push((day, Some(words::day(one.modified))));
-                let name = one.name.to_string_lossy().into_owned();
+                let name = rows.name(one).to_string_lossy().into_owned();
                 (icon, name, kind, facts, "Open")
             }
             many => {
@@ -1493,6 +1607,7 @@ impl App {
         let window = self.window();
         if window.get_view() == COLUMNS {
             self.clicked(column, row, false, false);
+            window.invoke_go_on_from(row as i32);
         } else {
             window.set_current(row as i32);
             window.invoke_enter();
@@ -1625,7 +1740,12 @@ impl App {
             items.push(line());
             items.push(item(Act::Trash, "Move to Trash", "trash-2", "Delete"));
         } else {
-            items.push(item(Act::NewFolder, "New folder", "folder-plus", "Ctrl N"));
+            items.push(item(
+                Act::NewFolder,
+                "New folder",
+                "folder-plus",
+                "Ctrl Shift N",
+            ));
             if self.state.borrow().held.is_some() {
                 items.push(item(Act::Paste, "Paste", "clipboard", "Ctrl V"));
             }
@@ -1675,13 +1795,13 @@ impl App {
             Act::Trash if trash => self.act(Act::Delete),
             Act::Trash if !chosen.is_empty() => self.trash(chosen),
             Act::NewFolder => self.ask_folder("New folder".into(), ""),
+            Act::NewWindow => {
+                let keeper = self.state.borrow().keeper.clone();
+                keeper.show_folder(self.here().as_ref().and_then(Place::folder));
+            }
             Act::Hidden => {
-                let mut state = self.state.borrow_mut();
-                state.likes.hidden = !state.likes.hidden;
-                state.likes.save();
-                for open in &state.open {
-                    open.pane.show_hidden(state.likes.hidden);
-                }
+                let on = self.state.borrow().likes.hidden;
+                self.show_hidden(!on);
             }
             Act::Undo | Act::Redo => self.undo(act == Act::Redo),
             Act::Up => {
@@ -1707,6 +1827,7 @@ impl App {
                     self.put_back(trashed);
                 }
             }
+            Act::Delete if !trash => self.ask_delete_here(chosen),
             Act::Delete => {
                 let trashed = self.chosen_trashed();
                 if !trashed.is_empty() {
@@ -1868,19 +1989,36 @@ impl App {
     }
 
     fn ask_delete(self: &Rc<Self>, trashed: Arc<Vec<Trashed>>, all: bool) {
+        let title = match &trashed[..] {
+            _ if all => "Empty the Trash?".into(),
+            [one] => delete_title(one.from.as_deref().unwrap_or(&one.item), 1),
+            [first, ..] => delete_title(&first.item, trashed.len()),
+            [] => return,
+        };
+        self.ask_gone(title, move |app| {
+            let touches = work::folders(trashed.iter().map(|one| &*one.item));
+            app.work(Deed::Delete, None, Some(touches), move |control, talk| {
+                engine::delete_all(&trashed, control, talk)
+            });
+        });
+    }
+
+    /// Without the Trash.
+    fn ask_delete_here(self: &Rc<Self>, paths: Vec<PathBuf>) {
+        let Some(first) = paths.first() else { return };
+        self.ask_gone(delete_title(first, paths.len()), move |app| {
+            let touches = work::folders(paths.iter().map(PathBuf::as_path));
+            app.work(Deed::Delete, None, Some(touches), move |control, talk| {
+                engine::delete(&paths, control, talk)
+            });
+        });
+    }
+
+    fn ask_gone(self: &Rc<Self>, title: String, delete: impl FnOnce(&Rc<App>) + 'static) {
         // Asking once is enough.
         if self.state.borrow().asking.is_some() {
             return;
         }
-        let title = match &trashed[..] {
-            _ if all => "Empty the Trash?".into(),
-            [one] => {
-                let name = one.from.as_deref().unwrap_or(&one.item).file_name();
-                let name = name.unwrap_or_default().to_string_lossy();
-                format!("Delete “{name}” for good?")
-            }
-            many => format!("Delete {} for good?", words::items(many.len() as u64)),
-        };
         let mut question = question(
             title,
             "This can't be undone.".into(),
@@ -1893,10 +2031,7 @@ impl App {
             words: String::new(),
             then: Box::new(move |app, button, _| {
                 if button == 1 {
-                    let touches = work::folders(trashed.iter().map(|one| &*one.item));
-                    app.work(Deed::Delete, None, Some(touches), move |control, talk| {
-                        engine::delete_all(&trashed, control, talk)
-                    });
+                    delete(app);
                 }
             }),
         });
@@ -2291,6 +2426,19 @@ fn line() -> (Option<Act>, ui::MenuItem) {
         ..Default::default()
     };
     (None, item)
+}
+
+/// Where an icon of this size is between the smallest, 0, and the largest, 1.
+fn part(picture: f64) -> f32 {
+    ((picture - file::ICON_SMALLEST) / (file::ICON_LARGEST - file::ICON_SMALLEST)) as f32
+}
+
+fn delete_title(first: &Path, count: usize) -> String {
+    let name = first.file_name().unwrap_or_default().to_string_lossy();
+    match count {
+        1 => format!("Delete “{name}” for good?"),
+        _ => format!("Delete {} for good?", words::items(count as u64)),
+    }
 }
 
 /// The last button is the main one.

@@ -355,6 +355,23 @@ impl<W: Open> Screen<W> {
         self.release(to.0, to.1, PointerEventButton::Left);
     }
 
+    /// The mouse wheel: 60 is one notch up.
+    pub fn wheel(&mut self, (x, y): (f32, f32), by: f32) {
+        self.window.dispatch_event(WindowEvent::PointerScrolled {
+            position: Self::at(x, y),
+            delta_x: 0.,
+            delta_y: by,
+        });
+        self.turn();
+    }
+
+    /// One key while others are held.
+    pub fn with(&mut self, held: &[Key], key: Key) {
+        held.iter().for_each(|key| self.hold(*key));
+        self.key(key);
+        held.iter().rev().for_each(|key| self.let_go(*key));
+    }
+
     pub fn hold(&mut self, key: Key) {
         let text = SharedString::from(key);
         self.window.dispatch_event(WindowEvent::KeyPressed { text });

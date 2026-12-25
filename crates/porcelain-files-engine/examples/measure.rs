@@ -136,7 +136,11 @@ fn all(folder: &str, check: bool) {
     most("ms to the first names", first, 10.0);
     most("ms to list", all, 150.0);
     for by in [By::Name, By::Size, By::Modified, By::Kind] {
-        let order = Order { by, down: false };
+        let order = Order {
+            by,
+            down: false,
+            folders_first: true,
+        };
         let took = time(9, || drop(sort(&entries, order)));
         println!("sort by {by:?}: {took:.0} ms");
         most("ms to sort", took, 250.0);

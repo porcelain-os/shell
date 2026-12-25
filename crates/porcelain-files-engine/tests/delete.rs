@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use common::*;
 use porcelain_files_engine::{
-    Control, Phase, Progress, Quiet, Report, Trashed, delete_all, finish, leftovers, restore_all,
-    trash, trash_all, trashed,
+    Control, Fault, Phase, Progress, Quiet, Report, Trashed, delete as delete_here, delete_all,
+    finish, leftovers, restore_all, trash, trash_all, trashed,
 };
 
 /// One test after the other.
@@ -470,5 +470,80 @@ fn many_there_and_back() {
         assert!(back.done.is_nothing());
         assert_eq!(temp.look(), before);
         thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Without the trash in between: all of it goes, and nothing else.
+#[test]
+fn from_where_they_are() {
+    let _turn = alone();
+    for temp in places() {
+        let kept = temp.file("Kept/inside.txt", "kept");
+        let paths = [
+            temp.file("a.txt", "a"),
+            temp.file("Box/Deep/b.txt", "b")
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .to_path_buf(),
+            temp.0.join("link"),
+        ];
+        std::os::unix::fs::symlink(kept.parent().unwrap(), &paths[2]).unwrap();
+        // One that was thrown away before stays in the trash.
+        trash(&temp.file("a.txt", "older")).unwrap();
+        temp.file("a.txt", "a");
+        let report = delete_here(&paths, &Control::new(), &mut Quiet);
+        whole(report);
+        assert!(paths.iter().all(|path| fs::symlink_metadata(path).is_err()));
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "kept");
+        let left = from(&temp);
+        assert_eq!(left.len(), 1);
+        assert_eq!(fs::read_to_string(&left[0].item).unwrap(), "older");
+        is_tidy(&bin_of(&left[0]));
+        // What is in the trash already can't go there: it is deleted where it is.
+        let report = delete_here(&[left[0].item.clone()], &Control::new(), &mut Quiet);
+        whole(report);
+        assert!(fs::symlink_metadata(&left[0].item).is_err());
+        fs::remove_dir_all(bin_of(&left[0]).join("info")).unwrap();
+    }
+}
+
+/// Stopped at any moment, each thing is gone or in its old place, and never in the trash.
+#[test]
+fn stopped_on_the_way() {
+    let _turn = alone();
+    for temp in places() {
+        let mut ended = false;
+        for looks in 0..200 {
+            let paths: Vec<PathBuf> = (0..6)
+                .map(|n| temp.file(&format!("Stop/{n}/x/{n}.txt"), n.to_string()))
+                .map(|file| file.parent().unwrap().parent().unwrap().to_path_buf())
+                .collect();
+            let report = delete_here(&paths, &Control::stops_after(looks), &mut Quiet);
+            assert!(report.problems.is_empty(), "{:?}", report.problems);
+            assert!(from(&temp).is_empty(), "after {looks} looks");
+            for (n, path) in paths.iter().enumerate() {
+                let file = path.join(format!("x/{n}.txt"));
+                if let Ok(content) = fs::read_to_string(file) {
+                    assert_eq!(content, n.to_string());
+                }
+            }
+            let there = paths.iter().filter(|path| path.exists()).count();
+            match report.ended {
+                Some(Fault::Stopped) if looks == 0 => assert_eq!(there, 6),
+                Some(Fault::Stopped) => {}
+                None => {
+                    assert_eq!(there, 0);
+                    ended = true;
+                }
+                other => panic!("{other:?}"),
+            }
+            let _ = fs::remove_dir_all(temp.0.join("Stop"));
+            if ended {
+                break;
+            }
+        }
+        assert!(ended, "it never got to the end");
     }
 }

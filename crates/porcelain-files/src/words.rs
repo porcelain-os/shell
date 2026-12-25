@@ -137,9 +137,39 @@ pub fn kind(name: &OsStr, kind: Kind) -> (&'static str, String) {
         Kind::Other => return ("file", "Special file".into()),
         Kind::File | Kind::FileLink => {}
     }
+    let ending = ending(name);
+    if let Some((icon, what)) = known(&ending) {
+        return (icon, what.into());
+    }
+    match ending.len() {
+        1..=5 => ("file", format!("{} file", ending.to_uppercase())),
+        _ => ("file", "File".into()),
+    }
+}
+
+fn ending(name: &OsStr) -> String {
     let ending = Path::new(name).extension().unwrap_or_default();
-    let ending = ending.to_string_lossy().to_lowercase();
-    let (icon, what) = match ending.as_str() {
+    ending.to_string_lossy().to_lowercase()
+}
+
+/// A name without its ending, if that only says again what the icon does. Something that isn't what
+/// its name still says keeps it, like `photo.jpg.sh`.
+pub fn without_ending(name: &OsStr, kind: Kind) -> &OsStr {
+    let stem = |name| Path::new(name).file_stem().unwrap_or(name);
+    if !matches!(kind, Kind::File | Kind::FileLink) || known(&ending(name)).is_none() {
+        return name;
+    }
+    let left = stem(name);
+    match ending(left).as_str() {
+        "tar" => stem(left),
+        inner if known(inner).is_some() => name,
+        _ => left,
+    }
+}
+
+/// The endings with an icon or words of their own.
+fn known(ending: &str) -> Option<(&'static str, &'static str)> {
+    Some(match ending {
         "jpg" | "jpeg" => ("image", "JPEG picture"),
         "png" => ("image", "PNG picture"),
         "gif" => ("image", "GIF picture"),
@@ -170,16 +200,35 @@ pub fn kind(name: &OsStr, kind: Kind) -> (&'static str, String) {
         "htm" | "html" => ("globe", "Web page"),
         "sh" => ("terminal", "Script"),
         "ttf" | "otf" | "woff" | "woff2" => ("type", "Font"),
-        "" => ("file", "File"),
-        long if long.len() > 5 => ("file", "File"),
-        other => return ("file", format!("{} file", other.to_uppercase())),
-    };
-    (icon, what.into())
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_without_endings() {
+        let all = [
+            ("cabin.jpg", "cabin"),
+            ("Cabin.JPG", "Cabin"),
+            ("photos.tar.gz", "photos"),
+            // Not an ending, or one nobody knows.
+            ("notes v1.2 draft", "notes v1.2 draft"),
+            ("porcelain.toml", "porcelain.toml"),
+            (".txt", ".txt"),
+            ("no ending", "no ending"),
+            // It would look like a picture.
+            ("photo.jpg.sh", "photo.jpg.sh"),
+            ("a.b.txt", "a.b"),
+        ];
+        for (name, shown) in all {
+            assert_eq!(without_ending(name.as_ref(), Kind::File), shown);
+        }
+        let folder = "summer.jpg".as_ref();
+        assert_eq!(without_ending(folder, Kind::Folder), folder);
+    }
 
     #[test]
     fn sizes() {

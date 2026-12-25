@@ -168,9 +168,15 @@ export component Picks inherits Rectangle {
                 root.go(1);
                 return accept;
             }
+            if event.text == Key.Menu || (event.text == Key.F10 && event.modifiers.shift) {
+                root.menus += 1;
+                return accept;
+            }
             return reject;
         }
     }
+    // The chosen row knows where it is.
+    private property <int> menus;
     VerticalLayout {
         alignment: start;
         spacing: Tokens.settings-sidebar-gap;
@@ -201,6 +207,12 @@ export component Picks inherits Rectangle {
                     self.noticed(event);
                     if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
                         root.menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+                private property <int> menus: root.menus;
+                changed menus => {
+                    if self.chosen {
+                        root.menu(i, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
                     }
                 }
                 changed chosen => {
