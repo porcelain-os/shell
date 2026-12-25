@@ -1,11 +1,12 @@
 //! Porcelain OS's own Terminal commands: one program, installed under each command's name.
 //!
-//! They say little: one line with the result, the state or what went wrong. No line explains
-//! what a command or a flag does.
+//! They say little: one line with the result, the state or what went wrong. What a command or a
+//! flag does is only in its help.
 
 mod about;
 mod brew;
 mod ereset;
+mod help;
 mod lockdown;
 mod open;
 mod packets;
@@ -19,6 +20,24 @@ mod update;
 use std::env;
 use std::path::Path;
 use std::process::ExitCode;
+
+use help::Help;
+
+type Run = fn(&[String]) -> anyhow::Result<ExitCode>;
+
+/// By name, as `help` lists them.
+const COMMANDS: [(Help, Run); 10] = [
+    (about::HELP, about::run),
+    (brew::HELP, brew::run),
+    (ereset::HELP, ereset::run),
+    (lockdown::HELP, lockdown::run),
+    (open::HELP, open::run),
+    (packets::HELP, packets::run),
+    (speed::HELP, speed::run),
+    (stimulant::HELP, stimulant::run),
+    (update::HELP_BACK, update::back),
+    (update::HELP, update::run),
+];
 
 fn main() -> ExitCode {
     // A closed pipe (`packets | head`) ends a command, as with every other one.
@@ -35,18 +54,11 @@ fn main() -> ExitCode {
         name = args.next().unwrap_or_default();
     }
     let args: Vec<String> = args.collect();
-    let result = match name.as_str() {
-        "about" => about::run(&args),
-        "brew" => brew::run(&args),
-        "ereset" => ereset::run(&args),
-        "lockdown" => lockdown::run(&args),
-        "open" => open::run(&args),
-        "packets" => packets::run(&args),
-        "speed" => speed::run(&args),
-        "stimulant" => stimulant::run(&args),
-        "unupdate" => update::back(&args),
-        "update" => update::run(&args),
-        _ => Err(anyhow::anyhow!("no such command")),
+    let command = COMMANDS.iter().find(|(help, _)| help.name == name);
+    let result = match command {
+        Some((_, run)) => run(&args),
+        None if name == "help" => help::run(&args),
+        None => Err(anyhow::anyhow!("no such command")),
     };
     match result {
         Ok(code) => code,

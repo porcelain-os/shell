@@ -6,6 +6,8 @@ use std::fs::File;
 use std::io::{self, BufRead as _, BufReader, IsTerminal as _, Write as _};
 use std::process::ExitCode;
 
+use crate::help::Help;
+
 /// How wide a progress bar is, in characters.
 const BAR: usize = 30; // not a design value
 
@@ -49,17 +51,18 @@ fn is_yes(answer: &str) -> bool {
     matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
-/// For `-h`, and for arguments that make no sense.
-pub fn usage(args: &[String], usage: &str) -> Option<ExitCode> {
+/// For `-h` and `--help`.
+pub fn usage(args: &[String], help: &Help) -> Option<ExitCode> {
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
-        println!("{usage}");
+        print!("{}", help.page());
         return Some(ExitCode::SUCCESS);
     }
     None
 }
 
-pub fn wrong(usage: &str) -> anyhow::Result<ExitCode> {
-    eprintln!("{usage}");
+/// For arguments that make no sense.
+pub fn wrong(help: &Help) -> anyhow::Result<ExitCode> {
+    eprintln!("usage: {}", help.usage);
     Ok(ExitCode::from(64))
 }
 

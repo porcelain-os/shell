@@ -115,7 +115,7 @@ ln -s ../porcelain-lockdown-restore.service %{buildroot}%{_unitdir}/sysinit.targ
 install -Dpm0644 data/systemd/bootc-fetch-apply-updates.conf %{buildroot}%{_unitdir}/bootc-fetch-apply-updates.service.d/20-porcelain-held.conf
 install -Dpm0644 data/tmpfiles/porcelain-shell.conf -t %{buildroot}%{_tmpfilesdir}
 install -Dpm0644 data/polkit/50-porcelain-commands.rules -t %{buildroot}%{_datadir}/polkit-1/rules.d
-install -Dpm0644 data/profile/porcelain-brew.sh -t %{buildroot}%{_sysconfdir}/profile.d
+install -Dpm0644 data/profile/porcelain-{brew,help}.sh -t %{buildroot}%{_sysconfdir}/profile.d
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
 install -Dpm0644 data/porcelain-{disks,files}.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-{disks,files}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
@@ -160,6 +160,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_tmpfilesdir}/porcelain-shell.conf
 %{_datadir}/polkit-1/rules.d/50-porcelain-commands.rules
 %config(noreplace) %{_sysconfdir}/profile.d/porcelain-brew.sh
+%config(noreplace) %{_sysconfdir}/profile.d/porcelain-help.sh
 %{_datadir}/porcelain-shell/
 %{_datadir}/applications/porcelain-disks.desktop
 %{_datadir}/applications/porcelain-files.desktop

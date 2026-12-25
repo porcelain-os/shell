@@ -8,13 +8,30 @@ use std::{env, io};
 
 use anyhow::{Context as _, bail};
 
+use crate::help::Help;
 use crate::{system, ui};
 
+pub const HELP: Help = Help {
+    name: "brew",
+    short: "Installs more programs, with Homebrew",
+    usage: "brew [command ...]",
+    more: "The first time, it installs Homebrew itself, 230 MB, and asks before. brew help\nshows everything it can do.",
+    options: &[],
+    examples: &[
+        ("brew search video", "Looks for programs"),
+        ("brew install ffmpeg", "Installs one"),
+        ("brew upgrade", "Updates all of them"),
+    ],
+};
 const BREW: &str = "/home/linuxbrew/.linuxbrew/bin/brew";
 const INSTALLER: &str = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh";
 
 pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
     if !system::exists(BREW) {
+        // From then on Homebrew's own.
+        if let Some(done) = ui::usage(args, &HELP) {
+            return Ok(done);
+        }
         if system::is_admin() {
             bail!("Homebrew doesn't run as an administrator");
         }

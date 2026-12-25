@@ -335,7 +335,12 @@ computer can. `porcelain_settings::layouts` lists the keyboard layouts with thei
 
 `crates/porcelain-commands` is one small program, `/usr/libexec/porcelain-commands`, installed
 under each command's name. Nothing of it runs when no command does. The commands say little: the
-result, the state or what is wrong, and never what a flag does.
+result, the state or what is wrong.
+
+What they do is in their help: `help` lists them before bash's own commands, and `help stimulant`
+and `stimulant --help` show the same text, which is in `HELP` in each command's file. bash's `help`
+only knows its own commands, so `data/profile/porcelain-help.sh` puts a function in front of it,
+only in a Terminal. Everything that isn't ours goes on to bash's.
 
 | Command | What it does |
 | --- | --- |

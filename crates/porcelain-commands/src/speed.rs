@@ -13,9 +13,17 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
 
+use crate::help::Help;
 use crate::{system, ui};
 
-const USAGE: &str = "usage: speed";
+pub const HELP: Help = Help {
+    name: "speed",
+    short: "Measures the internet connection",
+    usage: "speed",
+    more: "Downloads and uploads for a few seconds, with Cloudflare's servers. Uses up to\n200 MB.",
+    options: &[],
+    examples: &[],
+};
 const SERVER: &str = "https://speed.cloudflare.com";
 const CONNECTIONS: usize = 4; // not a design value
 /// For each connection. The server refuses much larger ones.
@@ -33,7 +41,7 @@ enum Way {
 
 pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
     if !args.is_empty() {
-        return ui::usage(args, USAGE).map_or_else(|| ui::wrong(USAGE), Ok);
+        return ui::usage(args, &HELP).map_or_else(|| ui::wrong(&HELP), Ok);
     }
     if let Some(problem) = system::offline() {
         bail!("{problem}");

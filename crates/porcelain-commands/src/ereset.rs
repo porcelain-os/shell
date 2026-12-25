@@ -10,22 +10,33 @@ use porcelain_ui::niri;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::json;
 
+use crate::help::Help;
 use crate::{system, ui};
 
-const USAGE: &str = "usage: ereset [all]";
+pub const HELP: Help = Help {
+    name: "ereset",
+    short: "Restarts the bar, the dock and the settings",
+    usage: "ereset [all]",
+    more: "For when something on the desktop is stuck. Your apps stay open.",
+    options: &[(
+        "all",
+        "Restarts the whole desktop, which closes every app. Asks first.",
+    )],
+    examples: &[],
+};
 const SHELL: &str = "porcelain-shell.service";
 const DAEMON: &str = "porcelain-settings-daemon";
 const PATIENCE: Duration = Duration::from_secs(10); // not a design value
 const STEP: Duration = Duration::from_millis(20); // not a design value
 
 pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
-    if let Some(done) = ui::usage(args, USAGE) {
+    if let Some(done) = ui::usage(args, &HELP) {
         return Ok(done);
     }
     match args {
         [] => desktop(),
         [all] if all == "all" => everything(),
-        _ => ui::wrong(USAGE),
+        _ => ui::wrong(&HELP),
     }
 }
 

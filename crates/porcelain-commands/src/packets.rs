@@ -18,12 +18,26 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::termios::tcgetwinsize;
 
+use crate::help::Help;
 use crate::{system, ui};
 use names::Names;
 use owners::Owners;
 use wire::{Flow, Way, Wire};
 
-const USAGE: &str = "usage: packets";
+pub const HELP: Help = Help {
+    name: "packets",
+    short: "Shows which app talks to which address",
+    usage: "packets",
+    more: "Adds new ones as they come, until Ctrl+C. It never sees what they say. Needs the\npassword.",
+    options: &[],
+    examples: &[
+        ("packets", "A table with how much each one moves"),
+        (
+            "packets > list.txt",
+            "A list in a file, each app and address once",
+        ),
+    ],
+};
 const REDRAW: Duration = Duration::from_millis(500); // not a design value
 /// After this without a packet, a line is dimmed.
 const QUIET: Duration = Duration::from_secs(5); // not a design value
@@ -72,7 +86,7 @@ struct Shown<'a> {
 
 pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
     if !args.is_empty() {
-        return ui::usage(args, USAGE).map_or_else(|| ui::wrong(USAGE), Ok);
+        return ui::usage(args, &HELP).map_or_else(|| ui::wrong(&HELP), Ok);
     }
     if !system::is_admin() {
         return Err(system::as_admin("packets", args));

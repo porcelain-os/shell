@@ -15,6 +15,7 @@ import os
 import pty
 import re
 import select
+import shlex
 import signal
 import socket
 import struct
@@ -138,6 +139,52 @@ def about():
     check("about tells the memory", memory and real <= int(memory[1]) <= real * 1.3 + 1, said)
     check("about never says Fedora", "fedora" not in said.lower(), said)
     check("about has no styles in a pipe", "\x1b" not in said)
+
+
+OURS = ["about", "brew", "ereset", "lockdown", "open", "packets", "speed", "stimulant", "unupdate", "update"]
+
+
+def help_():
+    """In a Terminal, bash's help knows our commands. Everything else is as bash has it."""
+    def terminal(command):
+        """What bash shows and answers when someone types this, and what it says is wrong."""
+        # After what a new Terminal says by itself.
+        result = user(f"bash -ic {shlex.quote(f'echo @@@; echo @@@ >&2; {command}')}")
+        return result.stdout.split("@@@\n", 1)[1], result.stderr.split("@@@\n", 1)[1], result.returncode
+
+    said, wrong, code = terminal("help")
+    plain = terminal("builtin help")[0]
+    listed = [line.split()[0] for line in said.split("\n\n")[0].splitlines()[1:]]
+    check("help lists our commands", listed == OURS and code == 0 and not wrong, said[:900])
+    check("  and then bash's own, as ever", "GNU bash" in plain and said.endswith("\n\n" + plain), said[:900])
+    for name in OURS:
+        page = terminal(f"help {name}")
+        check(f"help {name}", page[0].startswith(f"{name}: ") and page[1:] == ("", 0), page)
+        if name != "brew" or not Path("/home/linuxbrew").exists():
+            result = user(f"{name} --help")
+            check(f"  the same as {name} --help", (result.stdout, result.returncode) == (page[0], 0), result)
+    for words in ["cd", "-d cd", "-s cd", "-m cd", "-ds cd", "-- cd", "cd pwd", "'c*'", "nosuch", "cd nosuch", "-x", "-d", "-x stimulant",
+                  "help", "''"]:
+        ours, bashs = terminal(f"help {words}"), terminal(f"builtin help {words}")
+        check(f"help {words} is bash's", ours == bashs, f"{ours}\n{bashs}")
+    check("help -d is short", terminal("help -d stimulant") == ("stimulant - Keeps the computer awake\n", "", 0))
+    check("help -s is the usage", terminal("help -s ereset") == ("ereset: ereset [all]\n", "", 0))
+    said, wrong, code = terminal("help stimulant cd")
+    check("help takes several words", said.startswith("stimulant: ") and said.endswith(terminal("builtin help cd")[0]) and code == 0, said)
+    check("no styles in a pipe", "\x1b" not in terminal("help | cat")[0] + terminal("help stimulant")[0])
+    shown, code = typed("bash -ic 'help stimulant'", [])
+    check("  but in a Terminal", "\x1b[1mstimulant\x1b[m" in shown and code == 0, shown)
+    result = user("bash -lc 'type -t help; help stimulant'")
+    check("scripts have bash's own", result.stdout == "builtin\n" and result.returncode == 1, result)
+
+    # What it costs a new Terminal: the best of many, taken in turns.
+    def opens(line):
+        start = time.perf_counter()
+        subprocess.run(["bash", "--norc", "--noprofile", "-ic", line], stdin=subprocess.DEVNULL, capture_output=True)
+        return (time.perf_counter() - start) * 1000
+    took = [(opens(":"), opens(". /etc/profile.d/porcelain-help.sh")) for _ in range(300)]
+    before, after = (min(times) for times in zip(*took))
+    check(f"a Terminal opens in {after:.2f} ms, {before:.2f} ms without it", after - before < 0.5)
 
 
 def locks():
@@ -815,7 +862,7 @@ def update_offline():
 
 
 PARTS = {name.rstrip("_").replace("_", "-"): part for name, part in list(globals().items())
-         if name in ("about", "stimulant", "lid", "open_", "ereset", "ereset_all", "speed", "packets", "lockdown",
+         if name in ("about", "help_", "stimulant", "lid", "open_", "ereset", "ereset_all", "speed", "packets", "lockdown",
                      "lockdown_before_restart", "lockdown_after_restart", "brew", "brew_after_update",
                      "update", "updated", "unupdated", "update_offline")}
 

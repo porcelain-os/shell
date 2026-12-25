@@ -21,10 +21,25 @@ use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::help::Help;
 use crate::{system, ui};
 
-const USAGE: &str = "usage: update";
-const USAGE_BACK: &str = "usage: unupdate";
+pub const HELP: Help = Help {
+    name: "update",
+    short: "Gets the newest version of Porcelain OS",
+    usage: "update",
+    more: "The next restart uses it. After unupdate, this also turns automatic updates back\non.",
+    options: &[],
+    examples: &[],
+};
+pub const HELP_BACK: Help = Help {
+    name: "unupdate",
+    short: "Goes back to the version before the last update",
+    usage: "unupdate",
+    more: "Asks first, and the next restart uses it. Automatic updates stay off until the\nnext update. Your files stay as they are.",
+    options: &[],
+    examples: &[],
+};
 const SERVICE: &str = "porcelain-update.service";
 const DIR: &str = lockdown::DIR;
 const STATE: &str = "/run/porcelain/update.json";
@@ -59,7 +74,7 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
     match args {
         [] => follow(),
         [service] if service == "--service" => serve(),
-        _ => ui::usage(args, USAGE).map_or_else(|| ui::wrong(USAGE), Ok),
+        _ => ui::usage(args, &HELP).map_or_else(|| ui::wrong(&HELP), Ok),
     }
 }
 
@@ -280,7 +295,7 @@ fn describe(release: &str) -> Version {
 
 pub fn back(args: &[String]) -> anyhow::Result<ExitCode> {
     if !args.is_empty() {
-        return ui::usage(args, USAGE_BACK).map_or_else(|| ui::wrong(USAGE_BACK), Ok);
+        return ui::usage(args, &HELP_BACK).map_or_else(|| ui::wrong(&HELP_BACK), Ok);
     }
     if !system::is_admin() {
         return Err(system::as_admin("unupdate", args));
