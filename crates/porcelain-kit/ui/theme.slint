@@ -31,6 +31,11 @@ export global Theme {
         }
     }
 
+    // What opens over the window borrows the keyboard, and returns it before anyone hears the
+    // answer: an app that then gives it to something else has the last word.
+    callback borrow-keyboard();
+    callback return-keyboard();
+
     // Counts the looks behind a menu; `look-behind` takes one, and says whether it worked.
     in-out property <int> looks;
     callback look-behind() -> bool;

@@ -1,7 +1,8 @@
 // Only for tests (headless.rs). First, the edges of slabs at all kinds of places between pixels.
 import {
     PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow, Info, Tips,
-    File, FileList, FileColumns, Shelf, Picks, PathBar, Carried, Divider, Theme, Preview, TreeItem } from "@porcelain";
+    File, FileList, FileColumns, Shelf, Picks, PathBar, Carried, Divider, Theme, Preview, TreeItem,
+    Field, Words, Popover, Menus, Dialogs, Dates, Day } from "@porcelain";
 
 export component Edges inherits Window {
     background: white;
@@ -71,6 +72,44 @@ export component Keys inherits PorcelainWindow {
             Info { name: "What is it?"; text: "One line.\nAnd another."; }
         }
     }
+}
+
+// Things that open over a window, and the keyboard before, in and after them.
+export component Asks inherits PorcelainWindow {
+    in-out property <string> text;
+    in-out property <string> other;
+    in-out property <Day> day: { year: 2026, month: 12, day: 12 };
+    in property <bool> there: true;
+    out property <string> words: Dialogs.words;
+    out property <bool> asking: Dialogs.open;
+    out property <bool> menu-open: Menus.open;
+    out property <bool> over-open: over.open;
+    out property <bool> date-open: Dates.open;
+    out property <Day> shown-day: Dates.day;
+    public function begin() {
+        first.take-focus();
+    }
+    public function move-on() {
+        second.take-focus();
+    }
+    public function ask(hint: string) {
+        Dialogs.ask({ title: "Name?", hint: hint, buttons: [{ text: "Cancel" }, { text: "Create", main: true }] }, "");
+    }
+    public function open-menu() {
+        Menus.show([{ text: "Rename" }], 0px, 0px, 0px, false);
+    }
+    public function open-popover() {
+        over.show(0px, 0px, 0px);
+    }
+    public function open-date() {
+        Dates.show(root.day, root.day, 0px, 0px, 0px);
+    }
+    VerticalLayout {
+        alignment: start;
+        first := Field { text <=> root.text; visible: root.there; }
+        second := Field { text <=> root.other; }
+    }
+    over := Popover { Words { text: "Here"; } }
 }
 
 // What is known about a file, whose size comes later. It counts the presses on its button.

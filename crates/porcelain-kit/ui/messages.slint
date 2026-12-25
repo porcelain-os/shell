@@ -39,11 +39,17 @@ export global Dialogs {
         root.ticket += 1;
         Tips.open = false;
         Theme.look();
+        if !root.open {
+            Theme.borrow-keyboard();
+        }
         root.open = true;
         return root.ticket;
     }
     public function reply(button: int) {
-        root.open = false;
+        if root.open {
+            root.open = false;
+            Theme.return-keyboard();
+        }
         root.answer = button;
         root.answered-ticket = root.ticket;
         root.answered(root.ticket, button, root.words);

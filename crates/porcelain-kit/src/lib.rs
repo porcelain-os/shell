@@ -10,6 +10,7 @@
 
 pub mod art;
 pub mod glass;
+pub mod keyboard;
 pub mod liquid;
 pub mod text;
 
@@ -60,6 +61,23 @@ macro_rules! connect {
             }
         });
         let theme = Theme::get($window);
+        let keyboard = ::std::rc::Rc::new($crate::keyboard::Keyboard::default());
+        theme.on_borrow_keyboard({
+            let (window, keyboard) = ($window.as_weak(), keyboard.clone());
+            move || {
+                if let Some(window) = window.upgrade() {
+                    keyboard.borrow(window.window());
+                }
+            }
+        });
+        theme.on_return_keyboard({
+            let window = $window.as_weak();
+            move || {
+                if let Some(window) = window.upgrade() {
+                    keyboard.give_back(window.window());
+                }
+            }
+        });
         theme.on_look_behind({
             let window = $window.as_weak();
             move || {

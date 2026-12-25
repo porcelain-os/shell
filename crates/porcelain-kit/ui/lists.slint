@@ -85,17 +85,13 @@ export component AddApp inherits ListRow {
     accessible-expanded: root.open;
     clicked => {
         if root.names.length > 0 {
+            root.take-focus();
             root.ticket = Menus.choose-app(root.names, root.apps, -1, root.absolute-position.x + root.inset - Tokens.settings-dropdown-inset + Tokens.settings-dropdown-width, root.absolute-position.y + root.height - Tokens.space-small, root.absolute-position.y + Tokens.space-small);
         }
     }
     changed news => {
         if root.news > 0 {
             root.picked(Menus.answer.index);
-        }
-    }
-    changed open => {
-        if !root.open {
-            root.take-focus();
         }
     }
 }

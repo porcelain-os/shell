@@ -797,6 +797,138 @@ mod tests {
         assert_eq!(known.get_at(), 0.);
     }
 
+    /// What opens over a window has the keyboard at once, and gives it back when it closes.
+    #[test]
+    fn the_keyboard_comes_back() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let now = Rc::new(Cell::new(Duration::ZERO));
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: now.clone(),
+        }))
+        .expect("no other platform yet");
+        let asks = crate::Asks::new().unwrap();
+        porcelain_kit::connect!(&asks);
+        asks.show().unwrap();
+        window.set_size(PhysicalSize::new(480, 400));
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        let wait = |ms: u64| {
+            now.set(now.get() + Duration::from_millis(ms));
+            slint::platform::update_timers_and_animations();
+            let mut pixels = vec![PremultipliedRgbaColor::default(); 480 * 400];
+            window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 480);
+            });
+        };
+        let press = |text: slint::SharedString| {
+            window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            window.dispatch_event(WindowEvent::KeyReleased { text });
+            wait(0);
+        };
+        let letter = |text: &str| press(text.into());
+        let key = |key: Key| press(key.into());
+        wait(400);
+        asks.invoke_begin();
+        letter("a");
+        assert_eq!(asks.get_text(), "a");
+        // A question with a field, typed in at once and after it has faded in.
+        for (ms, all) in [(0, "ab"), (300, "abb")] {
+            asks.invoke_ask("Name".into());
+            wait(ms);
+            letter("x");
+            assert_eq!(asks.get_words(), "x", "after {ms} ms");
+            key(Key::Escape);
+            assert!(!asks.get_asking(), "after {ms} ms");
+            letter("b");
+            assert_eq!(asks.get_text(), all);
+            wait(400);
+        }
+        // Everything else that opens, closed at once and later.
+        type Open = fn(&crate::Asks);
+        type Is = fn(&crate::Asks) -> bool;
+        let all: [(&str, Open, Is); 4] = [
+            (
+                "question",
+                |w| w.invoke_ask("".into()),
+                crate::Asks::get_asking,
+            ),
+            (
+                "menu",
+                crate::Asks::invoke_open_menu,
+                crate::Asks::get_menu_open,
+            ),
+            (
+                "popover",
+                crate::Asks::invoke_open_popover,
+                crate::Asks::get_over_open,
+            ),
+            (
+                "date",
+                crate::Asks::invoke_open_date,
+                crate::Asks::get_date_open,
+            ),
+        ];
+        for (name, open, is_open) in all {
+            for ms in [0, 300] {
+                asks.set_text("".into());
+                open(&asks);
+                wait(ms);
+                assert!(is_open(&asks), "{name}");
+                letter("x");
+                assert_eq!(asks.get_text(), "", "{name} has the keyboard");
+                key(Key::Escape);
+                assert!(!is_open(&asks), "{name}");
+                letter("c");
+                assert_eq!(asks.get_text(), "c", "{name} gave it back");
+                wait(400);
+            }
+        }
+        // The calendar moves with the arrows.
+        asks.invoke_open_date();
+        wait(0);
+        key(Key::RightArrow);
+        assert_eq!(asks.get_shown_day().day, 13);
+        key(Key::Return);
+        assert!(!asks.get_date_open());
+        // A menu over a question: one after the other.
+        asks.invoke_ask("Name".into());
+        wait(0);
+        asks.invoke_open_menu();
+        wait(0);
+        key(Key::Escape);
+        assert!(asks.get_asking() && !asks.get_menu_open());
+        letter("y");
+        assert_eq!(asks.get_words(), "y");
+        key(Key::Escape);
+        letter("d");
+        assert_eq!(asks.get_text(), "cd");
+        // An app that moves the keyboard when it hears the answer has the last word.
+        use slint::Global as _;
+        crate::Dialogs::get(&asks).on_answered({
+            let asks = asks.as_weak();
+            move |_, _, _| asks.unwrap().invoke_move_on()
+        });
+        asks.invoke_ask("Name".into());
+        wait(0);
+        key(Key::Return);
+        letter("e");
+        assert_eq!(
+            (asks.get_text(), asks.get_other()),
+            ("cd".into(), "e".into())
+        );
+        // What had the keyboard is gone: nobody gets the letters.
+        asks.invoke_begin();
+        asks.invoke_open_menu();
+        wait(0);
+        asks.set_there(false);
+        key(Key::Escape);
+        letter("f");
+        assert_eq!(
+            (asks.get_text(), asks.get_other()),
+            ("cd".into(), "e".into())
+        );
+    }
+
     /// Only the files that can be seen are looked at, wherever the list is scrolled to; and the
     /// keyboard scrolls no further than it has to.
     #[test]

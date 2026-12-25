@@ -409,13 +409,9 @@ export component Dropdown inherits Press {
         root.clicked();
     }
     clicked => {
+        // The keyboard comes back here when the list closes.
+        root.take-focus();
         root.ticket = Menus.choose(root.choices, root.current, root.absolute-position.x + root.width + Tokens.settings-dropdown-inset, root.absolute-position.y + root.height, root.absolute-position.y);
-    }
-    // The keyboard comes back when the list closes.
-    changed open => {
-        if !root.open {
-            root.take-focus();
-        }
     }
     changed news => {
         if root.news > 0 {
@@ -706,6 +702,7 @@ export component Shortcut inherits Press {
         key-pressed(event) => {
             if event.text == Key.Escape {
                 root.waiting = false;
+                root.take-focus();
                 return accept;
             }
             if event.text == Key.Control || event.text == Key.Shift || event.text == Key.Alt || event.text == Key.Meta || event.text == Key.ShiftR || event.text == Key.ControlR || event.text == Key.MetaR || event.text == Key.AltGr {

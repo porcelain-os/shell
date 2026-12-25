@@ -91,6 +91,7 @@ plain `:` it stops following yours after the first click.
 - **One main button** on a screen or in a question. Its words say what happens: "Save", not "OK".
 - **Everything works with the keyboard.** The elements do; give `name` to those without words, for
   screen readers. A `Scroller` moves to what the keyboard reaches.
+  What opens over a window takes the keyboard and gives it back when it closes; don't do it yourself.
 - **Leave 12px of room** around what glows when hovered.
 - **Nothing runs while nothing changes.** No timers that look for news: let the news come.
 - **Never put thousands of rows in a layout.** `LongList` makes only those you can see.

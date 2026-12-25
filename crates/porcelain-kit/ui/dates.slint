@@ -200,8 +200,17 @@ export global Dates {
         root.ticket += 1;
         root.picks = 0;
         Tips.open = false;
+        if !root.open {
+            Theme.borrow-keyboard();
+        }
         root.open = true;
         return root.ticket;
+    }
+    public function close() {
+        if root.open {
+            root.open = false;
+            Theme.return-keyboard();
+        }
     }
 }
 

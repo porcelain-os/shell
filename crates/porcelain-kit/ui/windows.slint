@@ -96,7 +96,7 @@ export component PorcelainWindow inherits Window {
             height: 100%;
             pointer-event(event) => {
                 if event.kind == PointerEventKind.down {
-                    Dates.open = false;
+                    Dates.close();
                 }
             }
         }
@@ -115,7 +115,7 @@ export component PorcelainWindow inherits Window {
             }
             key-pressed(event) => {
                 if event.text == Key.Escape || event.text == Key.Return {
-                    Dates.open = false;
+                    Dates.close();
                     return accept;
                 }
                 return reject;
