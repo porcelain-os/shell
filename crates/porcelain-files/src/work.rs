@@ -246,7 +246,10 @@ mod tests {
         report.problems.push(problem("/a/c.txt"));
         assert_eq!(
             trouble(Deed::Move, &report),
-            Some(("2 items weren't moved".into(), "“b.txt”: Not allowed".into()))
+            Some((
+                "2 items weren't moved".into(),
+                "“b.txt”: Not allowed".into()
+            ))
         );
         report.ended = Some(Fault::NoSpace {
             needed: 2_000_000,
@@ -254,7 +257,10 @@ mod tests {
         });
         assert_eq!(
             trouble(Deed::Copy, &report),
-            Some(("The disk is full".into(), "2.0 MB needed, 5.0 KB free".into()))
+            Some((
+                "The disk is full".into(),
+                "2.0 MB needed, 5.0 KB free".into()
+            ))
         );
         report.ended = Some(Fault::Stopped);
         assert_eq!(trouble(Deed::Copy, &report), None);

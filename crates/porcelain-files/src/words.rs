@@ -42,6 +42,12 @@ pub fn items(count: u64) -> String {
     }
 }
 
+/// "18 Dec 2026", from how a camera writes it.
+pub fn camera_day(text: &str) -> Option<String> {
+    let day = chrono::NaiveDate::parse_from_str(text.get(..10)?, "%Y:%m:%d").ok()?;
+    Some(day.format("%-d %b %Y").to_string())
+}
+
 /// "about 2 minutes left"
 pub fn left(seconds: f64) -> String {
     match seconds {
@@ -122,6 +128,15 @@ mod tests {
         for (bytes, text) in all {
             assert_eq!(size(bytes), text);
         }
+    }
+
+    #[test]
+    fn days() {
+        let day = camera_day("2026:12:08 08:41:07");
+        assert_eq!(day.as_deref(), Some("8 Dec 2026"));
+        // What cameras without a clock write.
+        assert_eq!(camera_day("0000:00:00 00:00:00"), None);
+        assert_eq!(camera_day("é"), None);
     }
 
     #[test]

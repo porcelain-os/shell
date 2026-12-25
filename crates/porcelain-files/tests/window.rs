@@ -7,8 +7,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{Desk, Screen};
-use slint::ComponentHandle as _;
 use slint::platform::Key;
+use slint::{ComponentHandle as _, Model as _};
 
 /// The middle of a row in the list.
 fn in_list(row: usize) -> (f32, f32) {
@@ -26,12 +26,14 @@ fn list(desk: &Desk, folder: &Path) -> Screen {
     screen
 }
 
+type Step = fn(&Desk);
+
 #[test]
 fn the_window() {
     let desk = Desk::new();
     // Only this one, to run them side by side.
     let only = std::env::var("FILES_TEST_STEP").ok();
-    let steps: [(&str, fn(&Desk)); 11] = [
+    let steps: [(&str, Step); 12] = [
         ("going around", going_around),
         ("choosing", choosing),
         ("columns", columns),
@@ -42,6 +44,7 @@ fn the_window() {
         ("new folder and rename", names),
         ("dragging", dragging),
         ("following", following),
+        ("preview", preview),
         ("closing while copying", closing),
     ];
     for (name, step) in steps {
@@ -138,7 +141,12 @@ fn choosing(desk: &Desk) {
     screen.ui().invoke_sorted(0, false);
     // The menu opens where the mouse is.
     screen.right_click(in_list(4));
-    assert!(screen.ui().global::<porcelain_files::ui::Menus>().get_open());
+    assert!(
+        screen
+            .ui()
+            .global::<porcelain_files::ui::Menus>()
+            .get_open()
+    );
     screen.key(Key::Escape);
     screen.wait(300);
     // The keyboard is back.
@@ -179,7 +187,9 @@ fn columns(desk: &Desk) {
     screen.turn();
     fs::remove_dir_all(desk.home.join("Side/One")).unwrap();
     screen.until("its column goes", |screen| screen.columns().len() == 2);
-    screen.until("it goes itself", |screen| screen.columns()[1].0 == ["z.txt"]);
+    screen.until("it goes itself", |screen| {
+        screen.columns()[1].0 == ["z.txt"]
+    });
     screen.ui().invoke_viewed(0);
     screen.turn();
     assert_eq!(screen.way(), ["Home", "Side"]);
@@ -298,8 +308,10 @@ fn the_trash(desk: &Desk) {
     screen.key(Key::Delete);
     screen.until("gone", |screen| screen.names().is_empty());
     let trash = screen.ui().get_places();
-    use slint::Model as _;
-    let at = trash.iter().position(|place| place.text == "Trash").unwrap();
+    let at = trash
+        .iter()
+        .position(|place| place.text == "Trash")
+        .unwrap();
     screen.ui().invoke_went(at as i32);
     screen.turn();
     assert_eq!(screen.way(), ["Trash"]);
@@ -378,6 +390,61 @@ fn dragging(desk: &Desk) {
     screen.drag(in_list(0), in_list(1));
     screen.wait(100);
     assert_eq!(screen.names(), ["Into", "b.txt"]);
+}
+
+fn preview(desk: &Desk) {
+    desk.photo("Look/a.jpg", (640, 480));
+    desk.file("Look/b.jpg", "this is no picture");
+    desk.file("Look/c.txt", "12345");
+    desk.file("Look/Folder/In/d.txt", "1234567");
+    desk.file("Look/Folder/e.txt", "123");
+    let mut screen = desk.open(&desk.home.join("Look"));
+    // The icon becomes the picture; the broken one keeps its icon.
+    screen.until("the picture", |screen| {
+        let files = screen.ui().get_files();
+        files.row_data(1).unwrap().has_picture
+    });
+    screen.wait(50);
+    assert!(!screen.ui().get_files().row_data(2).unwrap().has_picture);
+    screen.ui().invoke_preview_changed(true);
+    screen.turn();
+    let known = |screen: &Screen| {
+        let ui = screen.ui();
+        let facts = ui.get_known();
+        let facts = facts.iter().map(|fact| match fact.waits {
+            true => format!("{} ...", fact.name),
+            false => format!("{} {}", fact.name, fact.value),
+        });
+        (ui.get_known_name().to_string(), facts.collect::<Vec<_>>())
+    };
+    assert_eq!(known(&screen), ("Look".into(), vec!["Items 4".to_owned()]));
+    screen.ui().invoke_clicked(0, 1, false, false);
+    screen.until("all about it", |screen| {
+        known(screen).1.iter().all(|fact| !fact.ends_with("..."))
+    });
+    let (name, facts) = known(&screen);
+    assert_eq!(name, "a.jpg");
+    assert_eq!(facts[1..3], ["Taken 18 Dec 2026", "Pixels 480 × 640"]);
+    assert!(screen.ui().get_known_picture().size().height > 0);
+    screen.ui().invoke_clicked(0, 2, false, false);
+    // Not what was there before.
+    assert_eq!(screen.ui().get_known_picture().size().height, 0);
+    screen.until("nothing to know", |screen| known(screen).1.len() == 2);
+    screen.ui().invoke_clicked(0, 0, false, false);
+    screen.until("its size", |screen| known(screen).1[1] == "Size 10 B");
+    assert_eq!(known(&screen).1[0], "Items 2");
+    screen.ui().invoke_clicked(0, 3, true, false);
+    screen.until("both", |screen| {
+        let known = known(screen);
+        known.0 == "2 chosen" && known.1 == ["Size 15 B"]
+    });
+    // Beside it there is still room for the columns.
+    screen.ui().invoke_viewed(2);
+    screen.wait(50);
+    assert!(screen.ui().get_columns_width() > 380.);
+    screen.ui().invoke_preview_changed(false);
+    screen.wait(50);
+    assert!(screen.ui().get_columns_width() > 700.);
 }
 
 fn following(desk: &Desk) {

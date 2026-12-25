@@ -95,6 +95,37 @@ impl Desk {
         path
     }
 
+    /// A photo from a camera that was held upright: it's stored lying down.
+    pub fn photo(&self, path: &str, (wide, high): (u32, u32)) -> PathBuf {
+        use exif::experimental::Writer;
+        use exif::{Field, In, Tag, Value};
+        use image::ImageEncoder as _;
+        let fields = [
+            (Tag::Orientation, Value::Short(vec![6])),
+            (
+                Tag::DateTimeOriginal,
+                Value::Ascii(vec![b"2026:12:18 08:41:07".to_vec()]),
+            ),
+        ]
+        .map(|(tag, value)| Field {
+            tag,
+            ifd_num: In::PRIMARY,
+            value,
+        });
+        let mut writer = Writer::new();
+        fields.iter().for_each(|field| writer.push_field(field));
+        let mut exif = std::io::Cursor::new(Vec::new());
+        writer.write(&mut exif, false).unwrap();
+        let picture = image::RgbImage::from_fn(wide, high, |x, y| {
+            image::Rgb([(x * 255 / wide) as u8, (y * 255 / high) as u8, 120])
+        });
+        let mut jpeg = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+        encoder.set_exif_metadata(exif.into_inner()).unwrap();
+        picture.write_with_encoder(encoder).unwrap();
+        self.file(path, jpeg)
+    }
+
     pub fn folder(&self, path: &str) -> PathBuf {
         let path = self.home.join(path);
         fs::create_dir_all(&path).unwrap();
@@ -340,7 +371,13 @@ impl Screen {
         self.turn();
         let high = self.pixels.len() / self.wide;
         let mut out = tiny_skia::Pixmap::new(self.wide as u32, high as u32).unwrap();
-        for (to, p) in out.data_mut().chunks_exact_mut(4).zip(&self.pixels) {
+        for (to, p) in out
+            .data_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(&self.pixels)
+        {
             to.copy_from_slice(&[p.red, p.green, p.blue, p.alpha]);
         }
         out.save_png(file).unwrap();

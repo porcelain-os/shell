@@ -1,0 +1,13 @@
+[Desktop Entry]
+# Porcelain OS: the Files window.
+Type=Application
+Exec=porcelain-files %f
+Icon=porcelain-files
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+StartupWMClass=porcelain-files
+Keywords=files;folders;documents;downloads;disk;usb;copy;trash;explorer;finder;
+
+Name=Files
+Comment=Folders, disks and the trash

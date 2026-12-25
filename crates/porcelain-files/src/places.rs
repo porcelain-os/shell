@@ -71,7 +71,9 @@ pub fn all() -> Vec<Spot> {
 /// One line of user-dirs.dirs, like `XDG_MUSIC_DIR="$HOME/Music"`.
 fn user_folder(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
     let start = format!("XDG_{key}_DIR=");
-    let line = text.lines().find_map(|line| line.trim().strip_prefix(&start))?;
+    let line = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(&start))?;
     let path = line.trim().trim_matches('"').replace("\\", "");
     match path.strip_prefix("$HOME") {
         Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
@@ -103,7 +105,9 @@ fn unescape(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     let mut rest = text;
     while let Some((&first, more)) = rest.split_first() {
-        let code = more.get(..3).and_then(|code| std::str::from_utf8(code).ok());
+        let code = more
+            .get(..3)
+            .and_then(|code| std::str::from_utf8(code).ok());
         let code = code.and_then(|code| u8::from_str_radix(code, 8).ok());
         match code.filter(|_| first == b'\\') {
             Some(byte) => {
@@ -140,7 +144,9 @@ pub fn way(spots: &[Spot], place: &Place) -> Vec<(String, Place)> {
     let Place::Folder(path) = place else {
         return vec![("Trash".into(), Place::Trash)];
     };
-    let start = spots.iter().filter(|spot| spot.is_disk || spot.name == "Home");
+    let start = spots
+        .iter()
+        .filter(|spot| spot.is_disk || spot.name == "Home");
     let start: Vec<Spot> = start.cloned().collect();
     let Some(start) = around(&start, place).map(|i| start[i].clone()) else {
         return vec![(path.to_string_lossy().into(), place.clone())];
@@ -148,7 +154,10 @@ pub fn way(spots: &[Spot], place: &Place) -> Vec<(String, Place)> {
     let Place::Folder(mut at) = start.place else {
         return Vec::new();
     };
-    let rest = path.strip_prefix(&at).unwrap_or(Path::new("")).to_path_buf();
+    let rest = path
+        .strip_prefix(&at)
+        .unwrap_or(Path::new(""))
+        .to_path_buf();
     let mut way = vec![(start.name, Place::Folder(at.clone()))];
     for part in &rest {
         at.push(part);
@@ -203,7 +212,10 @@ mod tests {
             assert_eq!(way.last().unwrap().1, Place::Folder(path.into()));
             way.into_iter().map(|(name, _)| name).collect()
         };
-        assert_eq!(names("/home/u/Pictures/Norway"), ["Home", "Pictures", "Norway"]);
+        assert_eq!(
+            names("/home/u/Pictures/Norway"),
+            ["Home", "Pictures", "Norway"]
+        );
         assert_eq!(names("/run/media/u/Stick/a"), ["Stick", "a"]);
         assert_eq!(names("/"), ["Porcelain"]);
         assert_eq!(names("/usr/share"), ["Porcelain", "usr", "share"]);

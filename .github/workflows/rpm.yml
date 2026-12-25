@@ -87,6 +87,12 @@ jobs:
           cargo build --locked -p porcelain-settings
           porcelain/test-settings.sh target/debug/porcelain-settings
 
+      - name: Open Files in niri
+        run: |
+          dnf5 -y install --setopt=install_weak_deps=False wtype
+          cargo build --locked -p porcelain-files
+          porcelain/test-files.sh target/debug/porcelain-files
+
       - name: Turn the screen off and sleep in niri
         run: |
           dnf5 -y install --setopt=install_weak_deps=False wayland-utils \

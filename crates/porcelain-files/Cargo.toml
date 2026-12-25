@@ -12,10 +12,13 @@ rust-version = "1.95"
 [dependencies]
 porcelain-files-engine.workspace = true
 porcelain-kit.workspace = true
+porcelain-theme.workspace = true
 porcelain-ui.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 env_logger.workspace = true
+image.workspace = true
+kamadak-exif.workspace = true
 log.workspace = true
 rustix.workspace = true
 serde.workspace = true

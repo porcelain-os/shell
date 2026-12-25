@@ -40,11 +40,18 @@ fn pictures() {
     for i in 0..12 {
         desk.file(&format!("Pictures/Norway/Hike/{i}.jpg"), "a");
     }
+    desk.photo("Pictures/Norway/cabin.jpg", (1600, 1200));
+    desk.photo("Pictures/Norway/fjord-morning.jpg", (1200, 1600));
     desk.folder("Pictures/Norway/Boat");
     desk.folder("Pictures/Empty");
     let norway = desk.home.join("Pictures/Norway");
     for dark in [false, true] {
-        let name = |what: &str| to.join(format!("{what}-{}.png", if dark { "dark" } else { "light" }));
+        let name = |what: &str| {
+            to.join(format!(
+                "{what}-{}.png",
+                if dark { "dark" } else { "light" }
+            ))
+        };
         for (view, what) in ["icons", "list", "columns"].iter().enumerate() {
             let mut screen = desk.open_sized(&norway, 1.25);
             screen.ui().global::<ui::Theme>().set_dark(dark);
@@ -54,6 +61,31 @@ fn pictures() {
             screen.ui().invoke_clicked(column, 3, false, false);
             screen.wait(400);
             screen.save(&name(what));
+            screen.ui().invoke_preview_changed(true);
+            screen.ui().invoke_clicked(column, 2, false, false);
+            screen.wait(600);
+            screen.save(&name(&format!("{what}-preview")));
+            if view == 0 {
+                for row in [5, 6] {
+                    screen.ui().invoke_clicked(column, row, true, false);
+                }
+                screen.wait(400);
+                screen.save(&name("several"));
+                screen.ui().invoke_clicked(column, 1, false, false);
+                let works = [ui::Work {
+                    icon: "copy".into(),
+                    name: "Copying 248 items to Backup".into(),
+                    under: "3.1 GB of 7.4 GB, about 2 minutes left".into(),
+                    value: 0.42,
+                    paused: false,
+                }];
+                screen
+                    .ui()
+                    .set_works(slint::ModelRc::new(slint::VecModel::from(works.to_vec())));
+                screen.wait(600);
+                screen.save(&name("folder"));
+            }
+            screen.ui().invoke_preview_changed(false);
             if view != 1 {
                 continue;
             }

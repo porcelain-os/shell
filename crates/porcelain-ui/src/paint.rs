@@ -166,6 +166,8 @@ pub enum Icon {
     /// The Terminal's icon in the dock.
     Terminal,
     Settings,
+    /// Files' icon in the dock.
+    Folder,
     Search,
     /// An app without an icon.
     Square,
@@ -716,6 +718,9 @@ fn draw_feather(p: &Pen, icon: Icon) {
         Icon::Settings => {
             p.circle(12., 12., 3.);
             p.path(GEAR);
+        }
+        Icon::Folder => {
+            p.path("M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z")
         }
         Icon::Search => {
             p.move_to(19., 11.);

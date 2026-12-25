@@ -5,12 +5,14 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel};
 
+use crate::looks::Looks;
 use crate::pane::{Place, Shown};
 use crate::{ui, words};
 
@@ -26,12 +28,13 @@ pub struct Rows {
     counts: RefCell<HashMap<OsString, (Option<u64>, bool)>>,
     to_count: Sender<(OsString, PathBuf)>,
     counted: Counts,
+    looks: Rc<Looks>,
     notify: ModelNotify,
 }
 
 impl Rows {
     /// `tell` is called from another thread when folders were counted.
-    pub fn new(place: Place, tell: impl Fn() + Send + 'static) -> Self {
+    pub fn new(place: Place, looks: Rc<Looks>, tell: impl Fn() + Send + 'static) -> Self {
         let (to_count, waiting) = channel::<(OsString, PathBuf)>();
         let counted = Counts::default();
         // Nobody waits for them once the rows are gone.
@@ -40,7 +43,9 @@ impl Rows {
             .name("files-count".into())
             .spawn(move || {
                 for (key, folder) in waiting {
-                    let Some(counted) = theirs.upgrade() else { return };
+                    let Some(counted) = theirs.upgrade() else {
+                        return;
+                    };
                     if let Ok(inside) = std::fs::read_dir(folder) {
                         let count = inside
                             .flatten()
@@ -60,6 +65,7 @@ impl Rows {
             counts: RefCell::default(),
             to_count,
             counted,
+            looks,
             notify: ModelNotify::default(),
         }
     }
@@ -96,6 +102,15 @@ impl Rows {
             if let Some(row) = row {
                 self.notify.row_changed(row);
             }
+        }
+    }
+
+    /// The pictures of these files are there now.
+    pub fn pictures_came(&self, paths: &HashSet<PathBuf>) {
+        let count = self.shown.borrow().len();
+        let came = (0..count).filter(|&row| self.path(row).is_some_and(|it| paths.contains(&it)));
+        for row in came.collect::<Vec<_>>() {
+            self.notify.row_changed(row);
         }
     }
 
@@ -207,7 +222,7 @@ impl Rows {
         })
     }
 
-    fn count(&self, key: &OsStr) -> Option<u64> {
+    pub fn count(&self, key: &OsStr) -> Option<u64> {
         let known = self.counts.borrow().get(key).copied();
         let (count, still) = known.unwrap_or_default();
         if !still {
@@ -243,14 +258,21 @@ impl Model for Rows {
         };
         let facts = [words::day(entry.modified), size.clone(), kind];
         let facts: Vec<SharedString> = facts.into_iter().map(Into::into).collect();
+        let picture = (icon == "image")
+            .then(|| {
+                self.looks
+                    .get(self.path_of(key), entry.modified, entry.size)
+            })
+            .flatten();
         Some(ui::File {
+            has_picture: picture.is_some(),
+            picture: picture.unwrap_or_default(),
             name: entry.name.to_string_lossy().as_ref().into(),
             icon: icon.into(),
             folder,
             note: size.into(),
             facts: ModelRc::new(VecModel::from(facts)),
             chosen: self.chosen.borrow().contains(key),
-            ..Default::default()
         })
     }
 

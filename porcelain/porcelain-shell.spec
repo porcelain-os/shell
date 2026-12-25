@@ -85,10 +85,11 @@ cat %{SOURCE2} >> .cargo/config.toml
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
-cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-commands
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-commands
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
+install -Dpm0755 target/release/porcelain-files -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings-daemon -t %{buildroot}%{_bindir}
 # The Terminal commands are one program, which goes by the name it's started with.
@@ -105,6 +106,8 @@ install -Dpm0644 data/tmpfiles/porcelain-shell.conf -t %{buildroot}%{_tmpfilesdi
 install -Dpm0644 data/polkit/50-porcelain-commands.rules -t %{buildroot}%{_datadir}/polkit-1/rules.d
 install -Dpm0644 data/profile/porcelain-brew.sh -t %{buildroot}%{_sysconfdir}/profile.d
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
+install -Dpm0644 data/porcelain-files.desktop -t %{buildroot}%{_datadir}/applications
+install -Dpm0644 data/porcelain-files.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 # Red Hat Display's weights, corrected so Medium text gets the Medium face.
@@ -123,6 +126,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 %license LICENSE ASSETS-LICENSE.md LICENSES/feather.txt LICENSES/lucide.txt
 %doc README.md
 %{_bindir}/porcelain-shell
+%{_bindir}/porcelain-files
 %{_bindir}/porcelain-settings
 %{_bindir}/porcelain-settings-daemon
 %{_bindir}/about
@@ -146,7 +150,9 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_datadir}/polkit-1/rules.d/50-porcelain-commands.rules
 %config(noreplace) %{_sysconfdir}/profile.d/porcelain-brew.sh
 %{_datadir}/porcelain-shell/
+%{_datadir}/applications/porcelain-files.desktop
 %{_datadir}/applications/porcelain-settings.desktop
+%{_datadir}/icons/hicolor/scalable/apps/porcelain-files.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
 %{_datadir}/fontconfig/conf.avail/62-porcelain-redhat-weights.conf
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf

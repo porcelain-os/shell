@@ -14,7 +14,7 @@ const SIDE: usize = 24 * UNIT;
 const NEAR: usize = 3;
 
 /// Every icon, and its original.
-const ALL: [(Icon, &str); 33] = [
+const ALL: [(Icon, &str); 34] = [
     (Icon::Check, "feather/check"),
     (Icon::Ethernet, "lucide/ethernet-port"),
     (Icon::Headphones, "feather/headphones"),
@@ -37,6 +37,7 @@ const ALL: [(Icon, &str); 33] = [
     (Icon::Bell, "feather/bell"),
     (Icon::Terminal, "feather/terminal"),
     (Icon::Settings, "feather/settings"),
+    (Icon::Folder, "feather/folder"),
     (Icon::Search, "feather/search"),
     (Icon::Square, "feather/square"),
     (Icon::Monitor, "feather/monitor"),

@@ -1,5 +1,6 @@
 //! Files, Porcelain's file browser: the window around `porcelain-files-engine`.
 
+mod looks;
 mod model;
 mod pane;
 pub mod places;

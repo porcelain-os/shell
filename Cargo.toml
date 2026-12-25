@@ -37,6 +37,9 @@ pangocairo = "0.22"
 # App icons in the dock: SVG without text or embedded images.
 resvg = { version = "0.45", default-features = false }
 rustix = { version = "1", features = ["time", "fs", "event", "param", "process", "termios"] }
+# Files reads pictures with it, and when they were taken.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+kamadak-exif = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The apps' windows. Used under its GPL-3.0-only option.
@@ -64,6 +67,10 @@ panic = "abort"
 opt-level = 2
 [profile.dev.package.porcelain-files-engine]
 opt-level = 1
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+[profile.dev.package.image]
+opt-level = 2
 [profile.dev.package.tiny-skia]
 opt-level = 2
 [profile.dev.package.i-slint-core]

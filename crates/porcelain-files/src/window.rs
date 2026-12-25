@@ -19,6 +19,7 @@ use porcelain_files_engine::{
     self as engine, Clash, Control, Done, Fault, History, OnClash, Order, Phase, Problem, Progress,
     Report, Step, Talk, Trashed,
 };
+use porcelain_theme::file;
 use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,7 @@ use slint::{
     CloseRequestResponse, ComponentHandle, Model as _, ModelRc, SharedString, Timer, VecModel, Weak,
 };
 
+use crate::looks::{Finder, Looks};
 use crate::model::Rows;
 use crate::pane::{self, Pane, Place};
 use crate::places::{self, Spot};
@@ -53,6 +55,7 @@ struct Likes {
     sort_by: i32,
     down: bool,
     hidden: bool,
+    preview: bool,
 }
 
 impl Likes {
@@ -158,6 +161,15 @@ struct Ask {
     then: Then,
 }
 
+/// What the preview is about.
+struct Known {
+    paths: Vec<PathBuf>,
+    /// If one of these changes, it isn't the same anymore.
+    entries: Vec<(i64, u64)>,
+    facts: Vec<(&'static str, Option<String>)>,
+    finder: Option<Finder>,
+}
+
 struct State {
     likes: Likes,
     spots: Vec<Spot>,
@@ -176,6 +188,7 @@ struct State {
     /// These are chosen as soon as they are there.
     wanted: Option<(PathBuf, Vec<OsString>)>,
     menu: (i32, Vec<Option<Act>>),
+    preview: Option<Known>,
     typed: String,
     closing: bool,
 }
@@ -186,6 +199,7 @@ pub struct App {
     me: std::rc::Weak<App>,
     state: RefCell<State>,
     shelves: Rc<VecModel<ui::Shelf>>,
+    looks: Rc<Looks>,
     works: Rc<VecModel<ui::Work>>,
     history: Arc<Mutex<History>>,
     tell: Sender<Told>,
@@ -233,10 +247,12 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
             asking: None,
             wanted: None,
             menu: (0, Vec::new()),
+            preview: None,
             typed: String::new(),
             closing: false,
         }),
         shelves: Rc::default(),
+        looks: Rc::new(Looks::new(teller(window.as_weak()))),
         works: Rc::default(),
         history: Arc::default(),
         tell,
@@ -250,6 +266,8 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
     app.show_places();
     let likes = app.state.borrow().likes;
     window.set_view(likes.view);
+    window.set_preview(likes.preview);
+    app.looks.on.set(likes.view == 0);
     window.set_sort_by(likes.sort_by);
     window.set_down(likes.down);
     let folder = folder.and_then(|folder| fs::canonicalize(folder).ok());
@@ -270,6 +288,13 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
 fn connect_kit(window: &ui::FilesWindow) {
     use ui::{Art, Theme};
     porcelain_kit::connect!(window);
+}
+
+/// Calls `news` in the window, from any thread.
+fn teller(weak: Weak<ui::FilesWindow>) -> impl Fn() + Send + Clone + 'static {
+    move || {
+        let _ = weak.upgrade_in_event_loop(|window| window.invoke_news());
+    }
 }
 
 fn show_settings(window: &ui::FilesWindow) {
@@ -336,7 +361,12 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }};
     }
     on!(on_went, |app, i| {
-        let place = app.state.borrow().spots.get(i as usize).map(|s| s.place.clone());
+        let place = app
+            .state
+            .borrow()
+            .spots
+            .get(i as usize)
+            .map(|s| s.place.clone());
         if let Some(place) = place {
             app.go(place);
         }
@@ -345,6 +375,28 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         app.go(place);
     });
     on!(on_viewed, |app, view| app.view(view));
+    on!(on_preview_changed, |app, on| {
+        app.window().set_preview(on);
+        {
+            let mut state = app.state.borrow_mut();
+            state.likes.preview = on;
+            state.likes.save();
+            state.preview = None;
+        }
+        app.show_state();
+    });
+    on!(on_preview_acted, |app| {
+        let trash = app.here() == Some(Place::Trash);
+        let any = app
+            .rows(app.active())
+            .is_some_and(|rows| rows.chosen_count() > 0);
+        app.act(match (trash, any) {
+            (true, true) => Act::PutBack,
+            (true, false) => Act::EmptyTrash,
+            (false, true) => Act::Open,
+            (false, false) => Act::NewFolder,
+        });
+    });
     on!(on_sorted, |app, column, down| {
         let mut state = app.state.borrow_mut();
         state.likes.sort_by = column;
@@ -358,8 +410,17 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         app.clicked(c as usize, i as usize, more, range)
     });
     on!(on_opened, |app, c, i| app.opened(c as usize, i as usize));
-    on!(on_boxed, |app, c, across, from_x, to_x, from_y, to_y, more| {
-        let Some(rows) = app.rows(c as usize) else { return };
+    on!(on_boxed, |app,
+                   c,
+                   across,
+                   from_x,
+                   to_x,
+                   from_y,
+                   to_y,
+                   more| {
+        let Some(rows) = app.rows(c as usize) else {
+            return;
+        };
         let count = rows.row_count() as i32;
         let boxed = (from_y..=to_y.min(count / across.max(1)))
             .flat_map(|y| (from_x..=to_x).map(move |x| (y * across + x) as usize));
@@ -378,7 +439,8 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
         app.choice_changed(c as usize);
     });
-    on!(on_grabbed, |app, c, _i| app.state.borrow_mut().dragged = c as usize);
+    on!(on_grabbed, |app, c, _i| app.state.borrow_mut().dragged =
+        c as usize);
     on!(on_takes, |app, c, folder| {
         let place = app.target(c as usize, folder);
         place.is_some_and(|place| app.takes(&place))
@@ -389,11 +451,21 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
     });
     on!(on_takes_place, |app, i| {
-        let place = app.state.borrow().spots.get(i as usize).map(|s| s.place.clone());
+        let place = app
+            .state
+            .borrow()
+            .spots
+            .get(i as usize)
+            .map(|s| s.place.clone());
         place.is_some_and(|place| app.takes(&place))
     });
     on!(on_dropped_place, |app, i, copy| {
-        let place = app.state.borrow().spots.get(i as usize).map(|s| s.place.clone());
+        let place = app
+            .state
+            .borrow()
+            .spots
+            .get(i as usize)
+            .map(|s| s.place.clone());
         if let Some(place) = place {
             app.dropped(place, copy);
         }
@@ -401,9 +473,12 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
     on!(on_takes_step, |app, i| {
         app.step(i).is_some_and(|place| app.takes(&place))
     });
-    on!(on_dropped_step, |app, i, copy| if let Some(place) = app.step(i) {
-        app.dropped(place, copy);
-    });
+    on!(
+        on_dropped_step,
+        |app, i, copy| if let Some(place) = app.step(i) {
+            app.dropped(place, copy);
+        }
+    );
     on!(on_menu, |app, c, i, x, y| app.menu(c as usize, i, x, y));
     on!(on_menu_picked, |app, ticket, i| {
         let act = {
@@ -415,9 +490,12 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
             app.act(act);
         }
     });
-    on!(on_act, |app, what| if let Some(act) = Act::from_key(&what) {
-        app.act(act);
-    });
+    on!(
+        on_act,
+        |app, what| if let Some(act) = Act::from_key(&what) {
+            app.act(act);
+        }
+    );
     on!(on_typed, |app, text| app.typed(&text));
     on!(on_pause_changed, |app, i, paused| {
         if let Some(work) = app.shown_work(i as usize) {
@@ -426,9 +504,12 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
             state.works[work].control.pause(paused);
         }
     });
-    on!(on_stopped, |app, i| if let Some(work) = app.shown_work(i as usize) {
-        app.state.borrow().works[work].control.stop();
-    });
+    on!(
+        on_stopped,
+        |app, i| if let Some(work) = app.shown_work(i as usize) {
+            app.state.borrow().works[work].control.stop();
+        }
+    );
     on!(on_news, |app| app.news());
     on!(on_disks_changed, |app| app.disks_changed());
     let weak = window.as_weak();
@@ -453,10 +534,12 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
     });
     let weak = Rc::downgrade(app);
-    window.window().on_close_requested(move || match weak.upgrade() {
-        Some(app) => app.close(),
-        None => CloseRequestResponse::HideWindow,
-    });
+    window
+        .window()
+        .on_close_requested(move || match weak.upgrade() {
+            Some(app) => app.close(),
+            None => CloseRequestResponse::HideWindow,
+        });
 }
 
 impl App {
@@ -466,10 +549,7 @@ impl App {
 
     /// Calls `news` in the window, from any thread.
     fn teller(&self) -> impl Fn() + Send + Clone + 'static {
-        let weak = self.window.clone();
-        move || {
-            let _ = weak.upgrade_in_event_loop(|window| window.invoke_news());
-        }
+        teller(self.window.clone())
     }
 
     fn rows(&self, column: usize) -> Option<Rc<Rows>> {
@@ -579,7 +659,7 @@ impl App {
         let likes = self.state.borrow().likes;
         Open {
             pane: Pane::open(place.clone(), likes.order(), likes.hidden, self.teller()),
-            rows: Rc::new(Rows::new(place.clone(), self.teller())),
+            rows: Rc::new(Rows::new(place.clone(), self.looks.clone(), self.teller())),
         }
     }
 
@@ -599,6 +679,7 @@ impl App {
         let chosen = chosen.filter(|_| active == last);
         let here = self.here();
         window.set_view(view);
+        self.looks.on.set(view == 0);
         {
             let mut state = self.state.borrow_mut();
             state.likes.view = view;
@@ -676,8 +757,17 @@ impl App {
         let open: Vec<(Rc<Rows>, Option<pane::Shown>)> = {
             let state = self.state.borrow();
             let all = state.open.iter();
-            all.map(|open| (open.rows.clone(), open.pane.take())).collect()
+            all.map(|open| (open.rows.clone(), open.pane.take()))
+                .collect()
         };
+        let scale = self.window().window().scale_factor();
+        self.looks.scale.set(scale);
+        let came = self.looks.take();
+        for (rows, _) in &open {
+            if !came.is_empty() {
+                rows.pictures_came(&came);
+            }
+        }
         let mut gone = None;
         let active = self.active();
         for (column, (rows, shown)) in open.into_iter().enumerate() {
@@ -695,6 +785,7 @@ impl App {
                 let at = at.and_then(|key| shown.find(&key));
                 window.set_current(at.map_or(-1, |at| at as i32));
             }
+            log::debug!("column {column}: {} files", shown.len());
             rows.show(shown);
             self.choose_wanted(column);
         }
@@ -770,11 +861,14 @@ impl App {
         let (Some(open), Some(last)) = (state.open.get(active), state.open.last()) else {
             return;
         };
-        let chosen = open.rows.chosen_rows();
+        let (rows, last_rows) = (open.rows.clone(), last.rows.clone());
+        let (is_last, here) = (active + 1 == state.open.len(), last.pane.place.clone());
+        drop(state);
+        let chosen = rows.chosen_rows();
         window.set_chosen(chosen.len() as i32);
-        let shown = open.rows.shown();
-        let count = if chosen.is_empty() || (active + 1 < state.open.len()) {
-            words::items(last.rows.row_count() as u64)
+        let shown = rows.shown();
+        let count = if chosen.is_empty() || !is_last {
+            words::items(last_rows.row_count() as u64)
         } else {
             let sizes = chosen.iter().map(|&row| shown.entry(row).size);
             let count = format!("{} of {} chosen", chosen.len(), shown.len());
@@ -784,12 +878,13 @@ impl App {
             }
         };
         window.set_count(count.into());
-        let shown = last.rows.shown();
+        drop(shown);
+        let shown = last_rows.shown();
         let room = shown.free.map(|free| format!("{} free", words::size(free)));
         window.set_room(room.unwrap_or_default().into());
         let (icon, title) = match (&shown.ended, shown.len()) {
             (Some(fault), _) => ("alert-circle", fault.to_string()),
-            (None, 0) if !shown.reading => match last.pane.place {
+            (None, 0) if !shown.reading => match here {
                 Place::Trash => ("trash-2", "Empty".into()),
                 Place::Folder(_) => ("folder", "Empty".into()),
             },
@@ -797,12 +892,151 @@ impl App {
         };
         window.set_state_icon(icon.into());
         window.set_state_title(title.into());
+        drop(shown);
+        if window.get_preview() {
+            self.show_preview(active, &chosen);
+        }
+    }
+
+    /// What is known about the chosen ones, or about this folder.
+    fn show_preview(&self, active: usize, chosen: &[usize]) {
+        let window = self.window();
+        let Some(rows) = self.rows(active) else {
+            return;
+        };
+        let trash = self.here() == Some(Place::Trash);
+        let shown = rows.shown();
+        let entries: Vec<_> = chosen.iter().map(|&row| shown.entry(row)).collect();
+        let paths: Vec<_> = chosen.iter().filter_map(|&row| rows.path(row)).collect();
+        let paths = match (&paths[..], self.here()) {
+            ([], Some(Place::Folder(here))) => vec![here],
+            _ => paths,
+        };
+        let changes: Vec<_> = entries.iter().map(|e| (e.modified, e.size)).collect();
+        let changed = |known: &Known| known.paths != paths || known.entries != changes;
+        let new = self.state.borrow().preview.as_ref().is_none_or(changed);
+        let folders = entries.iter().any(|entry| entry.kind.is_folder());
+        let count = |row: usize| rows.count(shown.key(row)).map(|count| count.to_string());
+        let day = if trash { "Deleted" } else { "Changed" };
+        let mut picture = None;
+        let (icon, name, kind, facts, action) = match &entries[..] {
+            [] => {
+                let here = if trash { "trash-2" } else { "folder" };
+                let kind = if trash { "" } else { "Folder" };
+                let items = Some(shown.len().to_string());
+                let action = if trash { "Empty Trash" } else { "New folder" };
+                let name = window.get_name().to_string();
+                (here, name, kind.to_owned(), vec![("Items", items)], action)
+            }
+            [one] => {
+                let (icon, kind) = words::kind(&one.name, one.kind);
+                let mut facts = Vec::new();
+                if folders {
+                    facts.push(("Items", count(chosen[0])));
+                    facts.push(("Size", None));
+                } else {
+                    facts.push(("Size", Some(words::size(one.size))));
+                }
+                if icon == "image" {
+                    let scale = window.window().scale_factor();
+                    let side = |length: f64| (length * f64::from(scale)).ceil() as u32;
+                    let high = side(file::PREVIEW_PICTURE_TALLEST);
+                    picture = Some((side(2. * file::PREVIEW_WIDTH), high));
+                    facts.push(("Taken", None));
+                    facts.push(("Pixels", None));
+                }
+                facts.push((day, Some(words::day(one.modified))));
+                let name = one.name.to_string_lossy().into_owned();
+                (icon, name, kind, facts, "Open")
+            }
+            many => {
+                let mut kinds = many.iter().map(|one| words::kind(&one.name, one.kind).1);
+                let first = kinds.next().unwrap_or_default();
+                let kind = if kinds.all(|kind| kind == first) {
+                    first
+                } else {
+                    String::new()
+                };
+                let size = many.iter().map(|one| one.size).sum();
+                let size = (!folders).then(|| words::size(size));
+                let name = format!("{} chosen", many.len());
+                ("layers", name, kind, vec![("Size", size)], "Open")
+            }
+        };
+        let action = if trash && !entries.is_empty() {
+            "Put back"
+        } else {
+            action
+        };
+        window.set_known_icon(icon.into());
+        window.set_known_name(name.into());
+        window.set_known_kind(kind.into());
+        window.set_known_action(action.into());
+        let mut state = self.state.borrow_mut();
+        if new {
+            // The old picture belongs to something else.
+            window.set_known_picture(slint::Image::default());
+            let find = !entries.is_empty() && (folders || picture.is_some());
+            let finder = find.then(|| Finder::start(paths.clone(), picture, self.teller()));
+            state.preview = Some(Known {
+                paths,
+                entries: changes,
+                facts,
+                finder,
+            });
+        } else if let Some(known) = &mut state.preview {
+            // What was found out already stays; only the number of items can be new.
+            for (name, value) in facts {
+                let mut old = known.facts.iter_mut().filter(|old| old.0 == name);
+                if let (Some(old), true) = (old.next(), value.is_some()) {
+                    old.1 = value;
+                }
+            }
+        }
+        let Some(known) = &mut state.preview else {
+            return;
+        };
+        if let Some(found) = known.finder.as_ref().and_then(Finder::take) {
+            known.finder = None;
+            if picture.is_some() {
+                let taken = found.taken.as_deref().and_then(words::camera_day);
+                let pixels = found.pixels.map(|(w, h)| format!("{w} × {h}"));
+                // Without an answer there is no such line.
+                known.facts.retain_mut(|(name, value)| {
+                    match *name {
+                        "Taken" => value.clone_from(&taken),
+                        "Pixels" => value.clone_from(&pixels),
+                        _ => {}
+                    }
+                    value.is_some()
+                });
+                if let Some(pixels) = found.picture {
+                    window.set_known_picture(slint::Image::from_rgba8_premultiplied(pixels));
+                }
+            } else {
+                for (_, value) in known.facts.iter_mut().filter(|(name, _)| *name == "Size") {
+                    *value = Some(words::size(found.size));
+                }
+            }
+        }
+        let facts = known.facts.iter().map(|(name, value)| ui::Fact {
+            name: (*name).into(),
+            value: value.as_deref().unwrap_or_default().into(),
+            waits: value.is_none(),
+        });
+        let facts: Vec<_> = facts.collect();
+        let old: Vec<_> = window.get_known().iter().collect();
+        if old != facts {
+            window.set_known(ModelRc::new(VecModel::from(facts)));
+        }
     }
 
     // ---- Choosing and opening
 
     fn clicked(&self, column: usize, row: usize, more: bool, range: bool) {
-        let Some(rows) = self.rows(column) else { return };
+        let Some(rows) = self.rows(column) else {
+            return;
+        };
         rows.click(row, more, range);
         self.state.borrow_mut().wanted = None;
         self.choice_changed(column);
@@ -832,7 +1066,10 @@ impl App {
             if place(column + 1) == next && state.open.len() <= column + 2 {
                 return;
             }
-            (place(state.open.len() - 1), place(column) == Some(Place::Trash))
+            (
+                place(state.open.len() - 1),
+                place(column) == Some(Place::Trash),
+            )
         };
         // Nothing in the trash opens.
         let next = next.filter(|_| !trash);
@@ -866,7 +1103,9 @@ impl App {
     }
 
     fn opened(&self, column: usize, row: usize) {
-        let Some(rows) = self.rows(column) else { return };
+        let Some(rows) = self.rows(column) else {
+            return;
+        };
         let trash = self.here() == Some(Place::Trash);
         if trash || row >= rows.row_count() {
             return;
@@ -931,7 +1170,9 @@ impl App {
                 }
             });
         let column = self.active();
-        let Some(rows) = self.rows(column) else { return };
+        let Some(rows) = self.rows(column) else {
+            return;
+        };
         let Some(row) = rows.starting_with(&text) else {
             return;
         };
@@ -1013,7 +1254,9 @@ impl App {
             (None, item)
         };
         let trash = self.here() == Some(Place::Trash);
-        let one = self.rows(column).is_some_and(|rows| rows.chosen_count() == 1);
+        let one = self
+            .rows(column)
+            .is_some_and(|rows| rows.chosen_count() == 1);
         let mut items = Vec::new();
         if trash && row >= 0 {
             items.push(item(Act::PutBack, "Put back", "rotate-ccw", ""));
@@ -1054,9 +1297,12 @@ impl App {
 
     fn act(self: &Rc<Self>, act: Act) {
         let column = self.active();
-        let Some(rows) = self.rows(column) else { return };
+        let Some(rows) = self.rows(column) else {
+            return;
+        };
         let trash = self.here() == Some(Place::Trash);
         let chosen = rows.chosen_paths();
+        log::debug!("{act:?}, {} chosen", chosen.len());
         match act {
             Act::Open => {
                 if let Some(&row) = rows.chosen_rows().first() {
@@ -1177,7 +1423,10 @@ impl App {
             };
             ask
         };
-        let dialogs = self.window().global::<ui::Dialogs>().invoke_ask(ask.question, ask.words.into());
+        let dialogs = self
+            .window()
+            .global::<ui::Dialogs>()
+            .invoke_ask(ask.question, ask.words.into());
         self.state.borrow_mut().asking = Some((dialogs, ask.then));
     }
 
@@ -1206,7 +1455,12 @@ impl App {
 
     fn ask_name(self: &Rc<Self>, path: PathBuf, name: String, trouble: &str) {
         self.ask(Ask {
-            question: question("Rename".into(), trouble.into(), "Name", &["Cancel", "Rename"]),
+            question: question(
+                "Rename".into(),
+                trouble.into(),
+                "Name",
+                &["Cancel", "Rename"],
+            ),
             words: name.clone(),
             then: Box::new(move |app, button, words| {
                 if button != 1 || *words == *name {
@@ -1228,7 +1482,12 @@ impl App {
             return;
         };
         self.ask(Ask {
-            question: question("New folder".into(), trouble.into(), "Name", &["Cancel", "Create"]),
+            question: question(
+                "New folder".into(),
+                trouble.into(),
+                "Name",
+                &["Cancel", "Create"],
+            ),
             words: name,
             then: Box::new(move |app, button, words| {
                 if button != 1 {
@@ -1255,7 +1514,12 @@ impl App {
             }
             many => format!("Delete {} for good?", words::items(many.len() as u64)),
         };
-        let mut question = question(title, "This can't be undone.".into(), "", &["Cancel", "Delete"]);
+        let mut question = question(
+            title,
+            "This can't be undone.".into(),
+            "",
+            &["Cancel", "Delete"],
+        );
         question.buttons = buttons(&["Cancel", "Delete"], true);
         self.ask(Ask {
             question,
@@ -1285,7 +1549,12 @@ impl App {
             .collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         self.ask(Ask {
-            question: question(format!("“{name}” is already there"), String::new(), "", &words),
+            question: question(
+                format!("“{name}” is already there"),
+                String::new(),
+                "",
+                &words,
+            ),
             words: String::new(),
             then: Box::new(move |_, button, _| {
                 let answer = match button {
@@ -1360,14 +1629,12 @@ impl App {
     }
 
     /// The same for each of several things.
-    fn each<T: Send + 'static>(
+    fn each<T: Named + Send + 'static>(
         &self,
         deed: Deed,
         all: Vec<T>,
         one: impl Fn(&T) -> Result<Option<Step>, Fault> + Send + 'static,
-    ) where
-        T: Named,
-    {
+    ) {
         self.work(deed, None, move |control, talk| {
             let mut report = Report::default();
             let mut now = Progress {
@@ -1388,7 +1655,7 @@ impl App {
                     }),
                 }
                 now.items += 1;
-                if now.items % 64 == 0 {
+                if now.items.is_multiple_of(64) {
                     talk.progress(&now);
                 }
             }
@@ -1488,6 +1755,14 @@ impl App {
             at.map(|at| state.works.remove(at))
         };
         let Some(work) = work else { return };
+        log::debug!(
+            "{:?} ended after {:.0?}: {} done, {} problems, {:?}",
+            work.deed,
+            work.start.elapsed(),
+            report.done.steps.len(),
+            report.problems.len(),
+            report.ended
+        );
         let trouble = work::trouble(work.deed, &report);
         let count = report.done.steps.len();
         match work.deed {
@@ -1536,7 +1811,10 @@ impl App {
     /// What takes a little longer shows at the bottom.
     fn show_works(&self) {
         let state = self.state.borrow();
-        let long = state.works.iter().filter(|work| work.start.elapsed() >= LONG);
+        let long = state
+            .works
+            .iter()
+            .filter(|work| work.start.elapsed() >= LONG);
         let rows: Vec<ui::Work> = long
             .map(|work| ui::Work {
                 icon: work.deed.icon().into(),

@@ -1,7 +1,7 @@
 // The Files window: places on the left, the open folder on the right.
 import {
     PorcelainWindow, Art, Theme, Tokens, Picks, Choice, Joined, IconButton, Menus, MenuItem, UprightLine, Line,
-    File, Files, FileList, FileColumn, FileColumns, Shelf, PathBar, Toolbar, StatusBar, Transfer, State, Scroller, Dialogs, Toasts,
+    File, Files, FileList, FileColumn, FileColumns, Shelf, FileColumn, Preview, Fact, PathBar, Toolbar, StatusBar, Transfer, State, Scroller, Dialogs, Toasts,
 } from "@porcelain";
 
 export { Art, Theme, Dialogs, Toasts, Menus, File, Shelf }
@@ -30,6 +30,7 @@ export component FilesWindow inherits PorcelainWindow {
     in property <[File]> files;
     in property <[Shelf]> shelves;
     in-out property <int> active;
+    out property <length> columns-width;
     in property <int> chosen;
     in property <int> start: -1;
     in-out property <int> current: -1;
@@ -39,6 +40,15 @@ export component FilesWindow inherits PorcelainWindow {
     in property <string> state-icon;
     in property <string> state-title;
 
+    // What is known about the chosen ones, on the right.
+    in-out property <bool> preview;
+    in property <image> known-picture;
+    in property <string> known-icon;
+    in property <string> known-name;
+    in property <string> known-kind;
+    in property <[Fact]> known;
+    in property <string> known-action;
+
     in property <[Work]> works;
     in property <string> count;
     in property <string> room;
@@ -46,6 +56,8 @@ export component FilesWindow inherits PorcelainWindow {
     callback went(index: int);
     callback stepped(index: int);
     callback viewed(view: int);
+    callback preview-changed(on: bool);
+    callback preview-acted;
     callback sorted(column: int, down: bool);
     // The first number is the column.
     callback clicked(column: int, index: int, more: bool, range: bool);
@@ -243,12 +255,21 @@ export component FilesWindow inherits PorcelainWindow {
                             root.viewed(i);
                         }
                     }
+                    Joined {
+                        stay: true;
+                        items: [{ icon: "info", name: "Preview", on: root.preview }];
+                        clicked(_) => {
+                            root.preview-changed(!root.preview);
+                        }
+                    }
                 }
                 Line {
                     inset: 0px;
                 }
-                Rectangle {
-                    vertical-stretch: 1;
+                HorizontalLayout {
+                vertical-stretch: 1;
+                if root.view != 2: Rectangle {
+                    horizontal-stretch: 1;
                     if root.view == 0: icons := Files {
                         private property <int> enters: root.enters;
                         changed enters => {
@@ -311,11 +332,11 @@ export component FilesWindow inherits PorcelainWindow {
                         init => {
                             self.focus();
                         }
-                        columns: [
-                            { name: root.trash ? "Deleted" : "Changed", width: Tokens.file-date-width },
-                            { name: "Size", width: Tokens.file-size-width, end: true },
-                            { name: "Kind", width: Tokens.file-kind-width },
-                        ];
+                        private property <FileColumn> date: { name: root.trash ? "Deleted" : "Changed", width: Tokens.file-date-width };
+                        private property <FileColumn> size: { name: "Size", width: Tokens.file-size-width, end: true };
+                        private property <FileColumn> kind: { name: "Kind", width: Tokens.file-kind-width };
+                        // Beside the preview, names need the room.
+                        columns: root.preview ? [self.date, self.size] : [self.date, self.size, self.kind];
                         files: root.files;
                         chosen: root.chosen;
                         start: root.start;
@@ -353,7 +374,23 @@ export component FilesWindow inherits PorcelainWindow {
                             root.menu(0, i, x, y);
                         }
                     }
-                    if root.view == 2: FileColumns {
+                    // Under the mouse is still the folder: it takes files and has a menu.
+                    if root.state-title != "": State {
+                        width: 100%;
+                        height: 100%;
+                        icon: root.state-icon;
+                        title: root.state-title;
+                    }
+                }
+                    if root.view == 2: columns := FileColumns {
+                        horizontal-stretch: root.preview ? 0 : 1;
+                        // Tests look at it.
+                        changed width => {
+                            root.columns-width = self.width;
+                        }
+                        init => {
+                            root.columns-width = self.width;
+                        }
                         private property <int> holds: root.holds;
                         changed holds => {
                             // A question keeps it.
@@ -392,13 +429,20 @@ export component FilesWindow inherits PorcelainWindow {
                             root.menu(c, i, x, y);
                         }
                     }
-                    // Under the mouse is still the folder: it takes files and has a menu.
-                    if root.state-title != "" && root.view != 2: State {
-                        width: 100%;
-                        height: 100%;
-                        icon: root.state-icon;
-                        title: root.state-title;
+                if root.preview && root.view != 2: UprightLine { }
+                if root.preview: Preview {
+                    horizontal-stretch: root.view == 2 ? 1 : 0;
+                    min-width: Tokens.file-preview-width;
+                    picture: root.known-picture;
+                    icon: root.known-icon;
+                    name: root.known-name;
+                    kind: root.known-kind;
+                    facts: root.known;
+                    action: root.known-action;
+                    acted => {
+                        root.preview-acted();
                     }
+                }
                 }
                 Line {
                     inset: 0px;
