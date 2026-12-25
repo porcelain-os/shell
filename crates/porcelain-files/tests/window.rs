@@ -155,6 +155,24 @@ fn choosing(desk: &Desk) {
 }
 
 fn columns(desk: &Desk) {
+    // Every view has the keyboard as soon as it is chosen.
+    desk.file("Flat/a.txt", "a");
+    let mut screen = desk.open(&desk.home.join("Flat"));
+    for view in [2, 0, 1, 2] {
+        screen.ui().invoke_viewed(view);
+        screen.wait(50);
+        assert_eq!(screen.chosen().len(), 0, "view {view}");
+        screen.key(Key::DownArrow);
+        assert_eq!(screen.chosen(), ["a.txt"], "view {view}");
+        let column = if view == 2 {
+            screen.ui().get_active()
+        } else {
+            0
+        };
+        screen.ui().invoke_nothing(column);
+    }
+    drop(screen);
+    fs::remove_dir_all(desk.home.join("Flat")).unwrap();
     desk.file("Side/One/Two/x.txt", "x");
     desk.file("Side/One/y.txt", "y");
     desk.file("Side/z.txt", "z");

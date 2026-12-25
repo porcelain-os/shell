@@ -377,6 +377,7 @@ export component FilesWindow inherits PorcelainWindow {
                         }
                         init => {
                             root.columns-width = self.width;
+                            self.hold();
                         }
                         private property <int> holds: root.holds;
                         changed holds => {
