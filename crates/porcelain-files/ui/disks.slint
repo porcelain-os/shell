@@ -1,0 +1,305 @@
+// The Disks window: all disks on the left, what is on the chosen one on the right.
+import {
+    PorcelainWindow, Theme, Tokens, Picks, Choice, UprightLine, Line, Scroller, Parts, Bar, Card, CardPick, CardPicks, ListRow, Small, Words,
+    Button, Middle, Dots, Transfer, State, Dialog, DialogButton, Field, Segments, Toggle, Slider,
+} from "@porcelain";
+
+// What is being done to the chosen disk.
+export struct Working {
+    name: string,
+    under: string,
+    value: float,
+    // It takes long, and can be stopped.
+    long: bool,
+}
+
+// The one question that is open, and which controls are in it.
+export struct Asking {
+    icon: string,
+    title: string,
+    text: string,
+    name: bool,
+    for-whom: bool,
+    size: bool,
+    overwrite: bool,
+    buttons: [DialogButton],
+}
+
+export component DisksWindow inherits PorcelainWindow {
+    in property <[Choice]> places;
+    in-out property <int> place: -1;
+    in property <[Bar]> bars;
+    in property <float> whole;
+    in property <float> free;
+    in property <string> free-text;
+    in property <[CardPick]> parts;
+    in-out property <int> part: -1;
+    // Nothing on this disk can be changed: it is only shown.
+    in property <bool> shown-only;
+    in property <string> why-not;
+    in property <bool> renames;
+    in property <bool> resizes;
+    // The chosen one is a partition, and not the whole disk.
+    in property <bool> partition;
+    in property <bool> has-room;
+    in property <bool> works;
+    in property <Working> work;
+    in property <string> state-title;
+
+    in-out property <bool> asks;
+    in property <Asking> asking;
+    in-out property <string> name;
+    in-out property <int> for-whom;
+    in-out property <float> size;
+    in property <string> size-text;
+    in-out property <bool> overwrite;
+    // Under the controls: how things will be, or what doesn't work.
+    in property <string> note;
+
+    callback went(index: int);
+    callback ejected(index: int);
+    callback chose(index: int);
+    callback act(what: string);
+    callback answered(button: int);
+    callback edited;
+    callback stopped;
+    // Called from other threads.
+    callback news;
+    callback settings-changed;
+
+    title: "Disks";
+    preferred-width: Tokens.settings-width;
+    preferred-height: Tokens.settings-height;
+    min-width: Tokens.settings-sidebar-width + Tokens.dialog-width;
+    min-height: Tokens.dialog-width;
+
+    // The glass: niri blurs what's behind it.
+    Rectangle {
+        background: Theme.glass;
+    }
+    HorizontalLayout {
+        Scroller {
+            width: Tokens.settings-sidebar-width;
+            content-height: side.preferred-height;
+            side := VerticalLayout {
+                y: 0px;
+                height: self.preferred-height;
+                padding: Tokens.settings-sidebar-padding;
+                padding-top: Tokens.settings-sidebar-top;
+                Picks {
+                    name: "Disks";
+                    items: root.places;
+                    current <=> root.place;
+                    picked(i) => {
+                        root.went(i);
+                    }
+                    acted(i) => {
+                        root.ejected(i);
+                    }
+                }
+            }
+        }
+        UprightLine { }
+        Rectangle {
+            horizontal-stretch: 1;
+            if root.state-title != "": State {
+                width: 100%;
+                height: 100%;
+                icon: "hard-drive";
+                title: root.state-title;
+            }
+            // Nothing until it is known which disks there are.
+            if root.state-title == "" && root.place >= 0: Scroller {
+                width: 100%;
+                height: 100%;
+                content-height: page.preferred-height;
+                page := VerticalLayout {
+                    y: 0px;
+                    height: self.preferred-height;
+                    padding: Tokens.space-huge;
+                    padding-top: Tokens.space-large;
+                    spacing: Tokens.space-large;
+                    Parts {
+                        parts: root.bars;
+                        whole: root.whole;
+                        free: root.free;
+                        free-text: root.free-text;
+                    }
+                    if root.why-not != "": Small {
+                        text: root.why-not;
+                    }
+                    if root.shown-only && root.parts.length > 0: Card {
+                        VerticalLayout {
+                            for part[i] in root.parts: Rectangle {
+                                height: row.height;
+                                row := ListRow {
+                                    width: 100%;
+                                    icon: part.icon;
+                                    text: part.text;
+                                    under: part.under;
+                                    Small {
+                                        text: part.value;
+                                    }
+                                }
+                                if i > 0: Line {
+                                    y: 0px;
+                                }
+                            }
+                        }
+                    }
+                    if !root.shown-only && root.parts.length > 0: CardPicks {
+                        name: "Partitions";
+                        items: root.parts;
+                        current <=> root.part;
+                        picked(i) => {
+                            root.chose(i);
+                        }
+                    }
+                    if !root.shown-only && root.part >= 0 && (root.renames || root.partition): HorizontalLayout {
+                        alignment: start;
+                        spacing: Tokens.space-small;
+                        if root.renames: Button {
+                            text: "Rename";
+                            enabled: !root.works;
+                            clicked => {
+                                root.act("rename");
+                            }
+                        }
+                        if root.resizes: Button {
+                            text: "Resize";
+                            enabled: !root.works;
+                            clicked => {
+                                root.act("resize");
+                            }
+                        }
+                        if root.partition: Button {
+                            text: "Format";
+                            enabled: !root.works;
+                            clicked => {
+                                root.act("format");
+                            }
+                        }
+                        if root.partition: Button {
+                            text: "Delete";
+                            red: true;
+                            enabled: !root.works;
+                            clicked => {
+                                root.act("delete");
+                            }
+                        }
+                    }
+                    if !root.shown-only: HorizontalLayout {
+                        alignment: start;
+                        spacing: Tokens.space-small;
+                        if root.has-room: Button {
+                            icon: "plus";
+                            text: "New partition";
+                            enabled: !root.works;
+                            clicked => {
+                                root.act("create");
+                            }
+                        }
+                        Button {
+                            text: "Format whole disk";
+                            enabled: !root.works;
+                            clicked => {
+                                root.act("format-all");
+                            }
+                        }
+                    }
+                    if root.works && !root.work.long: HorizontalLayout {
+                        alignment: start;
+                        spacing: Tokens.space-medium;
+                        Middle {
+                            Dots { }
+                        }
+                        Words {
+                            text: root.work.name;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if root.works && root.work.long: Transfer {
+                        icon: "hard-drive";
+                        name: root.work.name;
+                        under: root.work.under;
+                        value: root.work.value;
+                        busy: root.work.value < 0;
+                        pauses: false;
+                        stopped => {
+                            root.stopped();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private property <int> opened;
+    dialog := Dialog {
+        open <=> root.asks;
+        icon: root.asking.icon;
+        title: root.asking.title;
+        text: root.asking.text;
+        buttons: root.asking.buttons;
+        opened => {
+            root.opened += 1;
+        }
+        answered(button) => {
+            root.answered(button);
+        }
+        if root.asking.name: Field {
+            hint: "Name";
+            text <=> root.name;
+            private property <int> opened: root.opened;
+            changed opened => {
+                self.take-focus();
+                self.choose-all();
+            }
+            init => {
+                self.take-focus();
+                self.choose-all();
+            }
+            edited => {
+                root.edited();
+            }
+        }
+        if root.asking.for-whom: Segments {
+            name: "For";
+            each: (dialog.inside-width - 2 * Tokens.settings-segment-inset) / 3;
+            choices: [{ text: "Any computer" }, { text: "Old devices" }, { text: "Porcelain OS" }];
+            current <=> root.for-whom;
+            picked => {
+                root.edited();
+            }
+        }
+        if root.asking.size: HorizontalLayout {
+            spacing: Tokens.space-medium;
+            Slider {
+                name: "Size";
+                horizontal-stretch: 1;
+                value <=> root.size;
+                changed-to => {
+                    root.edited();
+                }
+            }
+            Words {
+                text: root.size-text;
+                vertical-alignment: center;
+            }
+        }
+        if root.asking.overwrite: HorizontalLayout {
+            Words {
+                text: "Overwrite everything";
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Toggle {
+                name: "Overwrite everything";
+                on <=> root.overwrite;
+            }
+        }
+        if root.note != "": Small {
+            text: root.note;
+        }
+    }
+}

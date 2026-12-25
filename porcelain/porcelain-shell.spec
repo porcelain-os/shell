@@ -54,6 +54,12 @@ Requires(postun): fontconfig
 Requires:       upower
 # USB sticks: finds, opens and ejects them.
 Requires:       udisks2
+# What it formats, checks and resizes with.
+Requires:       btrfs-progs
+Requires:       dosfstools
+Requires:       e2fsprogs
+Requires:       exfatprogs
+Requires:       xfsprogs
 # UDisks2 calls its eject.
 Requires:       util-linux
 # The names of the keyboard layouts.
@@ -110,8 +116,8 @@ install -Dpm0644 data/tmpfiles/porcelain-shell.conf -t %{buildroot}%{_tmpfilesdi
 install -Dpm0644 data/polkit/50-porcelain-commands.rules -t %{buildroot}%{_datadir}/polkit-1/rules.d
 install -Dpm0644 data/profile/porcelain-brew.sh -t %{buildroot}%{_sysconfdir}/profile.d
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
-install -Dpm0644 data/porcelain-files.desktop -t %{buildroot}%{_datadir}/applications
-install -Dpm0644 data/porcelain-files.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
+install -Dpm0644 data/porcelain-{disks,files}.desktop -t %{buildroot}%{_datadir}/applications
+install -Dpm0644 data/porcelain-{disks,files}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 # Red Hat Display's weights, corrected so Medium text gets the Medium face.
@@ -154,8 +160,10 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_datadir}/polkit-1/rules.d/50-porcelain-commands.rules
 %config(noreplace) %{_sysconfdir}/profile.d/porcelain-brew.sh
 %{_datadir}/porcelain-shell/
+%{_datadir}/applications/porcelain-disks.desktop
 %{_datadir}/applications/porcelain-files.desktop
 %{_datadir}/applications/porcelain-settings.desktop
+%{_datadir}/icons/hicolor/scalable/apps/porcelain-disks.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-files.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
 %{_datadir}/fontconfig/conf.avail/62-porcelain-redhat-weights.conf

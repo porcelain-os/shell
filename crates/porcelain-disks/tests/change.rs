@@ -61,7 +61,14 @@ impl Made {
             device,
             disks,
         };
-        until("it is seen", || made.find().is_some());
+        // UDisks2 can still show what was in the same place before.
+        let size = fs::metadata(&made.image).unwrap().len();
+        until("it is seen", || {
+            made.find().is_some_and(|disk| {
+                disk.size == size && matches!(disk.hold, Hold::Free | Hold::ReadOnly)
+            })
+        });
+        thread::sleep(Duration::from_millis(200));
         made
     }
 

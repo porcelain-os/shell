@@ -19,7 +19,7 @@ use dbus::message::MatchRule;
 
 use change::Lock;
 pub use change::{BadName, Change, For, New, SMALLEST, Sizes, Watch, Which, named, renames, sizes};
-pub use disk::{Disk, Hold, Part, Room, STEP, Table};
+pub use disk::{Disk, Hold, Part, Role, Room, STEP, Table};
 use volumes::{Drive, Objects};
 pub use volumes::{State, Volume};
 
@@ -92,6 +92,8 @@ impl fmt::Display for Trouble {
 impl From<dbus::Error> for Trouble {
     fn from(error: dbus::Error) -> Self {
         let words = error.message().unwrap_or_default();
+        // The windows say it in their own words, so this is the only place for these.
+        log::info!("UDisks2: {}: {words}", error.name().unwrap_or_default());
         // The system's own words, which start with a big letter or not.
         let small = words.to_lowercase();
         let has = |what: &str| small.contains(what);
@@ -247,6 +249,11 @@ impl Disks {
                 },
             }
         }
+    }
+
+    /// The same as `follow`, for whole disks.
+    pub fn follow_disks(&self, mut tell: impl FnMut(Vec<Disk>) -> bool) -> Trouble {
+        self.follow(|_, _| tell(self.disks().unwrap_or_default()))
     }
 
     /// Calls `tell` with all volumes, now and whenever something about them changes. Returns only

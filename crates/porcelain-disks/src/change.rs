@@ -19,7 +19,7 @@ use crate::volumes::{self, State, Volume};
 use crate::{Disks, FILESYSTEM, FOREVER, Trouble, UDISKS, quiet};
 
 const BLOCK: &str = volumes::BLOCK;
-const JOB: &str = "org.freedesktop.UDisks2.Job";
+pub const JOB: &str = "org.freedesktop.UDisks2.Job";
 const ENCRYPTED: &str = "org.freedesktop.UDisks2.Encrypted";
 
 /// How often it looks how far something is.
@@ -27,9 +27,8 @@ const LOOK: Duration = Duration::from_millis(250); // not a design value
 /// What was just changed shows up a moment later.
 const SHOWS_UP: Duration = Duration::from_secs(10); // not a design value
 
-/// Old computers and cameras can't read larger ones.
+/// The table for old devices ends there.
 const DOS_MOST: u64 = 2 << 40;
-const FAT_MOST: u64 = 2 << 40;
 
 /// What it is for, which decides the format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,6 +43,9 @@ pub enum For {
 }
 
 impl For {
+    /// Old computers and cameras can't read larger ones.
+    pub const OLD_MOST: u64 = 2 << 40;
+
     /// What UDisks2 calls the format.
     pub fn kind(self) -> &'static str {
         match self {
@@ -74,7 +76,7 @@ impl For {
     pub fn fits(self, size: u64) -> bool {
         match self {
             Self::Any => size >= 8 * STEP,
-            Self::Old => (8 * STEP..=FAT_MOST).contains(&size),
+            Self::Old => (8 * STEP..=Self::OLD_MOST).contains(&size),
             Self::Porcelain => size >= 128 * STEP,
         }
     }
@@ -221,7 +223,7 @@ impl Watch {
         self.stop.store(true, Ordering::Relaxed);
     }
 
-    fn is_stopped(&self) -> bool {
+    pub fn is_stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
 
@@ -649,9 +651,7 @@ impl Disks {
             };
             // What writes over everything is the only one that takes long, and the only one that
             // can be stopped with nothing half done: all was to go anyway.
-            let about = prop_cast::<Vec<dbus::Path>>(job, "Objects");
-            let on_it = about.is_some_and(|about| about.iter().any(|one| is_on(one, which)));
-            if !on_it || volumes::text(job, "Operation") != "format-erase" {
+            if !is_about(job, which) || volumes::text(job, "Operation") != "format-erase" {
                 continue;
             }
             erases = true;
@@ -684,6 +684,18 @@ impl Disks {
             }
         }
     }
+}
+
+/// Whether UDisks2 is working on this disk or a partition on it.
+pub fn is_about(job: &PropMap, disk: &str) -> bool {
+    let about = prop_cast::<Vec<dbus::Path>>(job, "Objects");
+    about.is_some_and(|about| about.iter().any(|one| is_on(one, disk)))
+}
+
+/// What the operations that change something start with.
+pub fn is_change(operation: &str) -> bool {
+    let changes = ["format-", "partition-", "filesystem-"];
+    changes.iter().any(|one| operation.starts_with(one)) && !operation.ends_with("mount")
 }
 
 /// Whether it is this disk or a partition on it. "sda1" is on "sda", but "sdaa" isn't, and "loop10"
@@ -833,6 +845,7 @@ mod tests {
             },
             offset: from * STEP,
             size: size * STEP,
+            ..Part::default()
         };
         Disk {
             object: "/sda".into(),

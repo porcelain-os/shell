@@ -8,7 +8,8 @@ use std::path::Path;
 
 use dbus::arg::{PropMap, prop_cast};
 
-use crate::volumes::{self, BLOCK, Objects, PARTITION, TABLE, Volume};
+use crate::change;
+use crate::volumes::{self, BLOCK, Objects, PARTITION, State, TABLE, Volume};
 
 /// Partitions start and end at whole ones of these, as every tool does it.
 pub const STEP: u64 = 1 << 20;
@@ -39,12 +40,55 @@ pub enum Table {
     Other,
 }
 
+/// What a partition is there for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    /// Files.
+    #[default]
+    Files,
+    /// What the computer needs to start.
+    Start,
+    /// Windows keeps it for itself.
+    Reserved,
+    /// To repair Windows, or to bring it back.
+    Rescue,
+}
+
+impl Role {
+    /// By the types that the makers of the systems gave them.
+    fn of(kind: &str) -> Self {
+        match kind {
+            "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+            | "bc13c2ff-59e6-4262-a352-b275fd6f7172"
+            | "21686148-6449-6e6f-744e-656564454649"
+            | "0xef" => Self::Start,
+            "e3c9e316-0b5c-4db8-817d-f92df00215ae" => Self::Reserved,
+            "de94bba4-06d1-4d40-a16a-bfd50179d6ac" | "0x27" => Self::Rescue,
+            _ => Self::Files,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Part {
     pub volume: Volume,
     pub offset: u64,
     /// Of the partition. What is on it can be smaller.
     pub size: u64,
+    /// How much of it is full, while it is open.
+    pub used: Option<u64>,
+    pub role: Role,
+    /// The running system uses it.
+    pub system: bool,
+}
+
+/// How much is on what is open there.
+fn used(volume: &Volume) -> Option<u64> {
+    let State::Open(at) = &volume.state else {
+        return None;
+    };
+    let about = rustix::fs::statvfs(at).ok()?;
+    Some((about.f_blocks.saturating_sub(about.f_bfree)) * about.f_frsize)
 }
 
 /// Room without a partition.
@@ -71,6 +115,10 @@ pub struct Disk {
     pub table: Table,
     /// In their order on the disk. One without a table is one part, if anything is on it.
     pub parts: Vec<Part>,
+    /// It is in the computer, and wasn't plugged in.
+    pub built_in: bool,
+    /// Something is being done with it right now, by anyone.
+    pub busy: bool,
     /// Parts in here that aren't shown, like the frame around the fifth and later ones.
     pub hidden: bool,
     pub hold: Hold,
@@ -219,15 +267,20 @@ fn disk(
                 continue;
             };
             let device = volumes::device(block);
-            names.extend(Path::new(&device).file_name().map(OsStr::to_owned));
+            let name = Path::new(&device).file_name();
+            names.extend(name.map(OsStr::to_owned));
             if volumes::is(part, "IsContainer") {
                 hidden = true;
                 continue;
             }
+            let volume = volumes::about(inner, other)?;
             parts.push(Part {
-                volume: volumes::about(inner, other)?,
+                used: used(&volume),
+                system: name.is_some_and(|name| system.is_on(name)),
+                volume,
                 offset: number(part, "Offset"),
                 size: number(part, "Size"),
+                role: Role::of(&volumes::text(part, "Type")),
             });
         }
         parts.sort_by_key(|part| part.offset);
@@ -235,9 +288,11 @@ fn disk(
         let whole = volumes::about(object, interfaces)?;
         if !whole.kind.is_empty() {
             let part = Part {
+                used: used(&whole),
+                system: system.is_on(&name),
                 volume: whole,
-                offset: 0,
                 size,
+                ..Part::default()
             };
             parts.push(part);
         }
@@ -251,7 +306,11 @@ fn disk(
     } else {
         Hold::Free
     };
+    let busy = objects.values().filter_map(|other| other.get(change::JOB));
+    let busy = busy.filter(|job| change::is_change(&volumes::text(job, "Operation")));
     Some(Disk {
+        built_in: volumes::is(block, "HintSystem"),
+        busy: { busy }.any(|job| change::is_about(job, object)),
         object: object.clone(),
         drive,
         turn: system.turn(&name),
@@ -331,11 +390,13 @@ impl System {
         holders.any(|one| depth == 0 || self.is_on_within(&one, depth - 1))
     }
 
-    /// Whether what is on it is open anywhere. One that can't be looked at is.
+    /// Whether what is on it is open anywhere, or unlocked. One that can't be looked at is.
     pub fn is_open(&self, device: &str) -> bool {
         let name = Path::new(device).file_name().unwrap_or_default();
+        let holders = fs::read_dir(self.blocks.join(name).join("holders"));
+        let held = holders.is_ok_and(|mut holders| holders.next().is_some());
         let names = self.names(name);
-        names.is_none_or(|names| self.places(&names).next().is_some())
+        held || names.is_none_or(|names| self.places(&names).next().is_some())
     }
 
     fn names(&self, name: &OsStr) -> Option<Names> {
@@ -432,6 +493,7 @@ mod tests {
         assert!(is_on("sdz1"), "unknown");
         let is_open = |device: &str| system.is_open(device);
         assert!(is_open("/dev/sdb1") && !is_open("/dev/sdd1") && is_open("/dev/dm-0"));
+        assert!(is_open("/dev/sdc1"), "unlocked");
         assert!(is_open("/dev/sdz1"), "unknown");
         fs::remove_dir_all(dir).unwrap();
     }

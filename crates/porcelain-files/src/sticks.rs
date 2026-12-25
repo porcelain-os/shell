@@ -2,6 +2,8 @@
 //! those that don't open or can't be let go.
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
 
 use porcelain_disks::{Disks, State, Trouble, Volume};
 
@@ -11,6 +13,8 @@ use crate::words;
 pub trait Keeper: Send + Sync {
     fn mount(&self, volume: &Volume) -> Result<PathBuf, Trouble>;
     fn eject(&self, volume: &Volume) -> Result<(), Trouble>;
+    /// The Disks window, with this one shown, or with the question whether to format it.
+    fn show_disks(&self, device: Option<&str>, format: bool);
 }
 
 /// UDisks2. Each of these can take long, and has a connection of its own.
@@ -23,6 +27,20 @@ impl Keeper for System {
 
     fn eject(&self, volume: &Volume) -> Result<(), Trouble> {
         Disks::connect()?.eject(volume)
+    }
+
+    fn show_disks(&self, device: Option<&str>, format: bool) {
+        // A program of its own: closing Files doesn't stop what it does.
+        let me = std::env::current_exe().unwrap_or_else(|_| "porcelain-files".into());
+        let mut disks = Command::new(me);
+        disks
+            .arg("--disks")
+            .args(device)
+            .args(format.then_some("--format"));
+        match disks.stdin(Stdio::null()).spawn() {
+            Ok(mut disks) => drop(thread::spawn(move || disks.wait())),
+            Err(err) => log::warn!("no Disks window: {err}"),
+        }
     }
 }
 
@@ -58,15 +76,46 @@ pub fn names<'a>(volumes: impl IntoIterator<Item = &'a Volume>) -> String {
     }
 }
 
+/// What went wrong. What the system itself says about it is only in the log.
+pub fn plain(trouble: &Trouble) -> String {
+    let text = match trouble {
+        Trouble::InUse(who) => {
+            // The name of the program isn't the name of the app.
+            let ours = |name: &String| match name.as_str() {
+                "porcelain-files" => "Files".into(),
+                _ => name.clone(),
+            };
+            let who: Vec<_> = who.iter().map(ours).collect();
+            match &who[..] {
+                [] => "Something else is using it.",
+                [one] => return format!("{one} is using it."),
+                [most @ .., last] => {
+                    return format!("{} and {last} are using it.", most.join(", "));
+                }
+            }
+        }
+        Trouble::Unknown => "Its format isn't known here.",
+        Trouble::Damaged => "It's damaged and needs a repair.",
+        Trouble::NotAllowed => "That isn't allowed.",
+        Trouble::Gone => "It was taken out.",
+        Trouble::Changed => "Something on it changed in the meantime.",
+        Trouble::Stopped => "It was stopped.",
+        Trouble::ReadOnly => "It's write-protected.",
+        Trouble::Name(_) => "It can't have that name.",
+        Trouble::Size => "That size isn't possible.",
+        Trouble::Full => "More is on it than fits.",
+        Trouble::Broken => "It can't be read or written. It may be broken.",
+        Trouble::Other(_) => "It didn't work.",
+    };
+    text.into()
+}
+
 /// Why it doesn't open: the title and the text. Nothing for one that is out again.
 pub fn why_closed(name: &str, trouble: &Trouble) -> Option<(String, String)> {
     let text = match trouble {
         Trouble::Gone => return None,
         Trouble::Unknown => "It's empty, or its format isn't known here.".into(),
-        Trouble::Damaged => "It's damaged and needs a repair.".into(),
-        Trouble::NotAllowed => "That isn't allowed.".into(),
-        Trouble::InUse(_) => "Something else is using it.".into(),
-        Trouble::Other(what) => what.clone(),
+        trouble => plain(trouble),
     };
     Some((format!("“{name}” can't be opened"), text))
 }
@@ -90,14 +139,8 @@ pub fn needs_repair(volume: &Volume) -> (String, String) {
 pub fn why_kept(names: &str, trouble: &Trouble) -> Option<(String, String)> {
     let text = match trouble {
         Trouble::Gone => return None,
-        Trouble::InUse(who) => match &who[..] {
-            [] => "Something on it is still open.".into(),
-            [one] => format!("{one} is using it."),
-            [most @ .., last] => format!("{} and {last} are using it.", most.join(", ")),
-        },
-        Trouble::NotAllowed => "That isn't allowed.".into(),
-        Trouble::Damaged | Trouble::Unknown => "It's damaged.".into(),
-        Trouble::Other(what) => what.clone(),
+        Trouble::InUse(who) if who.is_empty() => "Something on it is still open.".into(),
+        trouble => plain(trouble),
     };
     Some((format!("Don't take out {names} yet"), text))
 }
@@ -146,8 +189,13 @@ mod tests {
         };
         assert_eq!(who(&[]), "Something on it is still open.");
         assert_eq!(who(&["vlc"]), "vlc is using it.");
+        assert_eq!(who(&["porcelain-files"]), "Files is using it.");
         assert_eq!(who(&["bash", "vlc"]), "bash and vlc are using it.");
         assert_eq!(why_kept("“A”", &Trouble::Gone), None);
         assert_eq!(why_closed("A", &Trouble::Gone), None);
+        // Nobody has to read what the system says to programs.
+        let raw = Trouble::Other("Error creating file system: exit code 1".into());
+        assert_eq!(why_closed("A", &raw).unwrap().1, "It didn't work.");
+        assert_eq!(why_kept("“A”", &raw).unwrap().1, "It didn't work.");
     }
 }

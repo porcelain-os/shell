@@ -1,7 +1,8 @@
 #!/bin/bash
 # Opens the Files window in a real niri, without a screen: niri runs in a headless sway, both
 # drawn in software. Checks that the window opens and draws, that a double click opens a folder,
-# that Delete and Ctrl+Z move a file to the trash and back, and that it shows what others do.
+# that Delete and Ctrl+Z move a file to the trash and back, that it shows what others do, and that
+# the Disks window opens.
 #   test-files.sh path/to/porcelain-files [folder for the pictures]
 # Needs niri, sway, wlrctl, wtype, grim and Mesa's software renderer.
 set -euo pipefail
@@ -44,6 +45,7 @@ export NIRI_SOCKET WAYLAND_DISPLAY
 grab() { WAYLAND_DISPLAY=wayland-1 grim -t ppm -g '410,250 800x500' "$1.ppm"; }
 colors() { tail -c +16 "$1.ppm" | od -An -v -t x1 -w3 | sort -u | wc -l; }
 same() { [ "$(sha256sum < "$1.ppm")" = "$(sha256sum < "$2.ppm")" ]; }
+memory() { awk -v who="$2" '/^Pss:/ { print who " memory: " int($2 / 1000) " MB" }' "/proc/$1/smaps_rollup"; }
 titled() { niri msg windows | grep -q "Title: \"$1\""; }
 at() { # x y, like a mouse, in several steps
   for step in "-9999 -9999" "$1 $2" "2 0" "-2 0"; do
@@ -91,5 +93,16 @@ grab "$pictures/after"
 same "$pictures/before" "$pictures/after" && fail "a new file doesn't show"
 echo "follows the folder: ok"
 
+"$files" --disks > "$dir/disks.log" 2>&1 &
+disks=$!
+wait_for "Disks window" sh -c 'niri msg windows | grep -q "App ID: \"porcelain-disks\""'
+wait_for "its title" titled Disks
+sleep 1
+grab "$pictures/disks"
+same "$pictures/after" "$pictures/disks" && fail "the Disks window draws nothing"
+kill -0 "$disks" 2>/dev/null || fail "Disks stopped"
+echo "Disks opens and draws: ok"
+memory "$disks" "Disks'"
+
 kill -0 "$pid" 2>/dev/null || fail "Files stopped"
-awk '/^Pss:/ { print "memory: " int($2 / 1000) " MB" }' "/proc/$pid/smaps_rollup"
+memory "$pid" "Files'"

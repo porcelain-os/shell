@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use porcelain_files::disks::DisksApp;
 use porcelain_files::{Files, ui};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
@@ -147,13 +148,18 @@ impl Desk {
 
     pub fn open_sized(&self, folder: &Path, scale: f32) -> Screen {
         let files = porcelain_files::open(Some(folder.to_path_buf())).unwrap();
+        self.show(files, (1018., 640.), scale)
+    }
+
+    /// Any window of ours, at this size.
+    pub fn show<W: Open>(&self, files: W, (wide, high): (f32, f32), scale: f32) -> Screen<W> {
         let window = self.last.take().expect("it made a window");
-        let (wide, high) = ((1018. * scale) as usize, (640. * scale) as usize);
+        let (wide, high) = ((wide * scale) as usize, (high * scale) as usize);
         window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: scale,
         });
         window.set_size(PhysicalSize::new(wide as u32, high as u32));
-        files.window.show().unwrap();
+        files.show();
         window.dispatch_event(WindowEvent::WindowActiveChanged(true));
         let mut screen = Screen {
             files,
@@ -173,29 +179,73 @@ impl Drop for Desk {
     }
 }
 
-pub struct Screen {
-    pub files: Files,
+/// One of our windows.
+pub trait Open {
+    fn show(&self);
+    /// Whether it still waits for something that comes by itself in a moment.
+    fn waits(&self) -> bool {
+        false
+    }
+    /// For when a test fails.
+    fn about(&self) -> String;
+}
+
+impl Open for Files {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn waits(&self) -> bool {
+        let reads = self.is_reading();
+        if reads && self.window.get_files().row_count() == 0 {
+            assert_eq!(self.window.get_state_title(), "", "it isn't read yet");
+            assert_eq!(self.window.get_count(), "", "it isn't read yet");
+        }
+        reads
+    }
+
+    fn about(&self) -> String {
+        let files = self.window.get_files();
+        let chosen = files.iter().filter(|file| file.chosen);
+        let dialogs = self.window.global::<ui::Dialogs>();
+        let asks = dialogs.get_open().then(|| dialogs.get_question());
+        format!(
+            "{:?} {:?} “{}” question: {asks:?}",
+            names(files.iter()),
+            names(chosen),
+            self.window.get_count(),
+        )
+    }
+}
+
+impl Open for DisksApp {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let window = &self.window;
+        let asks = window.get_asks().then(|| window.get_asking());
+        let parts: Vec<_> = window.get_parts().iter().collect();
+        format!("{parts:?} {:?} question: {asks:?}", window.get_work())
+    }
+}
+
+pub struct Screen<W: Open = Files> {
+    pub files: W,
     window: Rc<MinimalSoftwareWindow>,
     tasks: Tasks,
     pixels: Vec<PremultipliedRgbaColor>,
     wide: usize,
 }
 
-impl Screen {
-    pub fn ui(&self) -> &ui::FilesWindow {
-        &self.files.window
-    }
-
+impl<W: Open> Screen<W> {
     /// What an event loop does in one go, and on until the folders are read, as a person would
     /// wait to see them: a busy computer takes its time. Says whether anything was drawn.
     pub fn turn(&mut self) -> bool {
         let start = Instant::now();
         let mut drawn = self.turn_once();
-        while self.files.is_reading() && start.elapsed() < Duration::from_secs(10) {
-            if self.names().is_empty() {
-                assert_eq!(self.ui().get_state_title(), "", "it isn't read yet");
-                assert_eq!(self.ui().get_count(), "", "it isn't read yet");
-            }
+        while self.files.waits() && start.elapsed() < Duration::from_secs(10) {
             sleep(Duration::from_millis(1));
             drawn |= self.turn_once();
         }
@@ -234,85 +284,31 @@ impl Screen {
             }
             assert!(
                 start.elapsed() < Duration::from_secs(10),
-                "never: {what}\n{:?} {:?} “{}” question: {:?}",
-                self.names(),
-                self.chosen(),
-                self.ui().get_count(),
-                self.question(),
+                "never: {what}\n{}",
+                self.files.about(),
             );
             sleep(Duration::from_millis(1));
         }
-    }
-
-    pub fn names(&self) -> Vec<String> {
-        names(self.ui().get_files().iter())
-    }
-
-    pub fn chosen(&self) -> Vec<String> {
-        names(self.ui().get_files().iter().filter(|file| file.chosen))
-    }
-
-    /// What is in each column, and what is chosen there.
-    pub fn columns(&self) -> Vec<(Vec<String>, Vec<String>)> {
-        let shelves = self.ui().get_shelves();
-        let columns = shelves.iter().map(|shelf| {
-            let chosen = shelf.files.iter().filter(|file| file.chosen);
-            (names(shelf.files.iter()), names(chosen))
-        });
-        columns.collect()
-    }
-
-    pub fn way(&self) -> Vec<String> {
-        let path = self.ui().get_path();
-        path.iter().map(Into::into).collect()
-    }
-
-    pub fn row(&self, name: &str) -> usize {
-        let names = self.names();
-        names
-            .iter()
-            .position(|one| one == name)
-            .unwrap_or_else(|| panic!("no “{name}” in {names:?}"))
-    }
-
-    pub fn question(&self) -> Option<(String, String, Vec<String>)> {
-        let dialogs = self.ui().global::<ui::Dialogs>();
-        let question = dialogs.get_question();
-        let buttons = question.buttons.iter().map(|one| one.text.into());
-        dialogs.get_open().then(|| {
-            (
-                question.title.into(),
-                question.text.into(),
-                buttons.collect(),
-            )
-        })
-    }
-
-    #[track_caller]
-    pub fn answer(&mut self, title: &str, button: &str) {
-        self.answer_with(title, button, None);
-    }
-
-    #[track_caller]
-    pub fn answer_with(&mut self, title: &str, button: &str, words: Option<&str>) {
-        self.until(&format!("the question “{title}”"), |screen| {
-            screen.question().is_some_and(|(now, ..)| now == title)
-        });
-        let (_, _, buttons) = self.question().unwrap();
-        let at = buttons.iter().position(|one| one == button);
-        let at = at.unwrap_or_else(|| panic!("no “{button}” in {buttons:?}"));
-        let dialogs = self.ui().global::<ui::Dialogs>();
-        if let Some(words) = words {
-            dialogs.set_words(words.into());
-        }
-        dialogs.invoke_reply(at as i32);
-        self.turn();
     }
 
     // ---- The mouse and the keys
 
     fn at(x: f32, y: f32) -> LogicalPosition {
         LogicalPosition::new(x, y)
+    }
+
+    /// How many colors there are from this column on: one, if nothing is drawn there.
+    #[allow(dead_code, reason = "not every test looks")]
+    pub fn colors_from(&self, x: usize) -> usize {
+        let wide = self.window.size().width as usize;
+        let rows = self.pixels.chunks_exact(wide);
+        let mut seen: Vec<_> = rows
+            .flat_map(|row| &row[x..])
+            .map(|p| [p.red, p.green, p.blue, p.alpha])
+            .collect();
+        seen.sort_unstable();
+        seen.dedup();
+        seen.len()
     }
 
     pub fn move_to(&mut self, x: f32, y: f32) {
@@ -407,6 +403,77 @@ impl Screen {
             to.copy_from_slice(&[p.red, p.green, p.blue, p.alpha]);
         }
         out.save_png(file).unwrap();
+    }
+}
+
+impl Screen {
+    pub fn ui(&self) -> &ui::FilesWindow {
+        &self.files.window
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        names(self.ui().get_files().iter())
+    }
+
+    pub fn chosen(&self) -> Vec<String> {
+        names(self.ui().get_files().iter().filter(|file| file.chosen))
+    }
+
+    /// What is in each column, and what is chosen there.
+    pub fn columns(&self) -> Vec<(Vec<String>, Vec<String>)> {
+        let shelves = self.ui().get_shelves();
+        let columns = shelves.iter().map(|shelf| {
+            let chosen = shelf.files.iter().filter(|file| file.chosen);
+            (names(shelf.files.iter()), names(chosen))
+        });
+        columns.collect()
+    }
+
+    pub fn way(&self) -> Vec<String> {
+        let path = self.ui().get_path();
+        path.iter().map(Into::into).collect()
+    }
+
+    pub fn row(&self, name: &str) -> usize {
+        let names = self.names();
+        names
+            .iter()
+            .position(|one| one == name)
+            .unwrap_or_else(|| panic!("no “{name}” in {names:?}"))
+    }
+
+    pub fn question(&self) -> Option<(String, String, Vec<String>)> {
+        let dialogs = self.ui().global::<ui::Dialogs>();
+        let question = dialogs.get_question();
+        let buttons = question.buttons.iter().map(|one| one.text.into());
+        dialogs.get_open().then(|| {
+            (
+                question.title.into(),
+                question.text.into(),
+                buttons.collect(),
+            )
+        })
+    }
+
+    #[track_caller]
+    pub fn answer(&mut self, title: &str, button: &str) {
+        self.answer_with(title, button, None);
+    }
+
+    #[track_caller]
+    pub fn answer_with(&mut self, title: &str, button: &str, words: Option<&str>) {
+        self.until(&format!("the question “{title}”"), |screen| {
+            screen.question().is_some_and(|(now, ..)| now == title)
+        });
+        let (_, _, buttons) = self.question().unwrap();
+        let at = buttons.iter().position(|one| one == button);
+        let at = at.unwrap_or_else(|| panic!("no “{button}” in {buttons:?}"));
+        let dialogs = self.ui().global::<ui::Dialogs>();
+        if let Some(words) = words {
+            dialogs.set_words(words.into());
+        }
+        dialogs.invoke_reply(at as i32);
+        self.turn();
     }
 }
 

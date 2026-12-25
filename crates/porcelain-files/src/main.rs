@@ -1,4 +1,5 @@
 //! porcelain-files [folder]: the "Files" app.
+//! porcelain-files --disks [device [--format]]: the "Disks" window, with this one shown.
 
 use std::path::PathBuf;
 
@@ -14,6 +15,13 @@ fn main() -> anyhow::Result<()> {
         Some(arg) if arg == "--version" => {
             println!("porcelain-files {}", env!("CARGO_PKG_VERSION"));
             Ok(())
+        }
+        Some(arg) if arg == "--disks" => {
+            let mut args = std::env::args().skip(2);
+            porcelain_files::disks::run(porcelain_files::disks::Start {
+                device: args.next(),
+                format: args.next().is_some_and(|arg| arg == "--format"),
+            })
         }
         folder => porcelain_files::run(folder.map(PathBuf::from)),
     }

@@ -4,8 +4,6 @@ import {
     File, Files, FileList, FileColumn, FileColumns, Shelf, FileColumn, Preview, Fact, PathBar, Toolbar, StatusBar, Transfer, State, Scroller, Dialogs, Toasts,
 } from "@porcelain";
 
-export { Art, Theme, Dialogs, Toasts, Menus, File, Shelf }
-
 // Something that is being copied, moved or deleted.
 export struct Work {
     icon: string,
@@ -55,6 +53,7 @@ export component FilesWindow inherits PorcelainWindow {
 
     callback went(index: int);
     callback ejected(index: int);
+    callback place-menu(index: int, x: length, y: length);
     callback stepped(index: int);
     callback viewed(view: int);
     callback preview-changed(on: bool);
@@ -202,6 +201,9 @@ export component FilesWindow inherits PorcelainWindow {
                         }
                         acted(i) => {
                             root.ejected(i);
+                        }
+                        menu(i, x, y) => {
+                            root.place-menu(i, x, y);
                         }
                         takes(i) => {
                             return root.takes-place(i);

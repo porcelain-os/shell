@@ -148,6 +148,11 @@ enum Act {
     EmptyTrash,
     Everything,
     Close,
+    // For the stick that the menu is about.
+    OpenStick,
+    Eject,
+    Format,
+    Disks,
 }
 
 impl Act {
@@ -216,6 +221,8 @@ struct State {
     /// These are chosen as soon as they are there.
     wanted: Option<(PathBuf, Vec<OsString>)>,
     menu: (i32, Vec<Option<Act>>),
+    /// What was clicked on the left, if the menu is about that.
+    menu_spot: Option<Spot>,
     preview: Option<Known>,
     typed: String,
     closing: bool,
@@ -337,6 +344,7 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
             asking: None,
             wanted: None,
             menu: (0, Vec::new()),
+            menu_spot: None,
             preview: None,
             typed: String::new(),
             closing: false,
@@ -573,6 +581,8 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
     );
     on!(on_menu, |app, c, i, x, y| app.menu(c as usize, i, x, y));
+    on!(on_place_menu, |app, i, x, y| app
+        .place_menu(i as usize, x, y));
     on!(on_menu_picked, |app, ticket, i| {
         let act = {
             let state = app.state.borrow();
@@ -1539,23 +1549,57 @@ impl App {
 
     // ---- The menu and the keys
 
+    fn place_menu(&self, row: usize, x: f32, y: f32) {
+        let spot = self.state.borrow().spots.get(row).cloned();
+        let Some(spot) = spot else { return };
+        let mut items = Vec::new();
+        if let Some(stick) = &spot.stick {
+            if self.waits(stick) {
+                return;
+            }
+            items.push(item(Act::OpenStick, "Open", "external-link", ""));
+            items.push(item(Act::Eject, "Eject", "eject", ""));
+            items.push(line());
+            if !stick.read_only {
+                items.push(item(Act::Format, "Format", "refresh-cw", ""));
+            }
+        } else if spot.place != Place::Folder("/".into()) {
+            return;
+        }
+        items.push(item(Act::Disks, "Disks", "hard-drive", ""));
+        self.show_menu(items, x, y);
+        self.state.borrow_mut().menu_spot = Some(spot);
+    }
+
+    fn show_menu(&self, items: Vec<(Option<Act>, ui::MenuItem)>, x: f32, y: f32) {
+        let (acts, items): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+        let items = ModelRc::new(VecModel::from(items));
+        let ticket = self.window().invoke_show_menu(items, x, y);
+        self.state.borrow_mut().menu = (ticket, acts);
+    }
+
+    /// What was picked for something on the left.
+    fn act_on_place(self: &Rc<Self>, act: Act) {
+        let Some(spot) = self.state.borrow_mut().menu_spot.take() else {
+            return;
+        };
+        let device = spot.stick.as_ref().map(|stick| stick.device.clone());
+        match (act, spot.stick) {
+            (Act::OpenStick, Some(stick)) if self.waits(&stick) => {}
+            (Act::OpenStick, Some(stick)) if sticks::place(&stick).is_none() => {
+                self.open_stick(stick);
+            }
+            (Act::OpenStick, _) => self.go(spot.place),
+            (Act::Eject, Some(stick)) => self.eject(&stick),
+            (Act::Format | Act::Disks, _) => {
+                let keeper = self.state.borrow().keeper.clone();
+                keeper.show_disks(device.as_deref(), act == Act::Format);
+            }
+            _ => {}
+        }
+    }
+
     fn menu(&self, column: usize, row: i32, x: f32, y: f32) {
-        let item = |act, text: &str, icon: &str, key: &str| {
-            let item = ui::MenuItem {
-                text: text.into(),
-                icon: icon.into(),
-                key: key.into(),
-                ..Default::default()
-            };
-            (Some(act), item)
-        };
-        let line = || {
-            let item = ui::MenuItem {
-                line: true,
-                ..Default::default()
-            };
-            (None, item)
-        };
         let trash = self.here() == Some(Place::Trash);
         let one = self
             .rows(column)
@@ -1592,10 +1636,7 @@ impl App {
         if items.is_empty() {
             return;
         }
-        let (acts, items): (Vec<_>, Vec<_>) = items.into_iter().unzip();
-        let items = ModelRc::new(VecModel::from(items));
-        let ticket = self.window().invoke_show_menu(items, x, y);
-        self.state.borrow_mut().menu = (ticket, acts);
+        self.show_menu(items, x, y);
     }
 
     fn everything(&self, column: usize) {
@@ -1614,6 +1655,7 @@ impl App {
         let chosen = rows.chosen_paths();
         log::debug!("{act:?}, {} chosen", chosen.len());
         match act {
+            Act::OpenStick | Act::Eject | Act::Format | Act::Disks => self.act_on_place(act),
             Act::Open => {
                 if let Some(&row) = rows.chosen_rows().first() {
                     self.opened(column, row);
@@ -2230,6 +2272,24 @@ impl App {
         });
         CloseRequestResponse::KeepWindowShown
     }
+}
+
+fn item(act: Act, text: &str, icon: &str, key: &str) -> (Option<Act>, ui::MenuItem) {
+    let item = ui::MenuItem {
+        text: text.into(),
+        icon: icon.into(),
+        key: key.into(),
+        ..Default::default()
+    };
+    (Some(act), item)
+}
+
+fn line() -> (Option<Act>, ui::MenuItem) {
+    let item = ui::MenuItem {
+        line: true,
+        ..Default::default()
+    };
+    (None, item)
 }
 
 /// The last button is the main one.

@@ -653,6 +653,8 @@ fn following(desk: &Desk) {
 struct Slow {
     mounts: Mutex<Receiver<Result<PathBuf, Trouble>>>,
     ejects: Mutex<Receiver<Result<(), Trouble>>>,
+    /// Which one the Disks window was asked for, and whether to format it.
+    disks: Mutex<Vec<(Option<String>, bool)>>,
 }
 
 impl Keeper for Slow {
@@ -663,6 +665,11 @@ impl Keeper for Slow {
     fn eject(&self, _: &Volume) -> Result<(), Trouble> {
         self.ejects.lock().unwrap().recv().unwrap()
     }
+
+    fn show_disks(&self, device: Option<&str>, format: bool) {
+        let device = device.map(str::to_owned);
+        self.disks.lock().unwrap().push((device, format));
+    }
 }
 
 type Says<T> = Sender<Result<T, Trouble>>;
@@ -670,13 +677,19 @@ type Says<T> = Sender<Result<T, Trouble>>;
 fn slow() -> (Arc<Slow>, Says<PathBuf>, Says<()>) {
     let ((mounted, mounts), (ejected, ejects)) = (channel(), channel());
     let (mounts, ejects) = (Mutex::new(mounts), Mutex::new(ejects));
-    (Arc::new(Slow { mounts, ejects }), mounted, ejected)
+    let slow = Slow {
+        mounts,
+        ejects,
+        disks: Mutex::default(),
+    };
+    (Arc::new(slow), mounted, ejected)
 }
 
 fn stick(drive: &str, part: &str, label: &str, state: State) -> Volume {
     Volume {
         object: format!("/{drive}/{part}").into(),
         drive: format!("/{drive}").into(),
+        device: format!("/dev/{drive}{part}"),
         label: label.into(),
         size: 31_000_000_000,
         state,
@@ -733,6 +746,44 @@ fn sticks(desk: &Desk) {
     let own = row(&screen, "Porcelain") as usize;
     let own = screen.ui().get_places().row_data(own).unwrap();
     assert_eq!(own.action, "");
+
+    // A right click on one: what can be done with it.
+    let menu = |screen: &mut Screen, name: &str| -> Vec<String> {
+        let at = row(screen, name);
+        screen.ui().invoke_place_menu(at, 50., 50.);
+        screen.turn();
+        let menus = screen.ui().global::<ui::Menus>();
+        let items = menus.get_items();
+        let items = items.iter().filter(|item| !item.line);
+        items.map(|item| item.text.into()).collect()
+    };
+    let pick = |screen: &mut Screen, at: i32| {
+        let ticket = screen.ui().global::<ui::Menus>().get_ticket();
+        screen.ui().invoke_menu_picked(ticket, at);
+        screen.ui().global::<ui::Menus>().invoke_close();
+        screen.turn();
+    };
+    let four = ["Open", "Eject", "Format", "Disks"];
+    assert_eq!(menu(&mut screen, "LINUX"), four);
+    pick(&mut screen, 3);
+    assert_eq!(menu(&mut screen, "LINUX"), four);
+    pick(&mut screen, 4);
+    assert_eq!(menu(&mut screen, "Porcelain"), ["Disks"]);
+    pick(&mut screen, 0);
+    // The same with the mouse: somewhere on the left is its row.
+    let hits = (10..600).step_by(10).any(|y| {
+        screen.right_click((60., y as f32));
+        screen.turn();
+        let menus = screen.ui().global::<ui::Menus>();
+        let hit = menus.get_open() && menus.get_items().iter().any(|item| item.text == "Eject");
+        menus.invoke_close();
+        screen.wait(20);
+        hit
+    });
+    assert!(hits, "a right click on a stick opens no menu");
+    let asked = std::mem::take(&mut *keeper.disks.lock().unwrap());
+    let linux = || Some("/dev/one2".to_owned());
+    assert_eq!(asked, [(linux(), true), (linux(), false), (None, false)]);
 
     // Those that can't be opened say why, and you stay where you are.
     let here = screen.ui().get_place();

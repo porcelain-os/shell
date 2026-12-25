@@ -168,6 +168,8 @@ pub enum Icon {
     Settings,
     /// Files' icon in the dock.
     Folder,
+    /// Disks' icon in the dock.
+    HardDrive,
     Search,
     /// An app without an icon.
     Square,
@@ -721,6 +723,14 @@ fn draw_feather(p: &Pen, icon: Icon) {
         }
         Icon::Folder => {
             p.path("M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z")
+        }
+        Icon::HardDrive => {
+            p.line(22., 12., 2., 12.);
+            p.path(
+                "M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
+            );
+            p.dot(6., 16.);
+            p.dot(10., 16.);
         }
         Icon::Search => {
             p.move_to(19., 11.);

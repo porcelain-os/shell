@@ -4,6 +4,7 @@
 # In a container that can only open loop devices, so that nothing in here can reach a real disk:
 #   docker run --cap-add ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
 #     --device-cgroup-rule 'b 7:* rmw' --device-cgroup-rule 'b 259:* rmw' ...
+# On a computer that is thrown away afterwards, THROWAWAY=1 leaves out that check.
 # Needs udisks2, udev, dbus-daemon, python3 and the tools for all formats. Never with --privileged.
 set -euo pipefail
 test=$(realpath "$1"); shift
@@ -11,7 +12,8 @@ dir=$(mktemp -d)
 
 # Whoever changes the lines above finds out here: a disk of this computer has to be out of reach.
 while read -r major minor _ name; do
-  case "$major" in ''|major|7|259) continue ;; esac
+  [ "${THROWAWAY:-}" != 1 ] || break
+  case "$major:$name" in :*|major:*|7:*|259:loop*) continue ;; esac
   mknod "$dir/real" b "$major" "$minor"
   if head -c 1 "$dir/real" > /dev/null 2>&1; then
     echo "$name can be opened from here: not without the rules at the top of this file"
