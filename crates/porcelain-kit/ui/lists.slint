@@ -123,15 +123,23 @@ export struct Choice {
     note: string,
     // Makes this a name over a group instead.
     heading: bool,
+    // The icon and the name of a button at the end, like "eject" and "Eject".
+    action: string,
+    action-name: string,
+    // The button is at work: dots in its place.
+    waits: bool,
 }
 
 // One from a list, like a sidebar. The chosen row fades in, the last one fades out. Files can be
-// dropped on those that `takes` says yes for.
+// dropped on those that `takes` says yes for. `acted`: the button at the end of a row was clicked.
+// `menu`: a right click on a row, at a place in the window. Neither picks the row.
 export component Picks inherits Rectangle {
     in property <string> name;
     in property <[Choice]> items;
     in-out property <int> current;
     callback picked(index: int);
+    callback acted(index: int);
+    callback menu(index: int, x: length, y: length);
     callback takes(index: int) -> bool;
     callback dropped(index: int, copy: bool);
     vertical-stretch: 0;
@@ -189,6 +197,12 @@ export component Picks inherits Rectangle {
                     root.picked(i);
                     keys.focus();
                 }
+                pointer-event(event) => {
+                    self.noticed(event);
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                        root.menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
                 changed chosen => {
                     if self.chosen && keys.has-focus {
                         Theme.hold(self.absolute-position.x, self.absolute-position.y, self.height);
@@ -225,9 +239,11 @@ export component Picks inherits Rectangle {
                         easing: Tokens.motion-glide;
                     }
                 }
+                private property <bool> ends: item.action != "" || item.waits;
                 HorizontalLayout {
                     padding-left: Tokens.settings-sidebar-inset;
-                    padding-right: Tokens.settings-sidebar-inset;
+                    // The button's icon ends where a note would, not the room around it.
+                    padding-right: touch.ends ? Tokens.settings-sidebar-inset - (Tokens.button-icon-button - Tokens.button-icon) / 2 : Tokens.settings-sidebar-inset;
                     spacing: Tokens.menu-row-icon-gap;
                     if item.icon != "": Icon {
                         name: item.icon;
@@ -245,6 +261,24 @@ export component Picks inherits Rectangle {
                         Badge {
                             text: item.note;
                         }
+                    }
+                    if touch.ends: Rectangle {
+                        width: Tokens.button-icon-button;
+                        if !item.waits: button := IconButton {
+                            height: 100%;
+                            icon: item.action;
+                            name: item.action-name;
+                            size: Tokens.button-icon;
+                            accessible-label: item.action-name + " " + item.text;
+                            clicked => {
+                                // It may be gone in a moment, and the keyboard with it.
+                                if self.focused {
+                                    keys.focus();
+                                }
+                                root.acted(i);
+                            }
+                        }
+                        if item.waits: Dots { }
                     }
                 }
             }

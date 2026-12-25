@@ -1,7 +1,7 @@
 // Only for tests (headless.rs). First, the edges of slabs at all kinds of places between pixels.
 import {
     PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow, Info, Tips,
-    File, FileList, FileColumns, Shelf, Picks, PathBar, Carried, Divider, Theme, Preview, TreeItem,
+    File, FileList, FileColumns, Shelf, Choice, Picks, PathBar, Carried, Divider, Theme, Preview, TreeItem,
     Field, Words, Popover, Menus, Dialogs, Dates, Day,
     Slab, IconButton, Button, Tile, Bud, Files, Tree } from "@porcelain";
 
@@ -164,6 +164,23 @@ export component Known inherits PorcelainWindow {
 }
 
 // Files in a list and in columns, and everything they can be dropped on. `say` tells what happened.
+// A sidebar with sticks that can be let go.
+export component Sticks inherits PorcelainWindow {
+    in property <[Choice]> places;
+    out property <int> current: side.current;
+    callback say(what: string);
+    public function enter() { side.focus(); }
+    side := Picks {
+        x: 0px;
+        y: 0px;
+        width: 180px;
+        items: root.places;
+        picked(i) => { root.say("pick " + i); }
+        acted(i) => { root.say("act " + i); }
+        menu(i, x, y) => { root.say("menu " + i + " " + round(x / 1px) + " " + round(y / 1px)); }
+    }
+}
+
 export component Folders inherits PorcelainWindow {
     in property <[File]> many;
     in property <[Shelf]> shelves;
@@ -188,7 +205,7 @@ export component Folders inherits PorcelainWindow {
         Tabs { height: 30px; tabs: ["One", "Two"]; takes(i) => { return true; } dropped(i, copy) => { root.say("tab " + i); } }
         HorizontalLayout {
             height: 240px;
-            Picks { width: 120px; items: [{ text: "A" }, { text: "B" }]; takes(i) => { return i == 1; } dropped(i, copy) => { root.say("side " + i); } }
+            Picks { width: 120px; items: [{ text: "A" }, { text: "B", action: "eject" }]; takes(i) => { return i == 1; } dropped(i, copy) => { root.say("side " + i); } }
             columns := FileColumns {
                 horizontal-stretch: 1;
                 shelves: root.shelves;
