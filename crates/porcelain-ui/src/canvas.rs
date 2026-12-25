@@ -54,6 +54,16 @@ pub enum Piece {
         radius: f64,
         light: [Color; 3],
     },
+    /// The soft shadow around a floating piece of glass this size; its image is larger by
+    /// `paint::soft_shadow_margin`.
+    SoftShadow {
+        width: f64,
+        height: f64,
+        radius: f64,
+        blur: f64,
+        drop: f64,
+        color: Color,
+    },
     /// An icon at another size than the bar's (the dock's tiles).
     Glyph { icon: Icon, size: f64, color: Color },
     /// An image from a file (an app's icon, the logo), `size` wide; with `tint`, only its
@@ -131,6 +141,17 @@ impl Piece {
             Piece::Glyph { icon, size, color } => {
                 format!("glyph|{icon:?}|{size}|{:08x}", color.key())
             }
+            Piece::SoftShadow {
+                width,
+                height,
+                radius,
+                blur,
+                drop,
+                color,
+            } => format!(
+                "shadow|{width}|{height}|{radius}|{blur}|{drop}|{:08x}",
+                color.key()
+            ),
             Piece::Frame {
                 width,
                 height,
@@ -164,6 +185,7 @@ impl Piece {
             | Piece::Shape { color, .. }
             | Piece::Glow { color, .. }
             | Piece::Glyph { color, .. }
+            | Piece::SoftShadow { color, .. }
             | Piece::Frame { color, .. } => *color = new,
             Piece::Edge { light, .. } => *light = [new; 3],
             Piece::Image { tint, .. } => *tint = Some(new),
@@ -211,6 +233,17 @@ impl Piece {
                     digits: None,
                 }
             }
+            Piece::SoftShadow {
+                width,
+                height,
+                radius,
+                blur,
+                drop,
+                color,
+            } => Painted {
+                image: paint::soft_shadow(*width, *height, *radius, (*blur, *drop), *color, scale)?,
+                digits: None,
+            },
             Piece::Frame {
                 width,
                 height,

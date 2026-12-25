@@ -1,4 +1,4 @@
-//! What the About page says about the OS and the computer. Anything unknown is left out.
+//! What Settings and the Terminal say about the OS and the computer. Anything unknown is left out.
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
@@ -173,7 +173,7 @@ fn space(total: u64, free: u64) -> Option<String> {
 
 /// The day this version of the system was made, "Built: 2026-12-22T18:19Z" in its own file.
 /// When it was installed is only for administrators to know.
-fn built(release: &str) -> Option<String> {
+pub fn built(release: &str) -> Option<String> {
     let date = release
         .lines()
         .find_map(|line| line.strip_prefix("Built:"))?

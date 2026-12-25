@@ -6,6 +6,7 @@
 
 use anyhow::ensure;
 use cairo::{Context, Format, ImageSurface, LineCap, LineJoin, LinearGradient, Operator};
+use kurbo::{BezPath, PathEl};
 use pango::FontDescription;
 
 use crate::theme::{
@@ -164,8 +165,7 @@ pub enum Icon {
     Bell,
     /// The Terminal's icon in the dock.
     Terminal,
-    /// Settings: two horizontal sliders, as in the deck's dock.
-    Sliders,
+    Settings,
     Search,
     /// An app without an icon.
     Square,
@@ -173,6 +173,10 @@ pub enum Icon {
     Monitor,
     Sidebar,
     Info,
+    /// What a key changed: the keyboard's language, the microphone.
+    Keyboard,
+    Mic,
+    MicOff,
     /// The handle that drags a row.
     Menu,
     Plus,
@@ -367,6 +371,58 @@ pub fn edge(
     Ok(image)
 }
 
+/// How far a soft shadow's image reaches past its shape, in physical pixels.
+pub fn soft_shadow_margin(blur: f64, down: f64, scale: f64) -> i32 {
+    // Three box blurs end one and a half times their blur away.
+    px(blur * 1.5 + down, scale) // not a design value: how far this blur reaches
+}
+
+/// The soft shadow under a floating piece of glass: only around it, because the glass would show
+/// it through. The image is larger than the shape by `soft_shadow_margin` on every side.
+pub fn soft_shadow(
+    width: f64,
+    height: f64,
+    radius: f64,
+    (blur_radius, down): (f64, f64),
+    color: Color,
+    scale: f64,
+) -> anyhow::Result<ImageSurface> {
+    let margin = soft_shadow_margin(blur_radius, down, scale);
+    let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
+    let (full_w, full_h) = (w + 2 * margin, h + 2 * margin);
+    // It has no detail, so it's blurred small and scaled up: many times less work.
+    let small_blur = 8.; // not a design value: the blur in the small image, in pixels
+    let shrink = (blur_radius * scale / small_blur).floor().max(1.);
+    let small = |v: i32| (f64::from(v) / shrink).ceil() as i32 + 1;
+    let mut image = ImageSurface::create(Format::ARgb32, small(full_w), small(full_h))?;
+    let (x, y) = (f64::from(margin), f64::from(margin));
+    let (w, h) = (f64::from(w), f64::from(h));
+    {
+        let cr = Context::new(&image)?;
+        cr.scale(1. / shrink, 1. / shrink);
+        rounded_rect(&cr, x, y + down * scale, w, h, radius * scale);
+        set_color(&cr, color);
+        cr.fill()?;
+    }
+    blur(
+        &mut image,
+        (blur_radius * scale / shrink).round().max(1.) as usize,
+    )?;
+    let out = ImageSurface::create(Format::ARgb32, full_w, full_h)?;
+    let cr = Context::new(&out)?;
+    cr.save()?;
+    cr.scale(shrink, shrink);
+    cr.set_source_surface(&image, 0., 0.)?;
+    cr.paint()?;
+    cr.restore()?;
+    rounded_rect(&cr, x, y, w, h, radius * scale);
+    cr.set_operator(Operator::DestOut);
+    cr.set_source_rgb(0., 0., 0.);
+    cr.fill()?;
+    drop(cr);
+    Ok(out)
+}
+
 /// How far a glow image reaches past its shape, in physical pixels.
 pub fn glow_margin(scale: f64) -> i32 {
     px(GLOW_RADIUS * 2., scale)
@@ -554,6 +610,33 @@ impl<'a> Pen<'a> {
         self.cr.arc(x, y, r, 0., std::f64::consts::TAU);
     }
 
+    /// SVG path data as it is, for shapes with details smaller than a pixel: moved to whole
+    /// pixels, those would bend.
+    fn path(&self, data: &str) {
+        let Ok(path) = BezPath::from_svg(data) else {
+            return;
+        };
+        for part in path.elements() {
+            match *part {
+                PathEl::MoveTo(p) => {
+                    let (x, y) = self.raw(p.x, p.y);
+                    self.cr.move_to(x, y);
+                }
+                PathEl::LineTo(p) => {
+                    let (x, y) = self.raw(p.x, p.y);
+                    self.cr.line_to(x, y);
+                }
+                PathEl::CurveTo(a, b, p) => {
+                    let [(ax, ay), (bx, by), (x, y)] = [a, b, p].map(|p| self.raw(p.x, p.y));
+                    self.cr.curve_to(ax, ay, bx, by, x, y);
+                }
+                // No icon has one.
+                PathEl::QuadTo(..) => {}
+                PathEl::ClosePath => self.close(),
+            }
+        }
+    }
+
     /// A round dot (Feather's zero-length line with round caps).
     fn dot(&self, x: f64, y: f64) {
         let (x, y) = self.point(x, y);
@@ -596,6 +679,9 @@ fn svg_arc(cr: &Context, p1: (f64, f64), p2: (f64, f64), r: f64, large: bool, sw
     }
 }
 
+/// The outline of Feather's "settings".
+const GEAR: &str = "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z";
+
 /// Feather's paths, in absolute grid coordinates.
 fn draw_feather(p: &Pen, icon: Icon) {
     let speaker = || {
@@ -627,18 +713,9 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.polyline(&[(4., 17.), (10., 11.), (4., 5.)]);
             p.line(12., 19., 20., 19.);
         }
-        Icon::Sliders => {
-            // The top knob on the right, the bottom one on the left.
-            p.line(3., 8., 13., 8.);
-            p.line(19., 8., 21., 8.);
-            p.move_to(19., 8.);
-            p.arc_to(3., false, true, 13., 8.);
-            p.arc_to(3., false, true, 19., 8.);
-            p.line(3., 16., 5., 16.);
-            p.line(11., 16., 21., 16.);
-            p.move_to(11., 16.);
-            p.arc_to(3., false, true, 5., 16.);
-            p.arc_to(3., false, true, 11., 16.);
+        Icon::Settings => {
+            p.circle(12., 12., 3.);
+            p.path(GEAR);
         }
         Icon::Search => {
             p.move_to(19., 11.);
@@ -703,6 +780,53 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.line(21., 12., 23., 12.);
             p.line(4.22, 19.78, 5.64, 18.36);
             p.line(18.36, 5.64, 19.78, 4.22);
+        }
+        // From Lucide: Feather has no keyboard.
+        Icon::Keyboard => {
+            p.rect(2., 4., 20., 16., 2.);
+            for x in [6., 10., 14., 18.] {
+                p.dot(x, 8.);
+            }
+            for x in [8., 12., 16.] {
+                p.dot(x, 12.);
+            }
+            p.line(7., 16., 17., 16.);
+        }
+        Icon::Mic => {
+            // M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z
+            p.move_to(12., 1.);
+            p.arc_to(3., false, false, 9., 4.);
+            p.line_to(9., 12.);
+            p.arc_to(3., false, false, 15., 12.);
+            p.line_to(15., 4.);
+            p.arc_to(3., false, false, 12., 1.);
+            p.close();
+            // M19 10v2a7 7 0 0 1-14 0v-2
+            p.move_to(19., 10.);
+            p.line_to(19., 12.);
+            p.arc_to(7., false, true, 5., 12.);
+            p.line_to(5., 10.);
+            p.line(12., 19., 12., 23.);
+            p.line(8., 23., 16., 23.);
+        }
+        Icon::MicOff => {
+            p.line(1., 1., 23., 23.);
+            // M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6
+            p.move_to(9., 9.);
+            p.line_to(9., 12.);
+            p.arc_to(3., false, false, 14.12, 14.12);
+            p.move_to(15., 9.34);
+            p.line_to(15., 4.);
+            p.arc_to(3., false, false, 9.06, 3.4);
+            // M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23
+            p.move_to(17., 16.95);
+            p.arc_to(7., false, true, 5., 12.);
+            p.line_to(5., 10.);
+            p.move_to(19., 10.);
+            p.line_to(19., 12.);
+            p.arc_to(7., false, true, 18.89, 13.23);
+            p.line(12., 19., 12., 23.);
+            p.line(8., 23., 16., 23.);
         }
         Icon::ToggleRight => {
             p.rect(1., 5., 22., 14., 7.);
@@ -1049,6 +1173,28 @@ mod tests {
         assert!(cut.image.width() <= 100);
         let full = text(long, 14., 1., Color::hex(0), TextStyle::default()).unwrap();
         assert!(full.image.width() > 100);
+    }
+
+    #[test]
+    fn a_soft_shadow_is_around_the_glass_and_fades_out() {
+        for scale in [1., 1.25, 2.] {
+            let mut image =
+                super::soft_shadow(216., 42., 99., (36., 12.), LIGHT.menu_shadow, scale).unwrap();
+            let margin = super::soft_shadow_margin(36., 12., scale);
+            let (w, h, stride) = (image.width(), image.height(), image.stride());
+            assert_eq!(w, super::px(216., scale) + 2 * margin);
+            let data = image.data().unwrap();
+            let alpha = |x: i32, y: i32| data[(y * stride + x * 4 + 3) as usize];
+            assert_eq!(alpha(w / 2, h / 2), 0, "nothing behind the glass");
+            assert!(alpha(w / 2, h - margin + 4) > 10, "under it");
+            assert!(
+                alpha(w / 2, h - margin + 4) > alpha(w / 2, margin - 4),
+                "it sits lower"
+            );
+            for at in [(0, h / 2), (w - 1, h / 2), (w / 2, 0), (w / 2, h - 1)] {
+                assert!(alpha(at.0, at.1) <= 1, "cut off at {at:?}, scale {scale}");
+            }
+        }
     }
 
     #[test]

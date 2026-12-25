@@ -88,7 +88,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     let model = Model {
         tiles: vec![
             tile("foot", Icon::Terminal, true),
-            tile("porcelain-settings", Icon::Sliders, false),
+            tile("porcelain-settings", Icon::Settings, false),
             tile("window:unknown", Icon::Square, true),
         ],
         look: Look::of(appearance),

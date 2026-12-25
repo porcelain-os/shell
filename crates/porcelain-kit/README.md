@@ -91,8 +91,8 @@ plain `:` it stops following yours after the first click.
 - **Leave 12px of room** around what glows when hovered.
 - **Nothing runs while nothing changes.** No timers that look for news: let the news come.
 - **Never put thousands of rows in a layout.** `LongList` makes only those you can see.
-- **Icons by name,** from `icons/icons.txt`. A missing one is a line more in that file, from
-  Feather or Lucide.
+- **Icons by name,** from `icons/icons.txt`: Feather's, or Lucide's where Feather has none, never
+  our own. How to add one is in the repo's `icons/README.md`; a test compares each with its original.
 
 Nothing fits? Ask before making something new, then add it to the kit, the gallery and the design
 page.

@@ -1,5 +1,5 @@
 //! The built-in screen's brightness, from the kernel's backlight. Only used while the control
-//! center is open: then inotify says when something else (the brightness keys) changes it.
+//! center or the brightness banner shows: inotify says when something else changes it.
 //! logind sets it, so it needs no special rights.
 
 use std::fs;
@@ -69,7 +69,11 @@ fn raw(value: f64, max: u32) -> u32 {
 impl Backlight {
     /// The built-in screen's backlight; `None` without one (a desktop PC, a VM).
     pub fn open() -> Option<Self> {
-        let (dir, max) = find(Path::new(BACKLIGHTS))?;
+        Self::open_in(Path::new(BACKLIGHTS))
+    }
+
+    pub fn open_in(root: &Path) -> Option<Self> {
+        let (dir, max) = find(root)?;
         let watch = || -> io::Result<OwnedFd> {
             let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
             inotify::add_watch(&fd, dir.join("brightness"), WatchFlags::MODIFY)?;

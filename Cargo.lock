@@ -3617,8 +3617,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "porcelain-commands"
+version = "0.13.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dbus",
+ "libc",
+ "porcelain-ui",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "wayland-client",
+ "wayland-protocols-wlr",
+]
+
+[[package]]
 name = "porcelain-gallery"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "chrono",
  "porcelain-kit",
@@ -3629,17 +3645,18 @@ dependencies = [
 
 [[package]]
 name = "porcelain-kit"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "kurbo 0.13.2",
  "porcelain-theme",
+ "roxmltree 0.21.3",
  "slint",
  "tiny-skia 0.12.0",
 ]
 
 [[package]]
 name = "porcelain-kit-build"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "porcelain-theme",
  "slint-build",
@@ -3647,7 +3664,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-settings"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -3670,7 +3687,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-shell"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -3695,12 +3712,13 @@ version = "0.1.0"
 
 [[package]]
 name = "porcelain-ui"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "cairo-rs",
  "glow",
  "khronos-egl",
+ "kurbo 0.13.2",
  "log",
  "pango",
  "pangocairo",

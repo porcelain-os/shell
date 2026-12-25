@@ -1,0 +1,11 @@
+// Whoever sits at the computer may turn lockdown on and look for updates without a password.
+// Turning lockdown off needs one.
+polkit.addRule(function (action, subject) {
+    var units = ["porcelain-lockdown.service", "porcelain-update.service"];
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("verb") == "start" &&
+        units.indexOf(action.lookup("unit")) >= 0 &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

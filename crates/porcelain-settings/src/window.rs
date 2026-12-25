@@ -778,7 +778,7 @@ fn local_time() -> TimeOfDay {
 fn read_about(window: &ui::SettingsWindow) {
     let weak = window.as_weak();
     let spawned = thread::Builder::new().name("about".into()).spawn(move || {
-        let about = crate::about::read();
+        let about = porcelain_ui::about::read();
         let _ = in_window(&weak, move |window| {
             let page = window.global::<ui::Settings>();
             page.set_version(about.version.into());

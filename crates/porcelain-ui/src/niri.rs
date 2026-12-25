@@ -2,7 +2,8 @@
 //! workspaces, focusing windows, starting apps, setting up outputs).
 
 use std::env;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::thread;
 
@@ -30,6 +31,22 @@ pub struct Window {
     /// Porcelain's niri reports maximized windows; others don't, which reads as `false`.
     #[serde(default)]
     pub is_maximized: bool,
+    /// The same for windows that fill the whole screen.
+    #[serde(default)]
+    pub is_fullscreen: bool,
+}
+
+/// The keyboard's languages.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Layouts {
+    pub names: Vec<String>,
+    /// The one in use.
+    #[serde(rename = "current_idx")]
+    pub current: usize,
+    /// How often a key switched between them. A change in Settings doesn't count: niri then
+    /// reports new layouts instead.
+    #[serde(skip)]
+    pub switches: u64,
 }
 
 /// What the shell knows of niri's layout.
@@ -39,9 +56,25 @@ pub struct State {
     pub workspaces: Vec<Workspace>,
     /// In the order niri reported them.
     pub windows: Vec<Window>,
+    pub layouts: Layouts,
 }
 
 impl State {
+    /// The output in use, where niri puts new surfaces.
+    pub fn focused_output(&self) -> Option<&str> {
+        let workspace = self.workspaces.iter().find(|ws| ws.is_focused)?;
+        workspace.output.as_deref()
+    }
+
+    /// Whether a window fills the whole screen on the workspace in use.
+    pub fn full_screen(&self) -> bool {
+        self.workspaces.iter().filter(|ws| ws.is_focused).any(|ws| {
+            self.windows
+                .iter()
+                .any(|w| w.is_fullscreen && w.workspace_id == Some(ws.id))
+        })
+    }
+
     /// Whether the active workspace on `output` holds a maximized window: then the top bar and
     /// the dock slide out of the way.
     pub fn maximized_on(&self, output: Option<&str>) -> bool {
@@ -120,6 +153,21 @@ impl State {
             for w in &mut self.windows {
                 w.is_focused = Some(w.id) == id;
             }
+        } else if let Some(changed) = event.get("KeyboardLayoutsChanged") {
+            match serde_json::from_value::<Layouts>(changed["keyboard_layouts"].clone()) {
+                Ok(new) => {
+                    self.layouts = Layouts {
+                        switches: self.layouts.switches,
+                        ..new
+                    }
+                }
+                Err(err) => log::debug!("can't parse niri's keyboard layouts: {err}"),
+            }
+        } else if let Some(switched) = event.get("KeyboardLayoutSwitched") {
+            if let Some(index) = switched["idx"].as_u64() {
+                self.layouts.current = index as usize;
+                self.layouts.switches += 1;
+            }
         } else {
             return false;
         }
@@ -163,6 +211,76 @@ fn follow(changed: &impl Fn(&State) -> bool) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The keys niri gives to the shell instead of running a command (its `shell-key` binds). While
+/// this connection is open niri sends them here; without it, niri runs the command each bind has
+/// for that. Read it whenever it's readable.
+pub struct Keys {
+    stream: UnixStream,
+    /// A line that hasn't fully arrived.
+    rest: Vec<u8>,
+}
+
+impl Keys {
+    pub fn listen() -> anyhow::Result<Self> {
+        let mut stream = connect()?;
+        stream.write_all(b"\"ShellKeys\"\n")?;
+        stream.set_nonblocking(true)?;
+        Ok(Self {
+            stream,
+            rest: Vec::new(),
+        })
+    }
+
+    /// The names of the keys pressed since the last call. An error when niri closed the
+    /// connection, or has no such keys.
+    pub fn pressed(&mut self) -> anyhow::Result<Vec<String>> {
+        let mut buf = [0; 1024];
+        let mut open = true;
+        loop {
+            match self.stream.read(&mut buf) {
+                Ok(0) => {
+                    open = false;
+                    break;
+                }
+                Ok(n) => self.rest.extend_from_slice(&buf[..n]),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        let keys = take_keys(&mut self.rest)?;
+        if !open && keys.is_empty() {
+            bail!("niri closed the connection");
+        }
+        Ok(keys)
+    }
+}
+
+impl AsFd for Keys {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.stream.as_fd()
+    }
+}
+
+/// Takes the whole lines out of `buffer` and returns the keys in them.
+fn take_keys(buffer: &mut Vec<u8>) -> anyhow::Result<Vec<String>> {
+    let Some(end) = buffer.iter().rposition(|&b| b == b'\n') else {
+        return Ok(Vec::new());
+    };
+    let lines: Vec<u8> = buffer.drain(..=end).collect();
+    let mut keys = Vec::new();
+    for line in lines.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+        let value: Value = serde_json::from_slice(line).context("niri's key isn't JSON")?;
+        if let Some(err) = value.get("Err") {
+            bail!("niri refused: {err}");
+        }
+        if let Some(name) = value["ShellKey"]["name"].as_str() {
+            keys.push(name.to_owned());
+        }
+    }
+    Ok(keys)
 }
 
 /// Sends one request and returns niri's `Ok` value.
@@ -242,8 +360,48 @@ mod tests {
     #[test]
     fn ignores_other_events() {
         let mut state = State::default();
+        assert!(!state.apply(r#"{"OverviewOpenedOrClosed":{"is_open":true}}"#));
         assert!(!state.apply(r#"{"KeyboardLayoutsChanged":{}}"#));
         assert!(!state.apply("not json"));
+    }
+
+    #[test]
+    fn only_a_key_counts_as_switching_the_language() {
+        let mut state = State::default();
+        let changed = r#"{"KeyboardLayoutsChanged":{"keyboard_layouts":{"names":["English (US)","Czech"],"current_idx":0}}}"#;
+        assert!(state.apply(changed));
+        assert_eq!(state.layouts.names, ["English (US)", "Czech"]);
+        assert!(state.apply(r#"{"KeyboardLayoutSwitched":{"idx":1}}"#));
+        assert_eq!((state.layouts.current, state.layouts.switches), (1, 1));
+        // Settings puts another language first.
+        assert!(state.apply(&changed.replace("Czech", "German")));
+        assert_eq!((state.layouts.current, state.layouts.switches), (0, 1));
+    }
+
+    #[test]
+    fn keys_arrive_in_pieces_and_together() {
+        let mut buffer = br#"{"Ok":"Handled"}"#.to_vec();
+        assert!(take_keys(&mut buffer).unwrap().is_empty());
+        buffer.extend_from_slice(b"\n{\"ShellKey\":{\"name\":\"volume-up\"}}\n{\"Shell");
+        assert_eq!(take_keys(&mut buffer).unwrap(), ["volume-up"]);
+        buffer.extend_from_slice(b"Key\":{\"name\":\"mute\"}}\n");
+        assert_eq!(take_keys(&mut buffer).unwrap(), ["mute"]);
+        assert!(buffer.is_empty());
+        // A niri without them.
+        buffer.extend_from_slice(b"{\"Err\":\"error parsing request\"}\n");
+        assert!(take_keys(&mut buffer).is_err());
+    }
+
+    #[test]
+    fn a_full_screen_window_on_the_workspace_in_use() {
+        let mut state = State::default();
+        state.apply(&CHANGED.replace('\n', ""));
+        assert_eq!(state.focused_output(), Some("Virtual-1"));
+        let window = r#"{"WindowOpenedOrChanged":{"window":{"id":5,"app_id":"mpv","workspace_id":1,"is_focused":true,"is_fullscreen":true}}}"#;
+        assert!(state.apply(window));
+        assert!(state.full_screen() && !state.maximized_on(Some("Virtual-1")));
+        assert!(state.apply(&window.replace("\"workspace_id\":1", "\"workspace_id\":3")));
+        assert!(!state.full_screen(), "it's on the other screen");
     }
 
     #[test]

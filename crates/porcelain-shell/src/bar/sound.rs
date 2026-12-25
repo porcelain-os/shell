@@ -59,6 +59,9 @@ pub enum Command {
     /// Up or down by this much (scrolling on the icon).
     Step(f64),
     ToggleMute,
+    SetMuted(bool),
+    /// Mutes or unmutes the default input. `Message::Microphone` answers, if there is one.
+    ToggleMicrophone,
     SetOutput(String),
 }
 
@@ -244,7 +247,11 @@ fn follow(
                 bail!("connection lost");
             }
             while let Ok(command) = commands.try_recv() {
-                run(&context, &reader.current.borrow(), command);
+                if command == Command::ToggleMicrophone {
+                    toggle_microphone(&context, sender);
+                } else {
+                    run(&context, &reader.current.borrow(), command);
+                }
             }
         }
     })();
@@ -279,8 +286,41 @@ fn run(context: &Rc<RefCell<Context>>, current: &Current, command: Command) {
         Command::ToggleMute => {
             introspector.set_sink_mute_by_name(name, !current.muted, None);
         }
-        Command::SetOutput(_) => {}
+        Command::SetMuted(muted) => {
+            introspector.set_sink_mute_by_name(name, muted, None);
+        }
+        Command::SetOutput(_) | Command::ToggleMicrophone => {}
     }
+}
+
+/// Mutes or unmutes the default input, and says which. It's looked up now: nothing shows its state,
+/// so nothing follows it.
+fn toggle_microphone(context: &Rc<RefCell<Context>>, sender: &calloop::channel::Sender<Message>) {
+    let (outer, sender) = (context.clone(), sender.clone());
+    context.borrow().introspect().get_server_info(move |info| {
+        let Some(name) = info.default_source_name.as_deref() else {
+            return;
+        };
+        let (context, sender) = (outer.clone(), sender.clone());
+        outer
+            .borrow()
+            .introspect()
+            .get_source_info_by_name(name, move |result| {
+                let ListResult::Item(source) = result else {
+                    return;
+                };
+                // Without a microphone, the default input is a recording of the output.
+                if source.monitor_of_sink.is_some() {
+                    return;
+                }
+                let muted = !source.mute;
+                context
+                    .borrow()
+                    .introspect()
+                    .set_source_mute_by_index(source.index, muted, None);
+                let _ = sender.send(Message::Microphone(muted));
+            });
+    });
 }
 
 impl Reader {

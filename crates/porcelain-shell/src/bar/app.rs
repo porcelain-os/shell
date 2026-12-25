@@ -153,6 +153,8 @@ pub struct Panel {
     backlight: Option<(Backlight, Option<RegistrationToken>)>,
     /// Colors crossfading after dark mode or Reduce transparency changes.
     look: LookMotion,
+    /// Follows the Wi-Fi list while a menu that shows it is open.
+    network_details: Option<system::Details>,
     sender: calloop::channel::Sender<Message>,
     sound: sound::Control,
     handle: LoopHandle<'static, Shell>,
@@ -210,6 +212,7 @@ impl Panel {
             menu: None,
             backlight: None,
             sender,
+            network_details: None,
             sound,
             handle,
             hide_timer: None,
@@ -224,6 +227,15 @@ impl Panel {
             },
             look: LookMotion::new(appearance),
         })
+    }
+
+    /// The default output, as last heard.
+    pub fn sound(&self) -> Option<sound::Sound> {
+        self.model.sound
+    }
+
+    pub fn send_sound(&self, command: sound::Command) {
+        self.sound.send(command);
     }
 
     /// niri's workspaces or windows changed.
@@ -258,13 +270,17 @@ impl Panel {
                 self.model.sound = audio.sound;
                 self.model.outputs = audio.outputs;
             }
+            // The banner's, not the bar's.
+            Message::Microphone(_) => {}
         }
         self.model_changed(&before);
     }
 
     fn model_changed(&mut self, before: &Model) {
         if self.model != *before {
-            self.redraw_all();
+            if !self.model.same_bar(before) {
+                self.redraw_all();
+            }
             if let Some(menu) = &mut self.menu {
                 menu.view.model_changed(&self.model);
             }
@@ -678,7 +694,9 @@ impl Panel {
         let anchor = (left, (right - left).max(1));
 
         if shows_network(kind) {
-            system::want_details(&self.sender, true);
+            self.network_details = system::follow_details(&self.sender)
+                .inspect_err(|err| log::warn!("can't follow the networks: {err}"))
+                .ok();
         }
         let view: Box<dyn PopupView> = if kind == MenuKind::Control {
             self.open_backlight();
@@ -759,9 +777,7 @@ impl Panel {
         if let Some(effect) = menu.effect.take() {
             effect.destroy();
         }
-        if shows_network(menu.view.kind()) {
-            system::want_details(&self.sender, false);
-        }
+        self.network_details = None;
         self.close_backlight();
         // Dropping the popup destroys it and its surface.
         drop(menu);

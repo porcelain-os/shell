@@ -1,10 +1,12 @@
-//! porcelain-shell: the Porcelain OS wallpaper, top bar and dock, in one process.
+//! porcelain-shell: the Porcelain OS wallpaper, top bar and dock, in one process, and the banner
+//! that shows for a moment what a key changed.
 //!
 //! They are layer-shell surfaces on every output, sharing one Wayland connection, one GPU context,
 //! one niri event stream and one settings watcher. It is event-driven: it wakes for Wayland
 //! input, a timer at each new minute, D-Bus signals, PipeWire and niri events, a change to the
 //! settings file and `porcelain-shell --search` (Super+D). Nothing polls.
 
+mod banner;
 mod bar;
 mod dock;
 mod shell;
@@ -71,7 +73,7 @@ fn run() -> anyhow::Result<()> {
     handle
         .insert_source(channel, |event, _, shell: &mut Shell| {
             if let calloop::channel::Event::Msg(message) = event {
-                shell.bar.handle(message);
+                shell.handle(message);
             }
         })
         .map_err(|err| anyhow::anyhow!("{}", err.error))?;

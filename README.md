@@ -11,7 +11,8 @@ compositors.
 One program draws the wallpaper, the top bar and the dock. They share one Wayland connection, one GPU
 context, one niri event stream and one settings watcher, so together they cost one process's
 memory. Each is still its own set of layer surfaces with its own namespace
-(`porcelain-wallpaper`, `porcelain-bar`, `porcelain-dock`), so niri styles them apart.
+(`porcelain-wallpaper`, `porcelain-bar`, `porcelain-dock`, `porcelain-banner`), so niri styles them
+apart.
 
 ```kdl
 spawn-at-startup "porcelain-shell"
@@ -134,6 +135,40 @@ with sample content into a PNG, without a compositor. Previews are a development
 left out of the RPM: run them with
 `cargo run -p porcelain-shell --features preview -- --preview bar.png`. The package's
 `porcelain-shell --preview` draws a small check image of the bar's pieces instead.
+
+## The banner
+
+A small pill at the bottom of the screen that shows for a moment what a key changed: the volume,
+the sound off, the microphone off or on, the screen's brightness, or the keyboard language with
+all of them side by side and the new one filled.
+
+<img src="docs/banner-light.png" width="49%" alt="Keyboard language, light"> <img src="docs/banner-dark.png" width="49%" alt="Volume, dark">
+
+- Every press shows it, also when nothing changes, as at full volume: otherwise it isn't clear
+  whether the key works.
+- It shows for keys only. A change in a menu, in Settings or by an app doesn't show it.
+- Pressing again changes the banner that is there, and it stays 1.2 s from the last press's
+  picture.
+- It sits 96 px above the screen's edge, whether the dock is there or not, and 24 px over a
+  full-screen window. Clicks go through it and it never takes the keyboard.
+- It exists only while it shows: at rest there is no surface and no timer.
+
+The volume, microphone and brightness keys come from niri (`shell-key`, a Porcelain addition),
+over a connection of their own. The shell makes the change itself, so a held key loses no steps
+and the shell knows of every press. Each bind has a command too, which niri runs
+while no shell is listening, so the keys work without it:
+
+```kdl
+XF86AudioRaiseVolume allow-when-locked=true { shell-key "volume-up" "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "0.1+" "-l" "1.0"; }
+```
+
+The names are `volume-up`, `volume-down`, `mute`, `microphone-mute`, `brightness-up` and
+`brightness-down`. The language needs no bind of its own: niri reports it when a key switches it.
+
+It is a popup of an invisible surface on the overlay layer, so niri draws its glass and its motion
+as for menus. `banner::Panel::show` takes what to show. With `RUST_LOG=debug`, the shell logs how long
+after the key each banner was drawn and shown. niri logs when it got on the screen, and for how long:
+`popup of porcelain-banner on screen ...` and `... gone after ...`.
 
 ## The dock
 
@@ -295,6 +330,47 @@ What the settings can't do on this computer is in `$XDG_RUNTIME_DIR/porcelain/st
 is one now, and `sleep` whether the computer can. `porcelain_settings::layouts` lists the keyboard
 layouts with their names.
 
+## The Terminal commands
+
+`crates/porcelain-commands` is one small program, `/usr/libexec/porcelain-commands`, installed
+under each command's name. Nothing of it runs when no command does. The commands say little: the
+result, the state or what is wrong, and never what a flag does.
+
+| Command | What it does |
+| --- | --- |
+| `about` | Porcelain's version and the computer, the same as Settings' About |
+| `stimulant` | Keeps the computer awake |
+| `ereset` | Restarts the bar, the dock and the settings daemon. `ereset all` restarts niri, and so closes every app |
+| `speed` | Download and upload speed |
+| `lockdown` | No network, camera, microphone or location, until `lockdown off` |
+| `packets` | Which app talks to which address, live |
+| `update`, `unupdate` | bootc's upgrade and rollback |
+| `open` | Opens files, folders and links in the right app |
+| `brew` | Homebrew, installed the first time |
+
+`stimulant` has the flags of macOS's caffeinate, and times in words (`2h`, `until 18:00`). It holds
+logind's locks, which the settings daemon follows. What differs: `-s` also holds with the lid
+closed, and only while charging; `-m` has no effect, because Porcelain never turns disks off, and
+says so.
+
+`lockdown` is `porcelain-lockdown.service`: starting it turns lockdown on, which everyone at the
+computer may do, and stopping it turns it off, which needs an administrator. It survives a restart.
+Other programs use `porcelain_ui::lockdown`: `load()` says whether it's on and what is really off
+(checked after switching, not assumed), and `watcher()` wakes when it changes. Bluetooth keyboards
+and mice stop working, so the command asks first. Programs that already run as root could undo it.
+
+`packets` sees the first bytes of each packet, finds the owner in `/proc`, and takes names from
+systemd-resolved. An app that looks up names by itself shows with plain addresses.
+
+`update` starts `porcelain-update.service`, whose progress is in `/run/porcelain/update.json`.
+`unupdate` leaves `/var/lib/porcelain/updates-held`, which keeps the system from updating by
+itself until the next `update`.
+
+`speed` moves at most 100 MB each way, to and from speed.cloudflare.com.
+
+`tests/commands/check.py` checks what each command really does, in a running Porcelain OS.
+CI runs it in a virtual machine (`tests/commands/vm.py`).
+
 ## Building
 
 Needs Rust and the development files for cairo, pango, EGL, Wayland, xkbcommon, libpulse and
@@ -306,6 +382,8 @@ cargo build --release
 cargo test
 ```
 
+`porcelain/test-wakeups.sh target/release/porcelain-shell` counts the shell's wakeups in a minute at
+rest, next to a network that never stops talking: at most 12.
 `porcelain/test-popups.sh target/release/porcelain-shell` clicks through the menus and search in
 a real niri without a screen (it needs niri, sway and wlrctl), and
 `porcelain/test-settings.sh target/release/porcelain-settings` opens Settings there, clicks, and
@@ -327,13 +405,14 @@ Release with a `SHA256SUMS` file; porcelain-os pins the release in its `build_fi
 
 The code is GPL-3.0-or-later ([LICENSE](LICENSE)).
 
-The Porcelain OS name, logo, icons and other artwork (here, the logo and the Settings icon) are
+The Porcelain OS name, logo and other artwork (here, the logo and the pictures in `docs/`) are
 © 2026 Porcelain OS, all rights reserved, and are not covered by the GPL: see
 [ASSETS-LICENSE.md](ASSETS-LICENSE.md).
 
-The status, menu, dock and Settings icons are Feather's (feathericons.com, MIT:
-[LICENSES/feather.txt](LICENSES/feather.txt)); the icons of the wired
-network, the mouse, the touchpad, the keyboard and night light are Lucide's (lucide.dev, ISC: [LICENSES/lucide.txt](LICENSES/lucide.txt)).
+The icons are Feather's (feathericons.com, MIT: [LICENSES/feather.txt](LICENSES/feather.txt));
+those of the wired network, the mouse, the touchpad and the keyboard are Lucide's (lucide.dev, ISC:
+[LICENSES/lucide.txt](LICENSES/lucide.txt)). None is our own: tests compare each with its original
+in [icons/](icons/README.md).
 
 Settings uses Slint under its GPL-3.0-only option, so the `porcelain-settings` program as a
 whole is under GPL version 3.

@@ -30,4 +30,6 @@ pub enum Message {
     JoinFailed(String),
     Battery(Option<system::Battery>),
     Audio(sound::Audio),
+    /// A key muted (true) or unmuted the microphone.
+    Microphone(bool),
 }

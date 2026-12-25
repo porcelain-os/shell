@@ -12,6 +12,7 @@ anyhow.workspace = true
 cairo-rs.workspace = true
 glow.workspace = true
 khronos-egl.workspace = true
+kurbo.workspace = true
 log.workspace = true
 pango.workspace = true
 pangocairo.workspace = true
