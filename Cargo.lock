@@ -3636,7 +3636,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-commands"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3652,7 +3652,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-disks"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "dbus",
  "env_logger",
@@ -3661,7 +3661,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-files"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3685,7 +3685,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-files-engine"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "chrono",
  "libc",
@@ -3695,7 +3695,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-gallery"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "chrono",
  "porcelain-kit",
@@ -3706,7 +3706,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-kit"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "kurbo 0.13.2",
  "parley",
@@ -3718,7 +3718,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-kit-build"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "porcelain-theme",
  "slint-build",
@@ -3726,7 +3726,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-settings"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -3750,7 +3750,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-shell"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -3775,7 +3775,7 @@ version = "0.1.0"
 
 [[package]]
 name = "porcelain-ui"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "cairo-rs",
