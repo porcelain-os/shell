@@ -215,8 +215,8 @@ failed=0
 for kind in "${kinds[@]}"; do
   if wait "${running[$kind]}"; then
     echo "$kind: ok, $(grep -c '^test .* ok$' "$root/$kind/log") tests"
-    # What this kind can't do is known, and said.
-    grep '^KNOWN: ' "$root/$kind/log" || true
+    # What this kind can't do is known, and said. And how often a disk opened in the middle.
+    grep -E '^(KNOWN:|opened in) ' "$root/$kind/log" || true
   else
     failed=1
     echo "$kind: FAILED"

@@ -172,7 +172,7 @@ fn another_disk_inside() {
 #[test]
 #[ignore]
 fn a_disk_that_opens_meanwhile() {
-    let (mut opened, mut stopped) = (0, 0);
+    let (mut opened, mut middle) = (0, 0);
     for round in 0..15 {
         let stick = Temp::other_disk();
         let keep = stick.file("Real/keep.txt", "keep");
@@ -203,12 +203,14 @@ fn a_disk_that_opens_meanwhile() {
                 matches!(fault, Fault::DiskInside),
                 "round {round}: {fault:?}"
             );
-            stopped += 1;
+            // Some of it has gone: so it wasn't the look before the start that stopped it.
+            middle += u32::from(fs::read_dir(&trashed.item).unwrap().count() < 1500);
             assert!(ask("outside", &[&at]));
             delete_for_good(&trashed).unwrap();
         }
     }
-    println!("opened in {opened} of 15 rounds, and {stopped} stopped there");
+    println!("opened in {opened} of 15 rounds, in {middle} of them in the middle");
+    assert!(middle > 0, "it was never in the middle");
 }
 
 /// A 40 MB disk.
