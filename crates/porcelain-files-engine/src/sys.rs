@@ -1,5 +1,6 @@
 //! The few things asked of the system directly.
 
+use std::collections::HashSet;
 use std::ffi::{CString, OsString};
 use std::fs::{self, File, FileType, Metadata};
 use std::io;
@@ -11,6 +12,7 @@ use std::os::unix::fs::{
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{
     AtFlags, CWD, Dir, Mode, OFlags, RenameFlags, ResolveFlags, openat, openat2, renameat_with,
     unlinkat,
@@ -144,6 +146,28 @@ pub fn place(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Moves a folder of ours that nobody may write to, too: it has to note down what is around it.
+pub fn with_the_right(
+    from: &Path,
+    mut moves: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let result = moves(from);
+    if !matches!(&result, Err(error) if error.kind() == io::ErrorKind::PermissionDenied) {
+        return result;
+    }
+    // Never through a link. For anything but a folder there is no such right.
+    let folder = File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(from);
+    let Ok(folder) = folder else { return result };
+    let mode = folder.metadata()?.permissions().mode();
+    folder.set_permissions(fs::Permissions::from_mode(mode | 0o200))?;
+    let result = moves(from);
+    let back = folder.set_permissions(fs::Permissions::from_mode(mode));
+    result.and(back)
+}
+
 /// Takes the name with something empty of ours first, which fails if anyone has it, and replaces
 /// that.
 fn place_by_hand(from: &Path, to: &Path) -> io::Result<()> {
@@ -231,6 +255,27 @@ pub struct Mount {
     pub kind: String,
 }
 
+/// All that are open, read again only when that changed.
+#[derive(Default)]
+pub struct Mounts(Option<(File, Vec<Mount>)>);
+
+impl Mounts {
+    pub fn now(&mut self) -> Result<&[Mount], Fault> {
+        let changed = |file: &File| {
+            // This is how Linux says it. The next look at it says no again.
+            let mut asked = [PollFd::new(file, PollFlags::PRI)];
+            let now = Timespec::default();
+            !matches!(poll(&mut asked, Some(&now)), Ok(0))
+        };
+        if self.0.as_ref().is_none_or(|(file, _)| changed(file)) {
+            // Opened before it is read, so that nothing is missed in between.
+            let file = File::open("/proc/self/mountinfo").map_err(Fault::Other)?;
+            self.0 = Some((file, mounts().map_err(Fault::Other)?));
+        }
+        Ok(self.0.as_ref().map_or(&[], |(_, all)| all))
+    }
+}
+
 pub fn mounts() -> io::Result<Vec<Mount>> {
     let all = fs::read("/proc/self/mountinfo")?;
     Ok(all.split(|&byte| byte == b'\n').filter_map(mount).collect())
@@ -266,35 +311,73 @@ fn unescape(path: &[u8]) -> Vec<u8> {
 /// Fails if a disk is open anywhere in this folder, or if the folder is one. Before it is removed
 /// or put in the trash: what is on that disk would go, too.
 pub fn no_disk_in(folder: &Path) -> Result<(), Fault> {
-    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let open = openat(CWD, folder, flags, Mode::empty())?;
-    // Its place in the system's own words, which the list has, too.
-    let place = fs::read_link(format!("/proc/self/fd/{}", open.as_raw_fd()));
     // Without these nobody can tell, and it is better to leave the folder alone.
-    let (place, mounts) = place
-        .and_then(|place| Ok((place, mounts()?)))
-        .map_err(Fault::Other)?;
+    no_disk_among(&mounts().map_err(Fault::Other)?, folder)
+}
+
+/// The same, when these are all that are open.
+pub fn no_disk_among(mounts: &[Mount], folder: &Path) -> Result<(), Fault> {
+    let place = real_place(folder)?;
     if mounts.iter().any(|mount| mount.at.starts_with(&place)) {
         return Err(Fault::DiskInside);
     }
     Ok(())
 }
 
+/// Which of the things in this folder have a disk open in them, or are one.
+pub fn disks_in(folder: &Path) -> Result<HashSet<OsString>, Fault> {
+    let (place, mounts) = (real_place(folder)?, mounts().map_err(Fault::Other)?);
+    let inside = mounts.iter().filter_map(|mount| {
+        let first = mount.at.strip_prefix(&place).ok()?.iter().next()?;
+        Some(first.to_owned())
+    });
+    Ok(inside.collect())
+}
+
+/// A folder's place in the system's own words, which the list of mounts has, too.
+fn real_place(folder: &Path) -> Result<PathBuf, Fault> {
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let open = openat(CWD, folder, flags, Mode::empty())?;
+    fs::read_link(format!("/proc/self/fd/{}", open.as_raw_fd())).map_err(Fault::Other)
+}
+
 /// Removes it and all that is in it, for good. Links are removed, not what they lead to, and
 /// nothing is if a disk is open in there.
 pub fn remove(path: &Path) -> Result<(), Fault> {
+    remove_with(path, &mut || Ok(()))
+}
+
+/// The same, and says so after each file and folder that is gone, which may end it there.
+pub fn remove_with(path: &Path, gone: &mut Gone) -> Result<(), Fault> {
+    remove_looking(path, true, gone)
+}
+
+/// The same where someone already looked that no disk is open in there. One that opens meanwhile
+/// is still left alone.
+pub fn remove_inside(path: &Path, gone: &mut Gone) -> Result<(), Fault> {
+    remove_looking(path, false, gone)
+}
+
+pub type Gone<'a> = dyn FnMut() -> Result<(), Fault> + 'a;
+
+fn remove_looking(path: &Path, look: bool, gone: &mut Gone) -> Result<(), Fault> {
     let meta = match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         meta => meta?,
     };
     if !meta.is_dir() {
-        return Ok(fs::remove_file(path)?);
+        fs::remove_file(path)?;
+        return gone();
     }
     let mut tries = 0;
     loop {
-        no_disk_in(path)?;
-        let Err(error) = remove_folder(path) else {
-            return Ok(());
+        if look {
+            no_disk_in(path)?;
+        }
+        let error = match remove_folder(path, gone) {
+            Ok(()) => return Ok(()),
+            Err(End::Said(fault)) => return Err(fault),
+            Err(End::System(error)) => error,
         };
         tries += 1;
         match error {
@@ -312,6 +395,19 @@ pub fn remove(path: &Path) -> Result<(), Fault> {
     }
 }
 
+/// Why removing ended early.
+enum End {
+    /// Whoever is told about it doesn't want more.
+    Said(Fault),
+    System(Errno),
+}
+
+impl From<Errno> for End {
+    fn from(error: Errno) -> Self {
+        End::System(error)
+    }
+}
+
 /// A folder that is being emptied.
 struct Level {
     name: CString,
@@ -324,14 +420,14 @@ struct Level {
 /// very deep ones, and meanwhile the whole program can't open anything. This has three open at most.
 /// It goes from folder to folder without their paths, so nobody can lead it elsewhere with a link,
 /// and fails with `XDEV` where another disk begins.
-fn remove_folder(path: &Path) -> Result<(), Errno> {
+fn remove_folder(path: &Path, gone: &mut Gone) -> Result<(), End> {
     let id = |folder: &OwnedFd| {
         let stat = rustix::fs::fstat(folder)?;
         Ok::<_, Errno>((stat.st_dev as u64, stat.st_ino))
     };
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let (Some(around), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(Errno::INVAL);
+        return Err(Errno::INVAL.into());
     };
     let around = Some(around).filter(|path| !path.as_os_str().is_empty());
     let around = around.unwrap_or(Path::new("."));
@@ -355,6 +451,7 @@ fn remove_folder(path: &Path) -> Result<(), Errno> {
                 // It isn't a folder anymore.
                 Err(Errno::LOOP | Errno::NOTDIR) => {
                     unlinkat(&here, &name, AtFlags::empty())?;
+                    gone().map_err(End::Said)?;
                     continue;
                 }
                 next => next?,
@@ -362,7 +459,7 @@ fn remove_folder(path: &Path) -> Result<(), Errno> {
             levels.push(Level {
                 name,
                 id: id(&next)?,
-                left: remove_files(&next)?,
+                left: remove_files(&next, gone)?,
             });
             here = next;
             continue;
@@ -376,11 +473,14 @@ fn remove_folder(path: &Path) -> Result<(), Errno> {
         let up = openat(&here, "..", flags, Mode::empty())?;
         if id(&up)? != around.id {
             // Someone moved it meanwhile.
-            return Err(Errno::AGAIN);
+            return Err(Errno::AGAIN.into());
         }
         match unlinkat(&up, &empty.name, AtFlags::REMOVEDIR) {
             Err(Errno::NOENT) => {}
-            result => result?,
+            result => {
+                result?;
+                gone().map_err(End::Said)?;
+            }
         }
         here = up;
     }
@@ -388,7 +488,7 @@ fn remove_folder(path: &Path) -> Result<(), Errno> {
 }
 
 /// Removes all from a folder but the folders in it, and says which those are.
-fn remove_files(folder: &OwnedFd) -> Result<Vec<CString>, Errno> {
+fn remove_files(folder: &OwnedFd, gone: &mut Gone) -> Result<Vec<CString>, End> {
     let mut folders = Vec::new();
     for entry in Dir::read_from(folder)? {
         let entry = entry?;
@@ -412,7 +512,10 @@ fn remove_files(folder: &OwnedFd) -> Result<Vec<CString>, Errno> {
         }
         match unlinkat(folder, name, AtFlags::empty()) {
             Err(Errno::NOENT) => {}
-            result => result?,
+            result => {
+                result?;
+                gone().map_err(End::Said)?;
+            }
         }
     }
     Ok(folders)

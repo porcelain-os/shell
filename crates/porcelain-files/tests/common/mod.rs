@@ -202,7 +202,8 @@ impl Screen {
         drawn
     }
 
-    fn turn_once(&mut self) -> bool {
+    /// One go of an event loop, which doesn't wait for anything.
+    pub fn turn_once(&mut self) -> bool {
         loop {
             let task = self.tasks.lock().unwrap().pop_front();
             let Some(task) = task else { break };

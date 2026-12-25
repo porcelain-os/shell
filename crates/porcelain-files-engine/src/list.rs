@@ -172,6 +172,17 @@ fn times_waited() -> i64 {
     }
 }
 
+/// How many threads to ask with where each has much to wait for, by the same rules as above.
+pub(crate) fn askers(folder: &Path) -> usize {
+    let kind = File::open(folder).map_or(0, |folder| kind_of_disk(&folder));
+    // They only wait for the disk, so there can be more than for asking alone.
+    if matches!(kind, EXT4 | BTRFS) {
+        ASKERS * 4
+    } else {
+        1
+    }
+}
+
 const EXT4: u32 = 0xef53;
 const BTRFS: u32 = 0x9123_683e;
 

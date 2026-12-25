@@ -17,6 +17,7 @@
 mod copy;
 mod fault;
 mod follow;
+mod gone;
 mod job;
 mod list;
 mod name;
@@ -29,10 +30,11 @@ mod work;
 
 pub use fault::Fault;
 pub use follow::{Follow, News, follow};
+pub use gone::{delete_all, finish, leftovers};
 pub use job::{Clash, Control, OnClash, OnProblem, Phase, Problem, Progress, Quiet, Report, Talk};
 pub use list::{By, Entry, Kind, Order, list, sort};
 pub use name::check as check_name;
 pub use parts::clean_up;
-pub use trash::{Trashed, delete_for_good, restore, trash, trashed};
-pub use undo::{Done, History, Step, undo};
+pub use trash::{Trash, Trashed, delete_for_good, restore, restore_all, trash, trash_all, trashed};
+pub use undo::{Back, Done, History, Step, undo};
 pub use work::{copy, move_to, new_folder, rename};

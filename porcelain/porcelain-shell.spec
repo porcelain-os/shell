@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.14.0
+Version:        0.14.1
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -162,6 +162,14 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.14.1-1
+- Emptying the Trash: it is empty at once, however much is in it, and what was
+  in it is removed in the background. The bar goes by what is really removed.
+  Stopped, what is left is in the Trash again; cut off, it is finished the next
+  time Files opens. Asking again while it runs does nothing twice
+- Files never waits while many things are deleted, moved to the Trash or put
+  back, and a Trash with a lot in it opens much faster
+
 * Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.14.0-1
 - Files, the file browser: icons, a list or columns, with a preview; copying,
   moving, renaming, the Trash and undo. A copy that is stopped or breaks off

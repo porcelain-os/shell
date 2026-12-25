@@ -10,15 +10,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::Context as _;
 use porcelain_disks::{Disks, State as StickState, Trouble, Volume};
 use porcelain_files_engine::{
-    self as engine, Clash, Control, Done, Fault, History, OnClash, Order, Phase, Problem, Progress,
-    Report, Step, Talk, Trashed,
+    self as engine, Clash, Control, Done, Fault, History, OnClash, Order, Report, Step, Talk,
+    Trashed,
 };
 use porcelain_theme::file;
 use porcelain_ui::config;
@@ -226,6 +226,9 @@ pub struct App {
     looks: Rc<Looks>,
     works: Rc<VecModel<ui::Work>>,
     history: Arc<Mutex<History>>,
+    /// One undoes after the other.
+    undoing: Arc<Mutex<()>>,
+    deleting: Deleting,
     tell: Sender<Told>,
     told: Receiver<Told>,
     typing: Timer,
@@ -244,9 +247,29 @@ pub fn run(folder: Option<PathBuf>) -> anyhow::Result<()> {
     slint::set_xdg_app_id(APP_ID)?;
     watch(&files.window)?;
     files.app.follow_sticks()?;
-    // What a power cut left half copied.
-    thread::spawn(engine::clean_up);
-    files.window.run().context("the window stopped")
+    // What a power cut left half copied, or half deleted.
+    files.app.clean_up();
+    files.window.run().context("the window stopped")?;
+    // It needs no window for that, and nobody has to wait for it.
+    files.app.deleting.wait();
+    Ok(())
+}
+
+/// How many threads still delete something.
+#[derive(Clone, Default)]
+struct Deleting(Arc<(Mutex<usize>, Condvar)>);
+
+impl Deleting {
+    fn add(&self, more: bool) {
+        let mut count = self.0.0.lock().unwrap();
+        *count = if more { *count + 1 } else { *count - 1 };
+        self.0.1.notify_all();
+    }
+
+    fn wait(&self) {
+        let count = self.0.0.lock().unwrap();
+        drop(self.0.1.wait_while(count, |count| *count > 0));
+    }
 }
 
 impl Files {
@@ -260,6 +283,21 @@ impl Files {
     pub fn is_reading(&self) -> bool {
         let state = self.app.state.borrow();
         state.open.iter().any(|open| open.rows.shown().reading)
+    }
+
+    /// For tests: whether something is still going on.
+    pub fn is_working(&self) -> bool {
+        !self.app.state.borrow().works.is_empty()
+    }
+
+    /// For tests: what it does when it starts.
+    pub fn cleans_up(&self) {
+        self.app.clean_up();
+    }
+
+    /// For tests: waits as the program does when its window is closed.
+    pub fn ends(&self) {
+        self.app.deleting.wait();
     }
 
     /// For tests: what is started from now on waits until it is stopped.
@@ -303,6 +341,8 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
         looks: Rc::new(Looks::new(teller(window.as_weak()))),
         works: Rc::default(),
         history: Arc::default(),
+        undoing: Arc::default(),
+        deleting: Deleting::default(),
         tell,
         told,
         typing: Timer::default(),
@@ -378,9 +418,6 @@ fn watch(window: &ui::FilesWindow) -> anyhow::Result<()> {
                 let [settings_changed, disks_changed] =
                     changed.each_ref().map(|one| !one.revents().is_empty());
                 settings.drain();
-                if disks_changed {
-                    engine::clean_up();
-                }
                 let told = weak.upgrade_in_event_loop(move |window| {
                     if settings_changed {
                         window.invoke_settings_changed();
@@ -568,7 +605,10 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
     );
     on!(on_news, |app| app.news());
-    on!(on_disks_changed, |app| app.disks_changed());
+    on!(on_disks_changed, |app| {
+        app.disks_changed();
+        app.clean_up();
+    });
     let weak = window.as_weak();
     window.on_settings_changed(move || {
         if let Some(window) = weak.upgrade() {
@@ -1031,6 +1071,9 @@ impl App {
         for (column, (rows, shown)) in open.into_iter().enumerate() {
             rows.take_counts();
             let Some(shown) = shown else { continue };
+            if shown.lost {
+                self.read_trash_again();
+            }
             if matches!(shown.ended.as_deref(), Some(Fault::Gone)) {
                 gone = gone.or(Some(column));
             }
@@ -1618,12 +1661,14 @@ impl App {
             Act::Delete => {
                 let trashed = self.chosen_trashed();
                 if !trashed.is_empty() {
-                    self.ask_delete(trashed, false);
+                    self.ask_delete(Arc::new(trashed), false);
                 }
             }
             Act::EmptyTrash => {
-                let all = rows.shown().trashed.to_vec();
-                self.ask_delete(all, true);
+                let all = rows.shown().trashed.clone();
+                if !all.is_empty() {
+                    self.ask_delete(all, true);
+                }
             }
             Act::Copy | Act::Cut | Act::Rename | Act::Trash => {}
         }
@@ -1766,7 +1811,11 @@ impl App {
         });
     }
 
-    fn ask_delete(self: &Rc<Self>, trashed: Vec<Trashed>, all: bool) {
+    fn ask_delete(self: &Rc<Self>, trashed: Arc<Vec<Trashed>>, all: bool) {
+        // Asking once is enough.
+        if self.state.borrow().asking.is_some() {
+            return;
+        }
         let title = match &trashed[..] {
             _ if all => "Empty the Trash?".into(),
             [one] => {
@@ -1788,8 +1837,9 @@ impl App {
             words: String::new(),
             then: Box::new(move |app, button, _| {
                 if button == 1 {
-                    app.each(Deed::Delete, trashed, |one| {
-                        engine::delete_for_good(one).map(|()| None)
+                    let touches = work::folders(trashed.iter().map(|one| &*one.item));
+                    app.work(Deed::Delete, None, Some(touches), move |control, talk| {
+                        engine::delete_all(&trashed, control, talk)
                     });
                 }
             }),
@@ -1865,6 +1915,10 @@ impl App {
             state.works.push(work);
             made
         };
+        let deleting = (deed == Deed::Delete).then(|| self.deleting.clone());
+        if let Some(deleting) = &deleting {
+            deleting.add(true);
+        }
         let (say, tell) = (self.tell.clone(), self.teller());
         let send = move |told| {
             let _ = say.send(told);
@@ -1881,6 +1935,9 @@ impl App {
             .spawn(move || {
                 let report = run(&control, &mut talker);
                 (talker.tell)(Told::Ended(id, report));
+                if let Some(deleting) = deleting {
+                    deleting.add(false);
+                }
             })
             .expect("there is room for a thread");
         // It shows itself even if it says nothing until then.
@@ -1892,45 +1949,23 @@ impl App {
         });
     }
 
-    /// The same for each of several things.
-    fn each<T: Named + Send + 'static>(
-        &self,
-        deed: Deed,
-        all: Vec<T>,
-        one: impl Fn(&T) -> Result<Option<Step>, Fault> + Send + 'static,
-    ) {
-        let touches = all.iter().map(|one| one.path().to_owned()).collect();
-        self.work(deed, None, Some(touches), move |control, talk| {
-            let mut report = Report::default();
-            let mut now = Progress {
-                phase: Phase::Working,
-                all_items: all.len() as u64,
-                ..Default::default()
-            };
-            for thing in &all {
-                if control.check().is_err() {
-                    report.ended = Some(Fault::Stopped);
-                    break;
-                }
-                match one(thing) {
-                    Ok(step) => report.done.steps.extend(step),
-                    Err(fault) => report.problems.push(Problem {
-                        path: thing.path().to_path_buf(),
-                        fault,
-                    }),
-                }
-                now.items += 1;
-                if now.items.is_multiple_of(64) {
-                    talk.progress(&now);
-                }
-            }
-            report
+    fn trash(&self, paths: Vec<PathBuf>) {
+        let touches = work::folders(paths.iter().map(PathBuf::as_path));
+        self.work(Deed::Trash, None, Some(touches), move |control, talk| {
+            engine::trash_all(&paths, control, talk)
         });
     }
 
-    fn trash(&self, paths: Vec<PathBuf>) {
-        self.each(Deed::Trash, paths, |path| {
-            engine::trash(path).map(|trashed| Some(Step::Trashed(trashed)))
+    /// Looks for what was cut off the last time, on all disks.
+    fn clean_up(&self) {
+        let (say, tell) = (self.tell.clone(), self.teller());
+        thread::spawn(move || {
+            engine::clean_up();
+            let left = engine::leftovers();
+            if !left.is_empty() {
+                let _ = say.send(Told::Leftovers(left));
+                tell();
+            }
         });
     }
 
@@ -1945,8 +1980,12 @@ impl App {
     }
 
     fn put_back(&self, trashed: Vec<Trashed>) {
-        self.each(Deed::PutBack, trashed, |one| {
-            engine::restore(one).map(|_| None)
+        let touches = trashed
+            .iter()
+            .flat_map(|one| [Some(&*one.item), one.from.as_deref()]);
+        let touches = work::folders(touches.flatten());
+        self.work(Deed::PutBack, None, Some(touches), move |control, talk| {
+            engine::restore_all(&trashed, control, talk)
         });
     }
 
@@ -1985,15 +2024,15 @@ impl App {
 
     fn undo(&self, redo: bool) {
         self.toast.set(None);
-        let history = self.history.clone();
+        let (history, undoing) = (self.history.clone(), self.undoing.clone());
         let deed = if redo { Deed::Redo } else { Deed::Undo };
         self.work(deed, None, None, move |control, talk| {
-            let mut history = history.lock().unwrap();
-            let report = match redo {
-                true => history.redo(control, talk),
-                false => history.undo(control, talk),
-            };
-            report.unwrap_or_default()
+            let _turn = undoing.lock().unwrap();
+            // Not held meanwhile: the window adds to it.
+            let back = history.lock().unwrap().take(redo);
+            let with = |keep: &mut dyn FnMut(&mut History)| keep(&mut history.lock().unwrap());
+            back.map(|back| back.run(control, talk, with))
+                .unwrap_or_default()
         });
     }
 
@@ -2001,9 +2040,22 @@ impl App {
         match told {
             Told::Progress(id, now) => {
                 let mut state = self.state.borrow_mut();
-                if let Some(work) = state.works.iter_mut().find(|work| work.id == id) {
-                    work.progress(now);
+                let Some(work) = state.works.iter_mut().find(|work| work.id == id) else {
+                    return;
+                };
+                let first = !work.told && work.deed == Deed::Delete;
+                work.progress(now);
+                drop(state);
+                // By now it's out of the trash.
+                if first {
+                    self.read_trash_again();
                 }
+            }
+            Told::Leftovers(left) => {
+                let touches = Some(left.clone());
+                self.work(Deed::Delete, None, touches, move |control, talk| {
+                    engine::finish(&left, control, talk)
+                });
             }
             Told::Clash(clash, again, reply) => {
                 if let Some(app) = self.me.upgrade() {
@@ -2064,14 +2116,9 @@ impl App {
             }
             Deed::PutBack | Deed::Delete | Deed::Undo | Deed::Redo => {}
         }
-        // A trash on another disk isn't followed.
-        for open in &mut self.state.borrow_mut().open {
-            if open.pane.place == Place::Trash {
-                open.pane.again();
-            }
-        }
+        self.read_trash_again();
         let state = self.state.borrow();
-        if state.closing && state.works.is_empty() {
+        if state.closing && state.works.iter().all(|work| work.deed == Deed::Delete) {
             let _ = self.window().hide();
             return;
         }
@@ -2090,6 +2137,15 @@ impl App {
             };
             app.tell(title, text);
         });
+    }
+
+    /// A trash on another disk isn't followed.
+    fn read_trash_again(&self) {
+        for open in &mut self.state.borrow_mut().open {
+            if open.pane.place == Place::Trash {
+                open.pane.again();
+            }
+        }
     }
 
     /// What takes a little longer shows at the bottom.
@@ -2127,11 +2183,18 @@ impl App {
         long.nth(row).map(|(i, _)| i)
     }
 
-    /// Closing the window would end a copy in the middle.
+    /// Closing the window would end a copy in the middle. Deleting goes on without it.
     fn close(self: &Rc<Self>) -> CloseRequestResponse {
-        let deed = match self.state.borrow().works.first() {
-            Some(work) => work.title(),
-            None => return CloseRequestResponse::HideWindow,
+        let deed = {
+            let state = self.state.borrow();
+            let deletes = |work: &&Work| work.deed == Deed::Delete;
+            // Nobody could let it go on later.
+            let all = state.works.iter().filter(deletes);
+            all.for_each(|work| work.control.pause(false));
+            match state.works.iter().find(|work| !deletes(work)) {
+                Some(work) => work.title(),
+                None => return CloseRequestResponse::HideWindow,
+            }
         };
         self.ask(Ask {
             question: question("Stop and close?".into(), deed, "", &["Stop", "Go on"]),
@@ -2142,8 +2205,10 @@ impl App {
                 }
                 let mut state = app.state.borrow_mut();
                 state.closing = true;
-                state.works.iter().for_each(|work| work.control.stop());
-                let done = state.works.is_empty();
+                let others = |work: &&Work| work.deed != Deed::Delete;
+                let stop = |work: &Work| work.control.stop();
+                state.works.iter().filter(others).for_each(stop);
+                let done = !state.works.iter().any(|work| others(&work));
                 drop(state);
                 if done {
                     let _ = app.window().hide();
@@ -2151,23 +2216,6 @@ impl App {
             }),
         });
         CloseRequestResponse::KeepWindowShown
-    }
-}
-
-/// Something that has a place on a disk.
-trait Named {
-    fn path(&self) -> &Path;
-}
-
-impl Named for PathBuf {
-    fn path(&self) -> &Path {
-        self
-    }
-}
-
-impl Named for Trashed {
-    fn path(&self) -> &Path {
-        self.from.as_deref().unwrap_or(&self.item)
     }
 }
 

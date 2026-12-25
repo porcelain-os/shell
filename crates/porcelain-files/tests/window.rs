@@ -12,6 +12,7 @@ use common::{Desk, Screen};
 use porcelain_disks::{State, Trouble, Volume};
 use porcelain_files::sticks::Keeper;
 use porcelain_files::ui;
+use porcelain_files_engine::{Control, Quiet, delete_all, trash, trashed};
 use porcelain_theme::{file, list, settings};
 use slint::platform::Key;
 use slint::{ComponentHandle as _, Model as _};
@@ -47,7 +48,7 @@ fn the_window() {
     let desk = Desk::new();
     // Only this one, to run them side by side.
     let only = std::env::var("FILES_TEST_STEP").ok();
-    let steps: [(&str, Step); 13] = [
+    let steps: [(&str, Step); 14] = [
         ("going around", going_around),
         ("choosing", choosing),
         ("columns", columns),
@@ -55,6 +56,7 @@ fn the_window() {
         ("a name that is taken", names_taken),
         ("trash and undo", trash_and_undo),
         ("the trash itself", the_trash),
+        ("emptying the trash", emptying),
         ("new folder and rename", names),
         ("dragging", dragging),
         ("following", following),
@@ -391,6 +393,94 @@ fn the_trash(desk: &Desk) {
     screen.until("one left", |screen| screen.names() == ["c.txt"]);
     assert!(there(desk.home.join("Away/a.txt")));
     assert!(!there(desk.home.join("Away/b.txt")));
+}
+
+/// Into the trash, and there.
+fn to_trash(desk: &Desk, names: &[&str]) -> Screen {
+    for name in names {
+        let path = desk.file(&format!("Old/{name}/a.txt"), "a");
+        trash(path.parent().unwrap()).unwrap();
+    }
+    let mut screen = list(desk, &desk.home);
+    let places = screen.ui().get_places();
+    let at = places.iter().position(|place| place.text == "Trash");
+    screen.ui().invoke_went(at.unwrap() as i32);
+    let count = names.len();
+    screen.until("the trash", |screen| screen.names().len() == count);
+    screen
+}
+
+fn emptying(desk: &Desk) {
+    let bin = desk.home.join(".local/share/Trash");
+    let in_bin = || -> Vec<String> {
+        let all = fs::read_dir(&bin).unwrap();
+        let mut all: Vec<_> = all
+            .map(|one| one.unwrap().file_name().into_string().unwrap())
+            .collect();
+        all.sort();
+        all
+    };
+    let count = |path: &str| fs::read_dir(bin.join(path)).unwrap().count();
+    let left = |screen: &Screen| !screen.files.is_working() && screen.names().is_empty();
+    // Pressed again and again: one question, and it's done once.
+    let mut screen = to_trash(desk, &["one", "two", "three"]);
+    for _ in 0..5 {
+        screen.ui().invoke_preview_acted();
+    }
+    screen.answer("Empty the Trash?", "Delete");
+    for _ in 0..5 {
+        screen.wait(5);
+        screen.ui().invoke_preview_acted();
+    }
+    screen.until("empty", |screen| {
+        left(screen) || screen.question().is_some()
+    });
+    if screen.question().is_some() {
+        screen.answer("Empty the Trash?", "Delete");
+    }
+    screen.until("empty", left);
+    assert_eq!(screen.question(), None);
+    assert_eq!((count("files"), count("info")), (0, 0));
+    assert_eq!(in_bin(), ["files", "info"]);
+    // It still follows what comes, though another folder has the place of the old one.
+    let file = desk.file("Old/new.txt", "n");
+    trash(&file).unwrap();
+    screen.until("the new one", |screen| screen.names() == ["new.txt"]);
+    // Another window empties it.
+    let all = trashed();
+    assert!(delete_all(&all, &Control::new(), &mut Quiet).is_whole());
+    screen.until("empty", left);
+    trash(&desk.file("Old/newer.txt", "n")).unwrap();
+    screen.until("the newer one", |screen| screen.names() == ["newer.txt"]);
+    // Paused in the middle, and the window is closed: it goes on without one.
+    screen.files.holds_work();
+    screen.ui().invoke_preview_acted();
+    screen.answer("Empty the Trash?", "Delete");
+    screen.wait(50);
+    assert_eq!(count("files"), 1);
+    let window = screen.ui().window();
+    window.dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    assert!(!screen.ui().window().is_visible());
+    screen.files.ends();
+    assert_eq!((count("files"), count("info")), (0, 0));
+    assert_eq!(in_bin(), ["files", "info"]);
+    drop(screen);
+    // Something was cut off the last time. It's finished, and what wasn't meant to go is back.
+    for name in ["gone", "sorting"] {
+        let aside = format!(".local/share/Trash/.porcelain-{name}-1");
+        desk.file(&format!("{aside}/files/{name}/a.txt"), "a");
+        desk.file(
+            &format!("{aside}/info/{name}.trashinfo"),
+            "[Trash Info]\nPath=/x/back\n",
+        );
+    }
+    let mut screen = to_trash(desk, &["one"]);
+    screen.files.cleans_up();
+    screen.until("it's back", |screen| screen.names() == ["back", "one"]);
+    screen.until("tidy", |screen| {
+        !screen.files.is_working() && in_bin() == ["files", "info"]
+    });
+    assert_eq!(screen.names(), ["back", "one"]);
 }
 
 fn names(desk: &Desk) {

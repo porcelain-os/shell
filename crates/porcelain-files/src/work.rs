@@ -64,6 +64,8 @@ pub enum Told {
     /// whether it is meant for all the others.
     Clash(Clash, bool, Sender<(OnClash, bool)>),
     Ended(u64, Report),
+    /// What was cut off in the middle of being deleted, the last time.
+    Leftovers(Vec<PathBuf>),
     /// All sticks that are in now.
     Sticks(Vec<Volume>),
     /// One that was asked for is open, or not.
@@ -78,7 +80,7 @@ pub struct Work {
     pub deed: Deed,
     /// The name of where it goes, if it goes somewhere.
     pub to: Option<String>,
-    /// What it reads and writes. `None` if it can't be told.
+    /// Where it reads and writes. `None` if it can't be told.
     touches: Option<Vec<PathBuf>>,
     pub control: Control,
     pub paused: bool,
@@ -86,6 +88,8 @@ pub struct Work {
     pub now: Progress,
     /// When the first byte was written.
     moving: Option<(Instant, u64)>,
+    /// Whether it said anything yet.
+    pub told: bool,
 }
 
 impl Work {
@@ -100,6 +104,7 @@ impl Work {
             start: Instant::now(),
             now: Progress::default(),
             moving: None,
+            told: false,
         }
     }
 
@@ -114,6 +119,7 @@ impl Work {
             self.moving = Some((Instant::now(), now.written()));
         }
         self.now = now;
+        self.told = true;
     }
 
     /// "Copying 248 items to Backup"
@@ -135,6 +141,8 @@ impl Work {
             Phase::Counting => "Counting".into(),
             // Pulling a stick out now would lose it.
             Phase::Finishing => "Finishing".into(),
+            // One file, however big, goes all at once. Nobody can tell how far it is.
+            Phase::Working if now.all_bytes == 0 && now.all_items <= 1 => "Working".into(),
             Phase::Working if now.all_bytes == 0 => {
                 format!("{} of {}", now.items, words::items(now.all_items))
             }
@@ -207,6 +215,18 @@ pub fn trouble(deed: Deed, report: &Report) -> Option<(String, String)> {
             format!("“{}”: {}", name(&first.path), first.fault),
         )),
     }
+}
+
+/// The folders that these are in, each once, as far as they are next to each other. There can be
+/// 100,000 things in one.
+pub fn folders<'a>(all: impl Iterator<Item = &'a Path>) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for folder in all.filter_map(Path::parent) {
+        if folders.last().is_none_or(|last| last != folder) {
+            folders.push(folder.to_path_buf());
+        }
+    }
+    folders
 }
 
 /// Speaks for the work to the window.

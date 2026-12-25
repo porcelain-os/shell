@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::{Done, Fault};
 
 /// How often the window hears how far it is, at most.
-const TELL: Duration = Duration::from_millis(100); // not a design value
+pub(crate) const TELL: Duration = Duration::from_millis(100); // not a design value
 
 /// To pause or stop the work, from any thread.
 #[derive(Clone, Default)]
@@ -194,6 +194,14 @@ impl<'a> Teller<'a> {
             self.tell();
         }
         Ok(())
+    }
+
+    /// One more thing is done. Whether to go on.
+    pub fn did_one(&mut self) -> Result<(), Fault> {
+        self.now.items += 1;
+        // More came while it was counted.
+        self.now.all_items = self.now.all_items.max(self.now.items);
+        self.check()
     }
 
     pub fn tell(&mut self) {

@@ -11,13 +11,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use porcelain_files_engine::{
-    By, Entry, Fault, Follow, Kind, News, Order, Trashed, follow, sort, trashed,
+    By, Entry, Fault, Follow, Kind, News, Order, Trash, Trashed, follow, sort,
 };
 
 use crate::places;
 
 /// While a big folder is read, what is there so far shows this often.
 const SHOWS: Duration = Duration::from_millis(100); // not a design value
+/// The trash is looked at again after this at the latest, when something changed.
+const LONGEST_REST: Duration = Duration::from_secs(1); // not a design value
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -47,6 +49,8 @@ pub struct Shown {
     pub ended: Option<Arc<Fault>>,
     /// Room on its disk.
     pub free: Option<u64>,
+    /// Nobody follows it anymore, though it is still there.
+    pub lost: bool,
 }
 
 impl Shown {
@@ -78,7 +82,8 @@ impl Shown {
 enum Say {
     /// From the so-manieth time it was read.
     News(u32, News),
-    Trash,
+    /// It changed. The so-manieth time it was followed has ended with that, maybe.
+    Trash(Option<u32>),
     Fresh,
     Order(Order),
     Hidden(bool),
@@ -120,6 +125,10 @@ impl Pane {
             fresh: false,
             entries: Arc::default(),
             trashed: Arc::default(),
+            trash: Trash::default(),
+            trash_waits: false,
+            next_trash: Instant::now(),
+            lost: false,
             reading: true,
             ended: None,
         };
@@ -155,9 +164,12 @@ impl Pane {
             }),
             // Whatever happens in there, or if there is none yet: a look at all of it.
             Place::Trash => follow(&places::trash_files(), move |news| {
-                if !matches!(news, News::More(_)) {
-                    let _ = say.send(Say::Trash);
-                }
+                let _ = match news {
+                    News::More(_) => Ok(()),
+                    // Emptied in one step: another folder has its place now.
+                    News::Ended(Fault::Gone) => say.send(Say::Trash(Some(times))),
+                    _ => say.send(Say::Trash(None)),
+                };
             }),
         });
     }
@@ -192,6 +204,11 @@ struct Reader {
     fresh: bool,
     entries: Arc<Vec<Entry>>,
     trashed: Arc<Vec<Trashed>>,
+    trash: Trash,
+    /// Something in the trash changed that isn't read yet.
+    trash_waits: bool,
+    next_trash: Instant,
+    lost: bool,
     reading: bool,
     ended: Option<Arc<Fault>>,
 }
@@ -205,6 +222,8 @@ impl Reader {
             // The first ones show at once, the next ones together.
             let wait = last.filter(|_| new && self.reading);
             let wait = wait.map(|last| SHOWS.saturating_sub(last.elapsed()));
+            let trash = self.next_trash.saturating_duration_since(Instant::now());
+            let wait = if self.trash_waits { Some(trash) } else { wait };
             let say = match wait {
                 Some(wait) => said.recv_timeout(wait),
                 None => said.recv().map_err(RecvTimeoutError::from),
@@ -216,6 +235,10 @@ impl Reader {
             }
             while let Ok(say) = said.try_recv() {
                 new |= self.hear(say);
+            }
+            if self.trash_waits && Instant::now() >= self.next_trash {
+                self.read_trash();
+                new = true;
             }
             let early = self.reading && last.is_some_and(|last| last.elapsed() < SHOWS);
             if new && !early {
@@ -235,11 +258,20 @@ impl Reader {
                 self.fresh = true;
                 self.reading = true;
                 self.ended = None;
+                self.lost = false;
+                self.next_trash = Instant::now();
                 return false;
             }
             Say::Order(order) => self.order = order,
             Say::Hidden(hidden) => self.hidden = hidden,
-            Say::Trash => self.read_trash(),
+            Say::Trash(ended) => {
+                self.trash_waits = true;
+                if ended == Some(self.times) && places::trash_files().is_dir() {
+                    self.lost = true;
+                    self.next_trash = Instant::now();
+                }
+                return false;
+            }
             Say::News(times, _) if times != self.times => return false,
             Say::News(_, news) => match news {
                 News::More(more) => {
@@ -287,12 +319,13 @@ impl Reader {
     }
 
     fn read_trash(&mut self) {
+        let start = Instant::now();
         self.reading = false;
         self.ended = None;
-        let all = trashed();
-        let entries = all.iter().map(|trashed| {
+        self.trash_waits = false;
+        let all = self.trash.read();
+        let entries = all.iter().map(|(trashed, meta)| {
             let name = trashed.from.as_deref().unwrap_or(&trashed.item);
-            let meta = fs::symlink_metadata(&trashed.item).ok();
             let is = |f: fn(&fs::FileType) -> bool| {
                 meta.as_ref().is_some_and(|meta| f(&meta.file_type()))
             };
@@ -306,7 +339,8 @@ impl Reader {
                     Kind::File
                 },
                 size: meta
-                    .filter(fs::Metadata::is_file)
+                    .as_ref()
+                    .filter(|meta| meta.is_file())
                     .map_or(0, |meta| meta.len()),
                 modified: trashed.when.map_or(0, |when| {
                     when.and_local_timezone(chrono::Local)
@@ -317,7 +351,9 @@ impl Reader {
             }
         });
         self.entries = Arc::new(entries.collect());
-        self.trashed = Arc::new(all);
+        self.trashed = Arc::new(all.into_iter().map(|(one, _)| one).collect());
+        // Not all the time, if there is a lot in it.
+        self.next_trash = Instant::now() + (start.elapsed() * 4).clamp(SHOWS, LONGEST_REST);
     }
 
     fn look(&self) -> Shown {
@@ -333,6 +369,7 @@ impl Reader {
             reading: self.reading,
             ended: self.ended.clone(),
             free: disk.map(|disk| disk.f_bavail * disk.f_frsize),
+            lost: self.lost,
         }
     }
 }

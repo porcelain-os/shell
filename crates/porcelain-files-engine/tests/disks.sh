@@ -37,7 +37,8 @@ format() { # kind disk
     btrfs) how=(mkfs.btrfs -qf) ;;
     vfat) how=(mkfs.vfat -I -F 32) ;;
     exfat) how=(mkfs.exfat) ;;
-    ntfs3) how=(mkfs.ntfs -qF) ;;
+    # Without Q it writes all of the disk, and all of these are in memory.
+    ntfs3) how=(mkfs.ntfs -qQF) ;;
   esac
   said=$("${how[@]}" "$2" 2>&1) || { echo "${how[*]} failed: $said"; return 1; }
 }
@@ -68,7 +69,7 @@ binary() {
     sed -n 's/.*"name":"'"$1"'".*"executable":"\([^"]*\)".*/\1/p' | tail -1
 }
 
-# Something may still be on its way out.
+# Something may still be on its way out, or a test on another disk is looking at all trashes.
 unmount() {
   # With what a failed test left open in it.
   for _ in $(seq 50); do umount -R "$1" 2>/dev/null && return; sleep 0.1; done
@@ -97,7 +98,13 @@ one_kind() { # kind
   # All at once, each with a disk and a home of its own.
   usual "$kind" copy_move "$copy_move" &
   local first=$!
-  usual "$kind" trash_undo "$trash_undo" &
+  # The second looks for what was cut off on all disks, so it is alone with its kind of work.
+  (
+    usual "$kind" trash_undo "$trash_undo"
+    exec 9>"$root/deleting"
+    flock 9
+    usual "$kind" delete "$delete"
+  ) &
   local second=$!
   usual "$kind" follow "$follow" &
   local third=$!
@@ -127,7 +134,7 @@ one_kind() { # kind
   sectors=$(blockdev --getsz "$loop")
   cat >"$at/switch.sh" <<END
 set -e
-$(declare -f format)
+$(declare -f format unmount)
 table() {
   dmsetup --noudevsync suspend --noflush --nolockfs $name
   dmsetup --noudevsync load $name --table "\$1"
@@ -135,7 +142,7 @@ table() {
 }
 case \$1 in
   break) table "0 $sectors error" ;;
-  leave) umount "$at/disk" ;;
+  leave) unmount "$at/disk" ;;
   inside) mount -t tmpfs none "\$2" ;;
   bind) mount --bind "\$2" "\$3" ;;
   outside) umount "\$2" ;;
@@ -143,7 +150,7 @@ case \$1 in
   forget) sync; mount -o remount "$at/disk" ;;
   back) mount -t $kind -o "$(options "$kind")" /dev/mapper/$name "$at/disk" ;;
   fresh)
-    umount "$at/disk"
+    unmount "$at/disk"
     # Linux keeps the last write error of a disk for the next one who asks, which would be the
     # formatting: it would fail over the break of the round before.
     sync /dev/mapper/$name 2>/dev/null || true
@@ -152,7 +159,7 @@ case \$1 in
     ;;
   mend)
     table "0 $sectors linear $loop 0"
-    umount "$at/disk"
+    unmount "$at/disk"
     mount -t $kind -o "$(options "$kind")$(flush "$kind")" /dev/mapper/$name "$at/disk"
     ;;
 esac
@@ -177,8 +184,9 @@ END
 }
 
 copy_move=$(binary copy_move) trash_undo=$(binary trash_undo) follow=$(binary follow) open_files=$(binary open_files)
+delete=$(binary delete)
 bad_disks=$(binary bad_disks)
-for test in "$copy_move" "$trash_undo" "$follow" "$open_files" "$bad_disks"; do
+for test in "$copy_move" "$trash_undo" "$follow" "$open_files" "$delete" "$bad_disks"; do
   [ -x "$test" ] || { echo "The tests can't be built: cargo test -p porcelain-files-engine --no-run"; exit 1; }
 done
 mkdir -p "$root"
@@ -195,6 +203,7 @@ for kind in "${kinds[@]}"; do
     mount -t "$kind" -o "loop,$(options "$kind")" "$try/small.img" "$try/disk" &&
     is=$(findmnt -nro FSTYPE "$try/disk") && { [ "$is" = "$kind" ] || { echo "it became $is"; false; }; }; } 2>&1); then
     unmount "$try/disk"
+    rm "$try/small.img"
   else
     missing=1
     echo "$kind: can't be made or mounted with Linux $(uname -r): $why"
@@ -216,11 +225,11 @@ for kind in "${kinds[@]}"; do
   if wait "${running[$kind]}"; then
     echo "$kind: ok, $(grep -c '^test .* ok$' "$root/$kind/log") tests"
     # What this kind can't do is known, and said. And how often a disk opened in the middle.
-    grep -E '^(KNOWN:|opened in) ' "$root/$kind/log" || true
+    grep -E '^(KNOWN:|opened in|safe before) ' "$root/$kind/log" || true
   else
     failed=1
     echo "$kind: FAILED"
-    grep -vE '^test .* (ok|ignored)$|^test result: ok|^running|^$' "$root/$kind/log" | cut -c1-500 | head -30
+    grep -vE '^test .* (ok|ignored)$|^test result: ok|^running|^$' "$root/$kind/log" | cut -c1-500 | head -${LOG_LINES:-30}
   fi
 done
 exit $failed
