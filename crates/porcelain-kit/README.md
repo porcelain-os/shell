@@ -64,8 +64,10 @@ No text explains what a control does: its name does. Small text is only for how 
 | A day, a time | `DateField` or `Calendar`, `TimeField` |
 | Rows | `ListRow` in a `Card`, with a `Line` between; a sidebar: `Picks`; to put in order: `Sortable`, with `removes` to take them out |
 | Another app for a list | `AddApp`; an app's picture: `AppIcon` (give `Art.app` the pictures) |
-| Hundreds of things or more | `LongList`; several facts each: `Table`; inside each other: `Tree`; files: `Files` |
-| Something that scrolls | `Scroller` |
+| Hundreds of things or more | `LongList`; several facts each: `Table`; inside each other: `Tree` |
+| Files | `Files` as icons, `FileList` with facts under headings, `FileColumns` with folders side by side |
+| Files to drop somewhere | `takes` and `dropped` of the file parts, `Picks`, `PathBar` and `Tabs`; anywhere else a `Landing` over it |
+| Something that scrolls | `Scroller`; sideways: `SideScroller` |
 | A menu where the mouse is | `Menus.show(...)`; with a slider or switches in it: `Popover` |
 | It just happened | `Toasts.say("…", "Undo")` |
 | It can't wait | `Dialogs.ask(...)`, only when there is no way back |

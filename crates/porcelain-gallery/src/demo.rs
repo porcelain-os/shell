@@ -1,9 +1,9 @@
 //! What the demos show and what happens in them.
 
-use crate::{Bit, Demo, File, Gallery, News, SortItem, TableRow, Toasts, TreeItem};
+use crate::{Bit, Demo, File, Gallery, News, Shelf, SortItem, TableRow, Toasts, TreeItem};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 fn list<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> Rc<VecModel<T>> {
@@ -20,6 +20,7 @@ pub fn fill(window: &Gallery) {
     table(&demo);
     tree(&demo);
     files(window);
+    shelves(window);
     typing(&demo);
     finding(window);
     tabs(&demo);
@@ -149,14 +150,14 @@ fn tree(demo: &Demo) {
 }
 
 /// The files, which are chosen, and where a row of them started.
-struct Shelf {
+struct Chosen {
     files: Rc<VecModel<File>>,
     first: Cell<usize>,
     before: RefCell<Vec<File>>,
     undo: Cell<i32>,
 }
 
-impl Shelf {
+impl Chosen {
     fn choose(&self, chosen: impl Fn(usize, &File) -> bool) -> i32 {
         let mut count = 0;
         for i in 0..self.files.row_count() {
@@ -175,23 +176,28 @@ impl Shelf {
 
 fn files(window: &Gallery) {
     let demo = window.global::<Demo>();
-    let file = |(name, icon, note): (&str, &str, &str)| File {
+    let file = |(name, icon, note, changed, kind): (&str, &str, &str, &str, &str)| File {
         name: name.into(),
         icon: icon.into(),
         folder: icon.is_empty(),
         note: note.into(),
+        facts: ModelRc::from([changed.into(), note.into(), kind.into()]),
         ..Default::default()
     };
     let all = [
-        ("Documents", "", "12 items"),
-        ("Pictures", "", "240 items"),
-        ("Music", "", "86 items"),
-        ("Beach.jpg", "image", "3 MB"),
-        ("Recipes.txt", "file-text", "12 KB"),
-        ("Morning.mp3", "music", "8 MB"),
-        ("Birthday.mp4", "film", "412 MB"),
+        ("Documents", "", "12 items", "12 Dec 2026", "Folder"),
+        ("Pictures", "", "240 items", "18 Dec 2026", "Folder"),
+        ("Music", "", "86 items", "3 Dec 2026", "Folder"),
+        ("Beach.jpg", "image", "3 MB", "12 Jul 2026", "JPEG picture"),
+        ("Recipes.txt", "file-text", "12 KB", "2 Dec 2026", "Text"),
+        ("Morning.mp3", "music", "8 MB", "21 Nov 2026", "MP3 music"),
+        ("Birthday.mp4", "film", "412 MB", "9 Oct 2026", "MP4 video"),
     ];
-    let shelf = Rc::new(Shelf {
+    // Days and kilobytes in the order above, to sort by.
+    const DAYS: [i32; 7] = [1212, 1218, 1203, 712, 1202, 1121, 1009];
+    const SIZES: [i32; 7] = [12, 240, 86, 3_000, 12, 8_000, 412_000];
+    let place = move |file: &File| all.iter().position(|f| f.0 == file.name.as_str()).unwrap();
+    let shelf = Rc::new(Chosen {
         files: list(all.map(file)),
         first: Cell::new(0),
         before: RefCell::default(),
@@ -229,11 +235,33 @@ fn files(window: &Gallery) {
     });
     demo.on_box({
         let (shelf, tell) = (shelf.clone(), tell.clone());
-        move |left, right, top, bottom, across| {
-            tell(shelf.choose(|i, _| {
+        move |left, right, top, bottom, across, more| {
+            tell(shelf.choose(|i, f| {
                 let (x, y) = (i as i32 % across, i as i32 / across);
-                (left..=right).contains(&x) && (top..=bottom).contains(&y)
+                let inside = (left..=right).contains(&x) && (top..=bottom).contains(&y);
+                inside || (more && f.chosen)
             }));
+        }
+    });
+    demo.on_sort_files({
+        let shelf = shelf.clone();
+        move |column, down| {
+            let mut files: Vec<File> = shelf.files.iter().collect();
+            files.sort_by(|a, b| {
+                let (x, y) = (place(a), place(b));
+                let order = match column {
+                    1 => DAYS[x].cmp(&DAYS[y]),
+                    2 => SIZES[x].cmp(&SIZES[y]),
+                    3 => all[x].4.cmp(all[y].4),
+                    _ => a.name.cmp(&b.name),
+                };
+                // Folders stay together at the top.
+                let order = if down { order.reverse() } else { order };
+                b.folder.cmp(&a.folder).then(order)
+            });
+            for (i, file) in files.into_iter().enumerate() {
+                shelf.files.set_row_data(i, file);
+            }
         }
     });
     demo.on_choose_none({
@@ -275,6 +303,243 @@ fn files(window: &Gallery) {
                 let toasts = window.global::<Toasts>();
                 toasts.invoke_say("“Beach.jpg” is back".into(), "".into());
             }
+        }
+    });
+}
+
+/// Folders side by side: what is in each, and which ones are open.
+struct Folders {
+    all: BTreeMap<String, Vec<(String, &'static str)>>,
+    shown: Rc<VecModel<Shelf>>,
+    // The names of the open ones, and the column that is dragged from.
+    open: Vec<String>,
+    from: usize,
+    first: usize,
+}
+
+impl Folders {
+    /// `open` is the folder in it that is chosen already.
+    fn shelf(&self, name: &str, open: Option<&str>) -> Shelf {
+        let files = self.all.get(name).into_iter().flatten();
+        let files: Vec<File> = files
+            .map(|(name, icon)| File {
+                name: name.into(),
+                icon: (*icon).into(),
+                folder: icon.is_empty(),
+                chosen: Some(name.as_str()) == open,
+                ..Default::default()
+            })
+            .collect();
+        let start = files.iter().position(|f| f.chosen);
+        Shelf {
+            files: Rc::new(VecModel::from(files)).into(),
+            start: start.map_or(-1, |at| at as i32),
+        }
+    }
+
+    fn files(&self, column: usize) -> ModelRc<File> {
+        self.shown.row_data(column).expect("it is shown").files
+    }
+
+    /// Chooses in a column. One chosen folder opens in the next one. Says how many are chosen.
+    fn choose(&mut self, column: usize, chosen: &dyn Fn(usize, &File) -> bool) -> i32 {
+        let files = self.files(column);
+        let mut all = Vec::new();
+        for (i, mut file) in files.iter().enumerate() {
+            let now = chosen(i, &file);
+            if now {
+                all.push(file.clone());
+            }
+            if file.chosen != now {
+                file.chosen = now;
+                files.set_row_data(i, file);
+            }
+        }
+        let next = match &all[..] {
+            [one] if one.folder => Some(one.name.to_string()),
+            _ => None,
+        };
+        // An open one stays as it is, but nothing in it is chosen, and nothing after it is open.
+        if next.is_none() || self.open.get(column + 1) != next.as_ref() {
+            self.open.truncate(column + 1);
+            while self.shown.row_count() > column + 1 {
+                self.shown.remove(self.shown.row_count() - 1);
+            }
+            if let Some(name) = next {
+                self.shown.push(self.shelf(&name, None));
+                self.open.push(name);
+            }
+        } else if self.shown.row_count() > column + 1 {
+            self.choose(column + 1, &|_, _| false);
+        }
+        all.len() as i32
+    }
+
+    fn chosen(&self, column: usize) -> Vec<String> {
+        let files = self.files(column);
+        let chosen = files.iter().filter(|f| f.chosen);
+        chosen.map(|f| f.name.to_string()).collect()
+    }
+
+    /// The folder in a column, or the one it shows.
+    fn target(&self, column: usize, folder: i32) -> String {
+        match usize::try_from(folder) {
+            Ok(i) => self.files(column).row_data(i).unwrap().name.to_string(),
+            Err(_) => self.open[column].clone(),
+        }
+    }
+
+    /// Not where they already are, and no folder into itself.
+    fn takes(&self, column: usize, folder: i32) -> bool {
+        let (to, moved) = (self.target(column, folder), self.chosen(self.from));
+        to != self.open[self.from]
+            && !moved.contains(&to)
+            && !self.open[..=column].iter().any(|o| moved.contains(o))
+    }
+
+    fn drop(&mut self, column: usize, folder: i32, copy: bool) -> (usize, String) {
+        let (to, moved) = (self.target(column, folder), self.chosen(self.from));
+        let source = self.all.get_mut(&self.open[self.from]).unwrap();
+        let gone: Vec<_> = source
+            .iter()
+            .filter(|f| moved.contains(&f.0))
+            .cloned()
+            .collect();
+        if !copy {
+            source.retain(|f| !moved.contains(&f.0));
+        }
+        let into = self.all.entry(to.clone()).or_default();
+        for file in &gone {
+            if !into.contains(file) {
+                into.push(file.clone());
+            }
+        }
+        // Draws the open ones again, up to one that isn't there anymore.
+        let open = std::mem::take(&mut self.open);
+        self.shown.set_vec(Vec::new());
+        for (i, name) in open.iter().enumerate() {
+            let shelf = self.shelf(name, open.get(i + 1).map(String::as_str));
+            let goes_on = shelf.start >= 0;
+            self.shown.push(shelf);
+            self.open.push(name.clone());
+            if !goes_on {
+                break;
+            }
+        }
+        (gone.len(), to)
+    }
+}
+
+fn shelves(window: &Gallery) {
+    let inside = |files: &[(&str, &'static str)]| -> Vec<(String, &'static str)> {
+        files.iter().map(|(n, i)| ((*n).to_owned(), *i)).collect()
+    };
+    let all = BTreeMap::from([
+        (
+            "Home".to_owned(),
+            inside(&[
+                ("Documents", ""),
+                ("Downloads", ""),
+                ("Music", ""),
+                ("Pictures", ""),
+                ("Videos", ""),
+            ]),
+        ),
+        (
+            "Pictures".to_owned(),
+            inside(&[
+                ("Norway", ""),
+                ("Wallpapers", ""),
+                ("Dunes.jpg", "image"),
+                ("Harbour.jpg", "image"),
+                ("Haze.jpg", "image"),
+                ("Night.jpg", "image"),
+                ("Contact sheet.pdf", "file-text"),
+                ("Notes.txt", "file-text"),
+            ]),
+        ),
+        (
+            "Norway".to_owned(),
+            inside(&[
+                ("Day 1", ""),
+                ("Day 2", ""),
+                ("Fjord.jpg", "image"),
+                ("Route.txt", "file-text"),
+            ]),
+        ),
+        ("Day 1".to_owned(), inside(&[("Ferry.jpg", "image")])),
+        ("Music".to_owned(), inside(&[("Morning.mp3", "music")])),
+    ]);
+    let folders = Folders {
+        all,
+        shown: Rc::default(),
+        open: vec!["Home".into(), "Pictures".into()],
+        from: 0,
+        first: 0,
+    };
+    for (name, open) in [("Home", Some("Pictures")), ("Pictures", None)] {
+        folders.shown.push(folders.shelf(name, open));
+    }
+    let demo = window.global::<Demo>();
+    demo.set_shelves(folders.shown.clone().into());
+    demo.set_shelf_chosen(1);
+    let folders = Rc::new(RefCell::new(folders));
+    let tell = {
+        let window = window.as_weak();
+        move |count| {
+            if let Some(window) = window.upgrade() {
+                window.global::<Demo>().set_shelf_chosen(count);
+            }
+        }
+    };
+    demo.on_shelf_choose({
+        let (folders, tell) = (folders.clone(), tell.clone());
+        move |column, index, more, range| {
+            let (mut folders, index) = (folders.borrow_mut(), index as usize);
+            if !range {
+                folders.first = index;
+            }
+            let (from, to) = (folders.first.min(index), folders.first.max(index));
+            tell(folders.choose(column as usize, &|i, f| {
+                if range {
+                    (from..=to).contains(&i)
+                } else if more {
+                    f.chosen != (i == index)
+                } else {
+                    i == index
+                }
+            }));
+        }
+    });
+    demo.on_shelf_box({
+        let (folders, tell) = (folders.clone(), tell.clone());
+        move |column, from, to, more| {
+            tell(folders.borrow_mut().choose(column as usize, &|i, f| {
+                (from..=to).contains(&(i as i32)) || (more && f.chosen)
+            }));
+        }
+    });
+    demo.on_shelf_all({
+        let folders = folders.clone();
+        move |column, on| tell(folders.borrow_mut().choose(column as usize, &|_, _| on))
+    });
+    demo.on_shelf_grab({
+        let folders = folders.clone();
+        move |column| folders.borrow_mut().from = column as usize
+    });
+    demo.on_shelf_takes({
+        let folders = folders.clone();
+        move |column, folder| folders.borrow().takes(column as usize, folder)
+    });
+    demo.on_shelf_drop({
+        let weak = window.as_weak();
+        move |column, folder, copy| {
+            let Some(window) = weak.upgrade() else { return };
+            let (count, to) = folders.borrow_mut().drop(column as usize, folder, copy);
+            let word = if count == 1 { "item is" } else { "items are" };
+            window
+                .global::<Toasts>()
+                .invoke_say(format!("{count} {word} in “{to}” now").into(), "".into());
         }
     });
 }

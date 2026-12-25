@@ -1,7 +1,7 @@
 // Things to choose with.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
-import { Glow, Ring, Slab, Groove, Edge, Icon, Words, Small, Press, Middle, Tip, Crisp } from "base.slint";
+import { Glow, Ring, Slab, Groove, Edge, Icon, Words, Small, Press, Middle, Tip, Crisp, Touch } from "base.slint";
 import { MenuItem, Menus } from "menus.slint";
 
 // On or off, at once. The knob is a drop: its front leaves first and its back follows.
@@ -827,7 +827,7 @@ export component PageDots inherits Rectangle {
         border-radius: self.height / 2;
         background: Colors.text;
     }
-    for i in root.count: TouchArea {
+    for i in root.count: Touch {
         x: root.start - root.gap / 2 + i * (root.dot + root.gap) + (i > root.current ? root.long - root.dot : 0px);
         width: (i == root.current ? root.long : root.dot) + root.gap;
         height: 100%;
@@ -845,7 +845,7 @@ export component PageDots inherits Rectangle {
             root.picked(i);
         }
     }
-    if root.can-grow: end := TouchArea {
+    if root.can-grow: end := Touch {
         x: root.width - self.width;
         width: Tokens.workspaces-bud-width + root.start;
         height: 100%;

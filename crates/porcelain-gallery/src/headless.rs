@@ -5,8 +5,8 @@
 //! size 1180 900 2      width, height, screen pixels per pixel
 //! page 3               the section, counted from 0
 //! dark on              also: solid, calm (Reduce motion)
-//! click 300 200        also: right, move, press, release, scroll <x> <y> <down>
-//! type hello           words, or: key Tab
+//! click 300 200        also: right, move, press, release, scroll <x> <y> <down> <right>
+//! type hello           words, or: key Tab, and: hold Control, let Control
 //! wait 300             milliseconds; says how many pictures were drawn
 //! still 1000           the same, and stops with an error when anything was drawn
 //! shot buttons         writes buttons.png
@@ -155,7 +155,7 @@ pub fn run(steps: &str, to: &Path) -> Result<(), PlatformError> {
                 if matches!(step, "scroll") {
                     send(WindowEvent::PointerScrolled {
                         position,
-                        delta_x: 0.,
+                        delta_x: if rest.len() > 3 { -number(3) } else { 0. },
                         delta_y: -number(2),
                     });
                     continue;
@@ -175,7 +175,7 @@ pub fn run(steps: &str, to: &Path) -> Result<(), PlatformError> {
                     send(WindowEvent::KeyReleased { text });
                 }
             }
-            "key" => {
+            "key" | "hold" | "let" => {
                 let key = match rest[0] {
                     "Tab" => Key::Tab,
                     "Enter" => Key::Return,
@@ -186,11 +186,20 @@ pub fn run(steps: &str, to: &Path) -> Result<(), PlatformError> {
                     "Down" => Key::DownArrow,
                     "Left" => Key::LeftArrow,
                     "Right" => Key::RightArrow,
+                    "PageDown" => Key::PageDown,
+                    "Home" => Key::Home,
+                    "End" => Key::End,
+                    "Control" => Key::Control,
+                    "Shift" => Key::Shift,
                     other => panic!("no key “{other}”"),
                 };
                 let text = slint::SharedString::from(key);
-                send(WindowEvent::KeyPressed { text: text.clone() });
-                send(WindowEvent::KeyReleased { text });
+                if step != "let" {
+                    send(WindowEvent::KeyPressed { text: text.clone() });
+                }
+                if step != "hold" {
+                    send(WindowEvent::KeyReleased { text });
+                }
             }
             "wait" => {
                 let (drawn, slowest) = screen.wait(Duration::from_millis(number(0) as u64));
@@ -570,5 +579,297 @@ mod tests {
             mouse(15., 130., pressed);
         }
         assert!(keys.get_explains());
+    }
+
+    /// A folder with very many files, which counts how often one is looked at.
+    struct Many {
+        count: usize,
+        asked: Cell<usize>,
+        news: slint::ModelNotify,
+    }
+
+    impl slint::Model for Many {
+        type Data = crate::File;
+        fn row_count(&self) -> usize {
+            self.count
+        }
+        fn row_data(&self, row: usize) -> Option<crate::File> {
+            self.asked.set(self.asked.get() + 1);
+            (row < self.count).then(|| crate::File {
+                name: format!("{row}.txt").into(),
+                facts: slint::ModelRc::from(["1 KB".into(), "Text".into()]),
+                ..Default::default()
+            })
+        }
+        fn model_tracker(&self) -> &dyn slint::ModelTracker {
+            &self.news
+        }
+    }
+
+    struct FolderTest {
+        folders: crate::Folders,
+        window: Rc<MinimalSoftwareWindow>,
+        now: Rc<Cell<Duration>>,
+        said: Rc<std::cell::RefCell<Vec<String>>>,
+    }
+
+    impl FolderTest {
+        fn new(count: usize) -> (Self, Rc<Many>) {
+            let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+            let now = Rc::new(Cell::new(Duration::ZERO));
+            slint::platform::set_platform(Box::new(Still {
+                window: window.clone(),
+                now: now.clone(),
+            }))
+            .expect("no other platform yet");
+            let folders = crate::Folders::new().unwrap();
+            porcelain_kit::connect!(&folders);
+            let said = Rc::new(std::cell::RefCell::new(Vec::new()));
+            folders.on_say({
+                let said = said.clone();
+                move |what| said.borrow_mut().push(what.to_string())
+            });
+            let many = Rc::new(Many {
+                count,
+                asked: Cell::new(0),
+                news: slint::ModelNotify::default(),
+            });
+            folders.set_many(many.clone().into());
+            let shelf = |names: &[&str], start| crate::Shelf {
+                files: Rc::new(slint::VecModel::from_iter(names.iter().map(|n| {
+                    crate::File {
+                        name: (*n).into(),
+                        // Names in capitals are folders.
+                        folder: n.chars().all(char::is_uppercase),
+                        ..Default::default()
+                    }
+                })))
+                .into(),
+                start,
+            };
+            folders.set_shelves(slint::ModelRc::from([
+                shelf(&["A", "B", "c"], 1),
+                shelf(&["D", "e", "f"], -1),
+                shelf(&["g"], -1),
+            ]));
+            folders.show().unwrap();
+            window.set_size(PhysicalSize::new(960, 600));
+            window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+            let test = Self {
+                folders,
+                window,
+                now,
+                said,
+            };
+            test.settle();
+            (test, many)
+        }
+
+        fn settle(&self) {
+            for _ in 0..4 {
+                self.now.set(self.now.get() + Duration::from_millis(400));
+                slint::platform::update_timers_and_animations();
+                let mut pixels = vec![PremultipliedRgbaColor::default(); 960 * 600];
+                self.window.draw_if_needed(|renderer| {
+                    renderer.render(&mut pixels, 960);
+                });
+            }
+        }
+
+        fn key(&self, key: Key, down: bool) {
+            let text = slint::SharedString::from(key);
+            self.window.dispatch_event(if down {
+                WindowEvent::KeyPressed { text }
+            } else {
+                WindowEvent::KeyReleased { text }
+            });
+        }
+
+        fn press(&self, key: Key) {
+            self.key(key, true);
+            self.key(key, false);
+            self.settle();
+        }
+
+        fn mouse(&self, (x, y): (f32, f32), pressed: Option<bool>) {
+            let position = LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            self.window.dispatch_event(match pressed {
+                None => WindowEvent::PointerMoved { position },
+                Some(true) => WindowEvent::PointerPressed { position, button },
+                Some(false) => WindowEvent::PointerReleased { position, button },
+            });
+            self.settle();
+        }
+
+        /// What was said since the last time.
+        fn said(&self) -> String {
+            self.said.take().join(", ")
+        }
+
+        fn drag(&self, from: (f32, f32), to: (f32, f32)) -> String {
+            self.mouse(from, None);
+            self.mouse(from, Some(true));
+            self.said();
+            self.mouse((from.0 + 12., from.1), None);
+            self.mouse(to, None);
+            self.mouse(to, Some(false));
+            self.said()
+        }
+    }
+
+    /// Only the files that can be seen are looked at, wherever the list is scrolled to; and the
+    /// keyboard scrolls no further than it has to.
+    #[test]
+    fn a_hundred_thousand_files() {
+        const COUNT: usize = 100_000;
+        let (test, many) = FolderTest::new(COUNT);
+        // About eight rows fit, and each may be asked for a few times.
+        assert!(many.asked.take() < 500, "opening");
+        test.folders.invoke_enter_list();
+        test.settle();
+        assert_eq!(test.folders.get_current(), 0);
+        test.press(Key::End);
+        assert_eq!(test.folders.get_current(), COUNT as i32 - 1);
+        assert!(many.asked.take() < 500, "going to the end");
+        let end = test.folders.get_scrolled();
+        assert!(end < -33. * (COUNT as f32 - 12.), "it is at the end: {end}");
+        test.press(Key::UpArrow);
+        assert_eq!(test.folders.get_scrolled(), end, "that one was in view");
+        test.press(Key::PageUp);
+        test.press(Key::PageUp);
+        let up = test.folders.get_scrolled();
+        assert!(up > end && up < end + 33. * 20., "two pages up: {up}");
+        test.press(Key::Home);
+        assert_eq!(test.folders.get_scrolled(), 0.);
+        // Other files come in: it starts where the app says, and that can be seen.
+        test.folders.set_start(500);
+        let other = Rc::new(Many {
+            count: 1000,
+            asked: Cell::new(0),
+            news: slint::ModelNotify::default(),
+        });
+        test.folders.set_many(other.into());
+        test.settle();
+        assert_eq!(test.folders.get_current(), 500);
+        let at = -test.folders.get_scrolled();
+        assert!(at < 33. * 500. && at > 33. * 485., "it shows 500: {at}");
+        // Headings: a click sorts, a second one turns it around.
+        let head = (900., 316.);
+        for want in ["sort 2", "sort 2 down"] {
+            test.mouse(head, Some(true));
+            test.mouse(head, Some(false));
+            assert_eq!(test.said(), want);
+        }
+    }
+
+    #[test]
+    fn columns_and_dragging_between_things() {
+        let (test, _) = FolderTest::new(3);
+        // The keyboard: it starts at the folder that is open, and goes in and out.
+        test.folders.invoke_enter_columns();
+        test.settle();
+        assert_eq!(test.said(), "click 0 1");
+        test.press(Key::RightArrow);
+        assert_eq!((test.folders.get_active(), &*test.said()), (1, "click 1 0"));
+        test.press(Key::DownArrow);
+        test.press(Key::LeftArrow);
+        assert_eq!(test.folders.get_active(), 0);
+        assert_eq!(test.said(), "click 1 1, click 0 1");
+        test.press(Key::Return);
+        assert_eq!(test.said(), "open 0 1");
+        // Rows are 33 px tall and columns 192 px wide, the line between them 1 px.
+        let row = |column: f32, row: f32| (120. + 193. * column + 60., 66. + 33. * row + 16.);
+        let e = row(1., 1.);
+        assert_eq!(
+            test.drag(e, row(0., 0.)),
+            "drop 0 0",
+            "a folder further left"
+        );
+        assert_eq!(test.drag(e, row(0., 5.)), "drop 0 -1", "under its files");
+        assert_eq!(test.drag(e, row(0., 2.)), "drop 0 -1", "on a file");
+        assert_eq!(test.drag(e, row(2., 3.)), "drop 2 -1", "further right");
+        assert_eq!(test.drag(e, row(1., 0.)), "drop 1 0", "a folder next to it");
+        assert_eq!(test.drag(e, row(1., 5.)), "", "it is there already");
+        assert_eq!(test.drag(e, (30., 15.)), "path 0");
+        assert_eq!(test.drag(e, (90., 15.)), "", "the path says no");
+        assert_eq!(test.drag(e, (60., 45.)), "tab 0");
+        assert_eq!(test.drag(e, (60., 60. + 48.)), "side 1");
+        assert_eq!(test.drag(e, (60., 60. + 10.)), "", "the sidebar says no");
+        // With Ctrl it is a copy.
+        test.key(Key::Control, true);
+        assert_eq!(test.drag(e, row(0., 0.)), "drop 0 0 copy");
+        test.key(Key::Control, false);
+        // Its name goes along, and Escape lets go of it.
+        test.mouse(e, Some(true));
+        assert_eq!(test.said(), "click 1 1, grab 1 1");
+        test.mouse((e.0 + 12., e.1), None);
+        test.mouse(row(0., 0.), None);
+        assert_eq!(test.folders.get_carried(), "e");
+        test.press(Key::Escape);
+        assert_eq!(test.folders.get_carried(), "");
+        test.mouse(row(0., 0.), Some(false));
+        assert_eq!(test.said(), "", "let go without moving on");
+        // Used with the mouse, nothing keeps the keyboard's ring.
+        test.press(Key::UpArrow);
+        assert!(test.folders.get_rings());
+        test.mouse(e, Some(true));
+        test.mouse(e, Some(false));
+        assert!(!test.folders.get_rings());
+        // The next one works again, unless the app refuses.
+        assert_eq!(test.drag(e, row(0., 0.)), "drop 0 0");
+        test.folders.set_refuses(true);
+        assert_eq!(test.drag(e, row(0., 0.)), "");
+        // A box around two of them.
+        assert!(test.drag(row(1., 4.), row(1., 1.)).ends_with("box 1 1 4"));
+        // The column they came from can be gone once they are dropped, or even before.
+        test.folders.set_refuses(false);
+        let all = test.folders.get_shelves();
+        let first = {
+            use slint::Model as _;
+            slint::ModelRc::from([all.row_data(0).unwrap()])
+        };
+        test.folders.on_say({
+            let (folders, said, first) = (test.folders.as_weak(), test.said.clone(), first.clone());
+            move |what| {
+                if what.starts_with("drop") {
+                    folders.unwrap().set_shelves(first.clone());
+                }
+                said.borrow_mut().push(what.to_string());
+            }
+        });
+        for before in [false, true] {
+            test.folders.set_shelves(all.clone());
+            test.settle();
+            test.mouse(e, Some(true));
+            test.mouse((e.0 + 12., e.1), None);
+            test.mouse(row(0., 0.), None);
+            assert_eq!(test.folders.get_carried(), "e");
+            test.said();
+            if before {
+                test.folders.set_shelves(first.clone());
+                test.settle();
+                test.mouse((90., 15.), None);
+            }
+            test.mouse(if before { (90., 15.) } else { row(0., 0.) }, Some(false));
+            assert_eq!(test.said(), if before { "" } else { "drop 0 0" });
+            test.mouse((700., 280.), None);
+            assert_eq!(test.folders.get_carried(), "", "gone before: {before}");
+        }
+        // The line after a column can be taken from both of its sides.
+        test.folders.set_shelves(all);
+        test.settle();
+        for side in [-4., 0.5, 4.] {
+            let was = test.folders.get_columns_width();
+            let line = 120. + 192. + side;
+            test.drag((line, 200.), (line + 40., 200.));
+            assert_eq!(test.folders.get_columns_width(), was + 40., "at {side}");
+            test.drag((line + 40., 200.), (line, 200.));
+        }
+        // The line of a side on the right goes the other way.
+        let was = test.folders.get_panel();
+        let line = 960. - was - 0.5;
+        test.drag((line, 200.), (line - 40., 200.));
+        assert_eq!(test.folders.get_panel(), was + 40.);
     }
 }

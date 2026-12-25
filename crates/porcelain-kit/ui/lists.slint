@@ -1,7 +1,7 @@
 // Rows, and everything made of them.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
-import { Ring, Edge, Slab, Icon, AppIcon, Words, Small, Heading, Line, Press, Middle } from "base.slint";
+import { Ring, Edge, Slab, Icon, AppIcon, Words, Small, Heading, Line, Press, Middle, Glow, Landing, Touch } from "base.slint";
 import { IconButton } from "buttons.slint";
 import { Menus } from "menus.slint";
 
@@ -130,12 +130,15 @@ export struct Choice {
     heading: bool,
 }
 
-// One from a list, like a sidebar. The chosen row fades in, the last one fades out.
+// One from a list, like a sidebar. The chosen row fades in, the last one fades out. Files can be
+// dropped on those that `takes` says yes for.
 export component Picks inherits Rectangle {
     in property <string> name;
     in property <[Choice]> items;
     in-out property <int> current;
     callback picked(index: int);
+    callback takes(index: int) -> bool;
+    callback dropped(index: int, copy: bool);
     vertical-stretch: 0;
     accessible-role: AccessibleRole.list;
     accessible-label: root.name;
@@ -175,7 +178,7 @@ export component Picks inherits Rectangle {
                 width: parent.width - 2 * self.x;
                 text: item.text;
             }
-            if !item.heading: touch := TouchArea {
+            if !item.heading: touch := Touch {
                 private property <bool> chosen: i == root.current;
                 accessible-role: AccessibleRole.list-item;
                 accessible-label: item.text;
@@ -194,6 +197,22 @@ export component Picks inherits Rectangle {
                 changed chosen => {
                     if self.chosen && keys.has-focus {
                         Theme.hold(self.absolute-position.x, self.absolute-position.y, self.height);
+                    }
+                }
+                Glow {
+                    width: 100%;
+                    height: 100%;
+                    radius: Tokens.radius-row;
+                    lit: landing.over;
+                }
+                landing := Landing {
+                    width: 100%;
+                    height: 100%;
+                    takes => {
+                        return root.takes(i);
+                    }
+                    landed(copy) => {
+                        root.dropped(i, copy);
                     }
                 }
                 Ring {
@@ -388,7 +407,7 @@ export component Sortable inherits Rectangle {
             }
         }
         // Takes the row along: over the handle, and up to the words if it sits in front of them.
-        grip := TouchArea {
+        grip := Touch {
             x: root.removes ? 0px : row.width - self.width - Tokens.menu-inset + Tokens.space-snug;
             width: root.removes ? words.x : Tokens.button-icon + 2 * Tokens.space-snug;
             mouse-cursor: MouseCursor.grab;
@@ -397,6 +416,7 @@ export component Sortable inherits Rectangle {
                 root.by = clamp(root.by + self.mouse-y - self.pressed-y, -1 * i * root.row-height, (root.items.length - 1 - i) * root.row-height);
             }
             pointer-event(event) => {
+                self.noticed(event);
                 if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
                     if event.kind == PointerEventKind.up && root.dragged >= 0 && root.to != root.dragged {
                         root.moved(root.dragged, root.to);
@@ -455,15 +475,17 @@ export component Sortable inherits Rectangle {
 }
 
 component ScrollBar inherits Rectangle {
+    // Along the bottom, for what scrolls sideways.
+    in property <bool> flat;
     in property <length> all;
     in property <length> seen;
     in-out property <length> at;
     private property <length> ends: Tokens.space-small;
-    private property <length> track: root.height - 2 * root.ends;
+    private property <length> track: (root.flat ? root.width : root.height) - 2 * root.ends;
     private property <length> size: max(Tokens.scroll-shortest, root.track * root.seen / max(root.all, 1px));
     private property <length> far: max(root.all - root.seen, 1px);
     private property <bool> moving;
-    width: Tokens.scroll-width + 2 * Tokens.scroll-inset;
+    private property <length> thumb: root.ends + (root.track - root.size) * clamp(-1 * root.at / root.far, 0, 1);
     visible: root.all > root.seen + 1px;
     opacity: root.moving || touch.has-hover || touch.pressed ? 1 : 0;
     animate opacity {
@@ -482,17 +504,19 @@ component ScrollBar inherits Rectangle {
         }
     }
     Rectangle {
-        x: Tokens.scroll-inset;
-        y: root.ends + (root.track - root.size) * clamp(-1 * root.at / root.far, 0, 1);
-        width: Tokens.scroll-width;
-        height: root.size;
-        border-radius: self.width / 2;
+        x: root.flat ? root.thumb : Tokens.scroll-inset;
+        y: root.flat ? Tokens.scroll-inset : root.thumb;
+        width: root.flat ? root.size : Tokens.scroll-width;
+        height: root.flat ? Tokens.scroll-width : root.size;
+        border-radius: Tokens.scroll-width / 2;
         background: Colors.scroll-thumb;
-        touch := TouchArea {
-            x: -1 * Tokens.scroll-inset;
-            width: root.width;
+        touch := Touch {
+            x: root.flat ? 0px : -1 * Tokens.scroll-inset;
+            y: root.flat ? -1 * Tokens.scroll-inset : 0px;
+            width: root.flat ? parent.width : root.width;
+            height: root.flat ? root.height : parent.height;
             moved => {
-                root.at = clamp(root.at - (self.mouse-y - self.pressed-y) * (root.far / max(root.track - root.size, 1px)), -1 * root.far, 0px);
+                root.at = clamp(root.at - (root.flat ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y) * (root.far / max(root.track - root.size, 1px)), -1 * root.far, 0px);
             }
         }
     }
@@ -506,7 +530,8 @@ export component Scroller inherits Rectangle {
     out property <length> seen: flick.height;
     clip: true;
     public function show(y: length, height: length) {
-        flick.content-y = clamp(flick.content-y, root.height - y - height, -1 * y);
+        // Only as far as needed; its start counts most when there isn't room for all of it.
+        flick.content-y = max(min(flick.content-y, root.height - y - height), -1 * y);
     }
     // What gets the keyboard comes into view, with some room around it.
     private property <int> holds: Theme.holds;
@@ -526,10 +551,69 @@ export component Scroller inherits Rectangle {
     }
     ScrollBar {
         x: root.width - self.width;
+        width: Tokens.scroll-width + 2 * Tokens.scroll-inset;
         height: 100%;
         all: root.content-height;
         seen: root.height;
         at <=> flick.content-y;
+    }
+}
+
+// The same sideways, for a few wide things next to each other. What is in it scrolls up and down
+// by itself.
+export component SideScroller inherits Rectangle {
+    in property <length> content-width;
+    in-out property <length> at <=> flick.content-x;
+    clip: true;
+    private property <length> from;
+    private property <length> to;
+    // Each glide goes from one whole number to the next.
+    private property <int> glides;
+    private property <float> glided: root.glides;
+    animate glided {
+        duration: Theme.slide;
+        easing: Tokens.motion-glide;
+    }
+    changed glided => {
+        flick.content-x = root.from + (root.to - root.from) * clamp(root.glided - root.glides + 1, 0, 1);
+    }
+    function glide(to: length) {
+        root.from = flick.content-x;
+        root.to = clamp(to, root.width - flick.content-width, 0px);
+        if root.to != root.from {
+            root.glides += 1;
+        }
+    }
+    // Glides until all of what starts at `x` and is `width` wide can be seen.
+    public function show(x: length, width: length) {
+        root.glide(max(min(flick.content-x, root.width - x - width), -1 * x));
+    }
+    public function show-end() {
+        root.glide(root.width - flick.content-width);
+    }
+    // Less in it, or more room: nothing stays scrolled past the end.
+    private property <length> farthest: root.width - flick.content-width;
+    changed farthest => {
+        if flick.content-x < root.farthest {
+            flick.content-x = root.farthest;
+        }
+    }
+    flick := Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: max(self.width, root.content-width);
+        content-height: self.height;
+        interactive: false;
+        @children
+    }
+    ScrollBar {
+        flat: true;
+        y: root.height - self.height;
+        width: 100%;
+        height: Tokens.scroll-width + 2 * Tokens.scroll-inset;
+        all: root.content-width;
+        seen: root.width;
+        at <=> flick.content-x;
     }
 }
 
@@ -625,6 +709,36 @@ export struct TableRow {
     cells: [string],
 }
 
+// The name over a column, to sort by.
+export component Head inherits Press {
+    in property <string> text;
+    in property <bool> end;
+    // Sorted by this one, and whether from the end.
+    in property <bool> on;
+    in property <bool> down;
+    height: Tokens.list-row-height;
+    accessible-role: AccessibleRole.button;
+    accessible-label: "Sort by " + root.text;
+    HorizontalLayout {
+        alignment: root.end ? LayoutAlignment.end : LayoutAlignment.start;
+        spacing: Tokens.space-near;
+        Words {
+            text: root.text;
+            strong: true;
+            font-size: Tokens.font-small;
+            color: root.on ? Colors.text : Colors.secondary-text;
+            lit: root.lit;
+            overflow: clip;
+        }
+        if root.on: Middle {
+            Icon {
+                name: root.down ? "chevron-down" : "chevron-up";
+                size: Tokens.button-arrow;
+            }
+        }
+    }
+}
+
 // Several facts per row; a click on a heading sorts. The app sorts its list when `sorted` says so.
 export component Table inherits Rectangle {
     in property <[Column]> columns;
@@ -666,33 +780,16 @@ export component Table inherits Rectangle {
         width: root.width - 2 * self.x;
         height: Tokens.list-row-height;
         spacing: root.gap;
-        for column[i] in root.columns: head := Press {
+        for column[i] in root.columns: Head {
             width: column.share * root.share;
-            private property <bool> on: i == root.sort-by;
-            accessible-role: AccessibleRole.button;
-            accessible-label: "Sort by " + column.name;
+            text: column.name;
+            end: column.end;
+            on: i == root.sort-by;
+            down: root.down;
             clicked => {
                 root.down = i == root.sort-by ? !root.down : false;
                 root.sort-by = i;
                 root.sorted(i, root.down);
-            }
-            HorizontalLayout {
-                alignment: column.end ? end : start;
-                spacing: Tokens.space-near;
-                Words {
-                    text: column.name;
-                    strong: true;
-                    font-size: Tokens.font-small;
-                    color: head.on ? Colors.text : Colors.secondary-text;
-                    lit: head.lit;
-                    overflow: clip;
-                }
-                if head.on: Middle {
-                    Icon {
-                        name: root.down ? "chevron-down" : "chevron-up";
-                        size: Tokens.button-arrow;
-                    }
-                }
             }
         }
     }
@@ -700,7 +797,7 @@ export component Table inherits Rectangle {
         y: Tokens.list-row-height;
         inset: Tokens.space-small;
     }
-    for row[i] in root.rows: touch := TouchArea {
+    for row[i] in root.rows: touch := Touch {
         x: Tokens.space-small;
         y: Tokens.list-row-height + Tokens.space-small + i * (Tokens.list-row-height + Tokens.settings-sidebar-gap);
         width: root.width - 2 * Tokens.space-small;
@@ -788,7 +885,7 @@ export component Tree inherits LongList {
             return reject;
         }
     }
-    for slot in root.slots: touch := TouchArea {
+    for slot in root.slots: touch := Touch {
         private property <int> i: root.index(slot);
         private property <TreeItem> item: root.items[self.i];
         private property <bool> chosen: self.i == root.current;

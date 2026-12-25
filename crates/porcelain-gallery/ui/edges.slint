@@ -1,6 +1,7 @@
 // Only for tests (headless.rs). First, the edges of slabs at all kinds of places between pixels.
 import {
-    PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow, Info, Tips } from "@porcelain";
+    PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow, Info, Tips,
+    File, FileList, FileColumns, Shelf, Picks, PathBar, Carried, Divider, Theme } from "@porcelain";
 
 export component Edges inherits Window {
     background: white;
@@ -68,6 +69,51 @@ export component Keys inherits PorcelainWindow {
             AddApp { names: ["A", "B", "C"]; apps: ["a", "b", "c"]; picked(i) => { root.added(i); } }
             ListRow { text: "Last"; presses: true; clicked => { root.last(); } }
             Info { name: "What is it?"; text: "One line.\nAnd another."; }
+        }
+    }
+}
+
+// Files in a list and in columns, and everything they can be dropped on. `say` tells what happened.
+export component Folders inherits PorcelainWindow {
+    in property <[File]> many;
+    in property <[Shelf]> shelves;
+    in property <int> start: -1;
+    out property <length> scrolled: list.at;
+    out property <int> active: columns.active;
+    out property <int> current: list.current;
+    out property <string> carried: Carried.on ? Carried.text : "";
+    out property <bool> rings: Theme.keyboard;
+    out property <length> columns-width: columns.preferred-width;
+    out property <length> panel: panel-line.at;
+    in property <bool> refuses;
+    callback say(what: string);
+    public function enter-list() { list.enter(); }
+    public function enter-columns() { columns.enter(); }
+    VerticalLayout {
+        path := PathBar { height: 30px; names: ["Home", "Here"]; takes(i) => { return i == 0; } dropped(i, copy) => { root.say("path " + i + (copy ? " copy" : "")); } }
+        Tabs { height: 30px; tabs: ["One", "Two"]; takes(i) => { return true; } dropped(i, copy) => { root.say("tab " + i); } }
+        HorizontalLayout {
+            height: 240px;
+            Picks { width: 120px; items: [{ text: "A" }, { text: "B" }]; takes(i) => { return i == 1; } dropped(i, copy) => { root.say("side " + i); } }
+            columns := FileColumns {
+                horizontal-stretch: 1;
+                shelves: root.shelves;
+                clicked(c, i, more, range) => { root.say("click " + c + " " + i); }
+                opened(c, i) => { root.say("open " + c + " " + i); }
+                boxed(c, from, to, more) => { root.say("box " + c + " " + from + " " + to + (more ? " more" : "")); }
+                grabbed(c, i) => { root.say("grab " + c + " " + i); }
+                takes(c, folder) => { return !root.refuses; }
+                dropped(c, folder, copy) => { root.say("drop " + c + " " + folder + (copy ? " copy" : "")); }
+            }
+            panel-line := Divider { right: true; }
+            Rectangle { width: panel-line.at; }
+        }
+        list := FileList {
+            vertical-stretch: 1;
+            columns: [{ name: "Size", width: 66px, end: true }, { name: "Kind", width: 96px }];
+            files: root.many;
+            start: root.start;
+            sorted(column, down) => { root.say("sort " + column + (down ? " down" : "")); }
         }
     }
 }

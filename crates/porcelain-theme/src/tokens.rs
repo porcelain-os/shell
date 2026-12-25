@@ -1482,6 +1482,14 @@ pub mod file {
     pub const THUMB_WIDTH: f64 = 54.0;
     /// The small picture of a photo in the grid.
     pub const THUMB_HEIGHT: f64 = 42.0;
+    /// Folders next to each other: how wide a new column is. Its line can be dragged as far as `split` says.
+    pub const COLUMN_WIDTH: f64 = 192.0;
+    /// In a list, what stands after the name: the day it changed, its size, what kind of file it is.
+    pub const DATE_WIDTH: f64 = 126.0;
+    /// In a list, what stands after the name: the day it changed, its size, what kind of file it is.
+    pub const SIZE_WIDTH: f64 = 66.0;
+    /// In a list, what stands after the name: the day it changed, its size, what kind of file it is.
+    pub const KIND_WIDTH: f64 = 96.0;
     /// A bar of buttons above the files.
     pub const TOOLBAR_HEIGHT: f64 = 42.0;
     /// The drop area.

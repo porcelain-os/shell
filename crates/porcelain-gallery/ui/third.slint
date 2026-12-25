@@ -1,7 +1,7 @@
 // Windows, files, graphs, icons, and text and colors.
 import {
     Tokens, Colors, Theme, WindowFrame, Words, Small, Large, Tabs, Toolbar, Joined, PathBar, IconButton, Middle, Divider, Picks, State, Line, StatusBar,
-    Files, Segments, DropZone, Transfer, Facts, Photo, Player, Toasts, Overlays, Meter, Graph, Bars, Parts, Field, LongList, Icon, Press, Slab, Card, Groove,
+    Files, FileList, FileColumns, FileColumn, Segments, DropZone, Transfer, Facts, Photo, Player, Toasts, Overlays, Meter, Graph, Bars, Parts, Field, LongList, Icon, Press, Slab, Card, Groove,
 } from "@porcelain";
 import { Cell, Look, Page } from "pieces.slint";
 import { Demo } from "demo.slint";
@@ -93,18 +93,43 @@ export component FilesPage inherits Page {
                 colspan: 3;
                 look: Look.flush;
                 VerticalLayout {
-                    Toolbar { PathBar { names: ["Home"]; } look := Segments { name: "View"; each: 33px; choices: [{ icon: "grid", name: "Pictures" }, { icon: "list", name: "List" }]; } }
-                    Files {
+                    Toolbar { PathBar { names: ["Home"]; } look := Segments { name: "View"; each: 33px; choices: [{ icon: "grid", name: "Icons" }, { icon: "list", name: "List" }, { icon: "columns", name: "Columns" }]; } }
+                    if look.current == 0: Files {
                         height: 264px;
-                        as-list: look.current == 1;
                         files: Demo.files;
                         chosen: Demo.chosen-files;
                         clicked(i, more, range) => { Demo.choose(i, more, range); }
                         opened(i) => { Toasts.say("Opens “" + Demo.files[i].name + "”", ""); }
-                        boxed(a, b, c, d, _) => { Demo.box(a, b, c, d, self.across); }
+                        boxed(a, b, c, d, more) => { Demo.box(a, b, c, d, self.across, more); }
                         nothing => { Demo.choose-none(); }
                         everything => { Demo.choose-all(); }
-                        dropped(i) => { Demo.drop(i); }
+                        dropped(i, _) => { Demo.drop(i); }
+                    }
+                    if look.current == 1: FileList {
+                        height: 264px;
+                        columns: [{ name: "Changed", width: Tokens.file-date-width }, { name: "Size", width: Tokens.file-size-width, end: true }, { name: "Kind", width: Tokens.file-kind-width }];
+                        files: Demo.files;
+                        chosen: Demo.chosen-files;
+                        sorted(column, down) => { Demo.sort-files(column, down); }
+                        clicked(i, more, range) => { Demo.choose(i, more, range); }
+                        opened(i) => { Toasts.say("Opens “" + Demo.files[i].name + "”", ""); }
+                        boxed(a, b, c, d, more) => { Demo.box(a, b, c, d, 1, more); }
+                        nothing => { Demo.choose-none(); }
+                        everything => { Demo.choose-all(); }
+                        dropped(i, _) => { Demo.drop(i); }
+                    }
+                    if look.current == 2: FileColumns {
+                        height: 264px;
+                        shelves: Demo.shelves;
+                        chosen: Demo.shelf-chosen;
+                        clicked(c, i, more, range) => { Demo.shelf-choose(c, i, more, range); }
+                        opened(c, i) => { Toasts.say("Opens “" + Demo.shelves[c].files[i].name + "”", ""); }
+                        boxed(c, from, to, more) => { Demo.shelf-box(c, from, to, more); }
+                        nothing(c) => { Demo.shelf-all(c, false); }
+                        everything(c) => { Demo.shelf-all(c, true); }
+                        grabbed(c, _) => { Demo.shelf-grab(c); }
+                        takes(c, folder) => { return Demo.shelf-takes(c, folder); }
+                        dropped(c, folder, copy) => { Demo.shelf-drop(c, folder, copy); }
                     }
                 }
             }

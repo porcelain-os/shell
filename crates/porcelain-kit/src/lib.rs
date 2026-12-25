@@ -48,6 +48,7 @@ macro_rules! connect {
         art.on_weekday(|year, month, day| $crate::text::weekday(year, month, day));
         art.on_days_in(|year, month| $crate::text::days_in(year, month));
         art.on_clock(|seconds| $crate::text::clock(seconds));
+        art.on_carry(|| $crate::slint::SharedString::from("files").into());
 
         // Menus are glass over the window's own content: it is looked at when one opens.
         let behind = ::std::rc::Rc::new(::std::cell::RefCell::new(None::<$crate::glass::Behind>));

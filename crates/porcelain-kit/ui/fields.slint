@@ -1,7 +1,7 @@
 // Things to type in.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme } from "theme.slint";
-import { Ring, Icon, Words, Small, Press, Middle } from "base.slint";
+import { Ring, Icon, Words, Small, Press, Middle, Touch } from "base.slint";
 import { Suggestions } from "menus.slint";
 import { Button, Joined } from "buttons.slint";
 
@@ -82,7 +82,7 @@ export component Field inherits Rectangle {
         wrong: root.wrong;
         opacity: root.strength;
     }
-    TouchArea {
+    Touch {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.text;
         clicked => {
@@ -324,7 +324,7 @@ export component TagsField inherits Rectangle {
         height: 100%;
         typing: input.has-focus;
     }
-    TouchArea {
+    Touch {
         mouse-cursor: MouseCursor.text;
         clicked => {
             input.focus();
@@ -440,7 +440,7 @@ export component Code inherits Rectangle {
             horizontal-alignment: center;
         }
     }
-    TouchArea {
+    Touch {
         mouse-cursor: MouseCursor.text;
         clicked => {
             focus.focus();

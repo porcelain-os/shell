@@ -1,7 +1,7 @@
 // Days and times.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
-import { Ring, Icon, Words, Press, Tips } from "base.slint";
+import { Ring, Icon, Words, Press, Tips, Touch } from "base.slint";
 import { IconButton } from "buttons.slint";
 
 export struct Day {
@@ -131,7 +131,7 @@ export component Calendar inherits Rectangle {
             return accept;
         }
     }
-    for i in 42: touch := TouchArea {
+    for i in 42: touch := Touch {
         // Counted from the first of this month.
         private property <int> day: i - root.before + 1;
         private property <bool> other: self.day < 1 || self.day > root.long;

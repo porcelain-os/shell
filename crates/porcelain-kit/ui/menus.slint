@@ -2,7 +2,7 @@
 // draws them, so they are never cut off by what opened them.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme } from "theme.slint";
-import { OverGlass, Icon, AppIcon, Words, Small, Middle, Heading, Line, Tips } from "base.slint";
+import { OverGlass, Icon, AppIcon, Words, Small, Middle, Heading, Line, Tips, Touch } from "base.slint";
 
 // An entry in a menu inside a menu.
 export struct SubItem {
@@ -332,7 +332,7 @@ export component MenuLayer inherits Rectangle {
                 accessible-action-default => {
                     root.run(i);
                 }
-                touch := TouchArea {
+                touch := Touch {
                     enabled: !item.off && !item.line && !item.heading;
                     clicked => {
                         root.run(i);
@@ -390,7 +390,7 @@ export component MenuLayer inherits Rectangle {
                 accessible-action-default => {
                     Menus.pick(root.inner, i);
                 }
-                inner-touch := TouchArea {
+                inner-touch := Touch {
                     enabled: !item.off;
                     clicked => {
                         Menus.pick(root.inner, i);
@@ -424,7 +424,7 @@ export component MenuLayer inherits Rectangle {
             y: Tokens.menu-padding;
             height: parent.height - 2 * self.y;
             content-height: Menus.choices.length * Tokens.list-row-height;
-            for choice[i] in Menus.choices: TouchArea {
+            for choice[i] in Menus.choices: Touch {
                 y: i * Tokens.list-row-height;
                 width: 100%;
                 height: Tokens.list-row-height;

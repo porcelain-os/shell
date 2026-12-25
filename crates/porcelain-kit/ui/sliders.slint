@@ -1,7 +1,7 @@
 // An amount by feel.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme } from "theme.slint";
-import { Glow, Ring } from "base.slint";
+import { Glow, Ring, Touch } from "base.slint";
 
 // A thin line seen through a clear thumb. It follows the mouse exactly; a click or a key makes it
 // glide. With `stops` it settles on the nearest one when you let go.
@@ -146,11 +146,12 @@ export component Slider inherits Rectangle {
             opacity: root.strength;
         }
     }
-    touch := TouchArea {
+    touch := Touch {
         width: 100%;
         height: 100%;
         enabled: root.enabled;
         pointer-event(event) => {
+            self.noticed(event);
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 focus.focus();
                 root.hold = self.mouse-x - root.knob / 2 - root.value * root.room;

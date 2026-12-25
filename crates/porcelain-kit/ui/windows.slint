@@ -1,7 +1,7 @@
 // Windows and the big parts inside them.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme } from "theme.slint";
-import { Ring, Glow, Slab, Groove, Edge, OverGlass, Icon, Words, Small, UprightLine, Press, Middle, Whole } from "base.slint";
+import { Ring, Glow, Slab, Groove, Edge, OverGlass, Icon, Words, Small, UprightLine, Press, Middle, Whole, Carried, Landing, Touch } from "base.slint";
 import { IconButton } from "buttons.slint";
 import { MenuLayer, Opening, Menus } from "menus.slint";
 import { MessageLayer, Dialogs, Toasts } from "messages.slint";
@@ -56,9 +56,22 @@ export component PorcelainWindow inherits Window {
         height: 100%;
         focus-on-click: false;
         focus-on-tab-navigation: false;
-        capture-key-pressed(_) => {
+        capture-key-pressed(event) => {
+            if Carried.on && event.text == Key.Escape {
+                Carried.stopped = true;
+                Carried.on = false;
+                return accept;
+            }
             Theme.keyboard = true;
             return reject;
+        }
+        // Where dragged files are when nothing under them takes them.
+        Landing {
+            width: 100%;
+            height: 100%;
+            takes => {
+                return false;
+            }
         }
         // Only noticed here: what is under the mouse still gets the click.
         TouchArea {
@@ -68,6 +81,8 @@ export component PorcelainWindow inherits Window {
                 if event.kind == PointerEventKind.down {
                     Theme.keyboard = false;
                 }
+                // The mouse only moves here when nothing is dragged.
+                Carried.on = false;
             }
         }
         @children
@@ -131,6 +146,24 @@ export component PorcelainWindow inherits Window {
         MenuLayer {
             width: 100%;
             height: 100%;
+        }
+        if Carried.on: Rectangle {
+            x: Carried.x + Tokens.space-medium;
+            y: Carried.y + Tokens.space-medium;
+            width: ceil(carried.preferred-width / 1px) * 1px + 2 * Tokens.space-medium;
+            height: Tokens.dock-label-height;
+            border-radius: self.height / 2;
+            background: Colors.solid;
+            border-width: 1px;
+            border-color: Colors.line;
+            carried := Small {
+                width: 100%;
+                height: 100%;
+                text: Carried.text;
+                quiet: false;
+                horizontal-alignment: center;
+                overflow: clip;
+            }
         }
     }
 }
@@ -228,6 +261,8 @@ component Tab inherits Rectangle {
     in property <length> room;
     callback clicked;
     callback closed;
+    callback takes() -> bool;
+    callback dropped(copy: bool);
     // It grows in when it opens. Closing, it narrows away first.
     private property <bool> here;
     private property <bool> leaving;
@@ -259,10 +294,11 @@ component Tab inherits Rectangle {
             root.closed();
         }
     }
-    touch := TouchArea {
+    touch := Touch {
         width: 100%;
         height: 100%;
         pointer-event(event) => {
+            self.noticed(event);
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 root.clicked();
             }
@@ -293,8 +329,18 @@ component Tab inherits Rectangle {
         text: root.text;
         strong: true;
         font-size: Tokens.control-text;
-        color: root.chosen || touch.has-hover || close.hovered ? Colors.text : Colors.groove-text;
-        lit: touch.has-hover && !root.chosen;
+        color: root.chosen || touch.has-hover || close.hovered || landing.over ? Colors.text : Colors.groove-text;
+        lit: (touch.has-hover && !root.chosen) || landing.over;
+    }
+    landing := Landing {
+        width: root.room;
+        height: 100%;
+        takes => {
+            return root.takes();
+        }
+        landed(copy) => {
+            root.dropped(copy);
+        }
     }
     close := Press {
         x: root.room - self.width - 2 * Tokens.space-hair;
@@ -320,13 +366,16 @@ component Tab inherits Rectangle {
 }
 
 // Tabs. Each is its own slab: it lights up in place, and grows or narrows when it opens or closes.
-// The app keeps the list, adds one when `added` says so, and removes one when `closed` does.
+// The app keeps the list, adds one when `added` says so, and removes one when `closed` does. Files
+// can be dropped on those that `takes` says yes for.
 export component Tabs inherits Rectangle {
     in property <[string]> tabs;
     in-out property <int> current;
     callback picked(index: int);
     callback added;
     callback closed(index: int);
+    callback takes(index: int) -> bool;
+    callback dropped(index: int, copy: bool);
     height: Tokens.settings-segment-height;
     min-width: Tokens.tab-row-narrowest;
     vertical-stretch: 0;
@@ -377,6 +426,12 @@ export component Tabs inherits Rectangle {
             closed => {
                 root.closed(i);
             }
+            takes => {
+                return root.takes(i);
+            }
+            dropped(copy) => {
+                root.dropped(i, copy);
+            }
         }
         IconButton {
             icon: "plus";
@@ -389,10 +444,12 @@ export component Tabs inherits Rectangle {
     }
 }
 
-// Where you are, and the way back up.
+// Where you are, and the way back up. Files can be dropped on those that `takes` says yes for.
 export component PathBar inherits HorizontalLayout {
     in property <[string]> names;
     callback picked(index: int);
+    callback takes(index: int) -> bool;
+    callback dropped(index: int, copy: bool);
     alignment: start;
     padding-left: Tokens.space-small;
     padding-right: Tokens.space-small;
@@ -407,6 +464,7 @@ export component PathBar inherits HorizontalLayout {
         }
         part := Press {
             private property <bool> last: i == root.names.length - 1;
+            private property <bool> bright: self.lit || landing.over;
             width: ceil(words.preferred-width / 1px) * 1px + 2 * Tokens.space-small;
             height: Tokens.settings-segment-height;
             accessible-role: AccessibleRole.button;
@@ -424,10 +482,20 @@ export component PathBar inherits HorizontalLayout {
                 height: 100%;
                 text: name;
                 strong: part.last;
-                color: part.last || part.lit ? Colors.text : Colors.secondary-text;
-                lit: part.lit;
+                color: part.last || part.bright ? Colors.text : Colors.secondary-text;
+                lit: part.bright;
                 horizontal-alignment: center;
                 overflow: clip;
+            }
+            landing := Landing {
+                width: 100%;
+                height: 100%;
+                takes => {
+                    return root.takes(i);
+                }
+                landed(copy) => {
+                    root.dropped(i, copy);
+                }
             }
         }
     }
@@ -463,9 +531,10 @@ export component StatusBar inherits HorizontalLayout {
     }
 }
 
-// The line between two sides, to drag. Bind `at` to the left side's width. A double click puts it
-// back.
+// The line between two sides, to drag. Bind `at` to the left side's width, or to the right one's
+// with `right`. A double click puts it back.
 export component Divider inherits Rectangle {
+    in property <bool> right;
     in-out property <length> at: Tokens.split-usual;
     in property <length> narrowest: Tokens.split-narrowest;
     in property <length> widest: Tokens.split-widest;
@@ -473,7 +542,7 @@ export component Divider inherits Rectangle {
     width: 1px;
     horizontal-stretch: 0;
     accessible-role: AccessibleRole.slider;
-    accessible-label: "Width of the left side";
+    accessible-label: root.right ? "Width of the right side" : "Width of the left side";
     accessible-value: root.at / 1px;
     UprightLine { }
     Glow {
@@ -486,18 +555,18 @@ export component Divider inherits Rectangle {
         focus-on-click: false;
         key-pressed(event) => {
             if event.text == Key.LeftArrow || event.text == Key.RightArrow {
-                root.at = clamp(root.at + (event.text == Key.LeftArrow ? -1 * Tokens.space-medium : Tokens.space-medium), root.narrowest, root.widest);
+                root.at = clamp(root.at + ((event.text == Key.LeftArrow) != root.right ? -1 * Tokens.space-medium : Tokens.space-medium), root.narrowest, root.widest);
                 return accept;
             }
             return reject;
         }
     }
-    touch := TouchArea {
+    touch := Touch {
         x: -1 * Tokens.space-small;
         width: 2 * Tokens.space-small + 1px;
         mouse-cursor: MouseCursor.col-resize;
         moved => {
-            root.at = clamp(root.at + self.mouse-x - self.pressed-x, root.narrowest, root.widest);
+            root.at = clamp(root.at + (root.right ? self.pressed-x - self.mouse-x : self.mouse-x - self.pressed-x), root.narrowest, root.widest);
         }
         double-clicked => {
             root.at = root.usual;

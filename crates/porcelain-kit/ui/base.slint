@@ -337,6 +337,20 @@ export component AppIcon inherits Crisp {
 
 // ---- Pressing
 
+// Takes the mouse. Once it is pressed the keyboard isn't what was used last, so its ring goes. One
+// with a `pointer-event` of its own calls `noticed` there.
+export component Touch inherits TouchArea {
+    public function noticed(event: PointerEvent) {
+        if event.kind == PointerEventKind.down {
+            Theme.keyboard = false;
+            Carried.on = false;
+        }
+    }
+    pointer-event(event) => {
+        root.noticed(event);
+    }
+}
+
 // Something that can be clicked, or reached with Tab and pressed with Space or Enter.
 export component Press inherits Rectangle {
     in property <bool> enabled: true;
@@ -373,7 +387,7 @@ export component Press inherits Rectangle {
             return root.key(event);
         }
     }
-    touch := TouchArea {
+    touch := Touch {
         width: 100%;
         height: 100%;
         enabled: root.enabled;
@@ -401,6 +415,38 @@ export global Tips {
         root.bottom = bottom;
         Theme.look();
         root.open = true;
+    }
+}
+
+// The files being dragged, for the label at the mouse. PorcelainWindow draws it.
+export global Carried {
+    in-out property <bool> on;
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    // Escape was pressed: they can't land anywhere anymore.
+    in-out property <bool> stopped;
+}
+
+// Where dragged files can be dropped: a row, a tab, a part of the path. `takes` is asked while they
+// are over it, and `landed` says that they were let go. With Ctrl they are copied.
+export component Landing inherits DropArea {
+    callback takes() -> bool;
+    callback landed(copy: bool);
+    out property <bool> over: root.has-drag && Carried.on;
+    can-drop(event) => {
+        Carried.x = self.absolute-position.x + event.position.x;
+        Carried.y = self.absolute-position.y + event.position.y;
+        return !Carried.stopped && root.takes() ? event.proposed-action : DragAction.none;
+    }
+    dropped(event) => {
+        // Said here as well: the files they were dragged from can be gone after this.
+        Carried.on = false;
+        if Carried.stopped {
+            return DragAction.none;
+        }
+        root.landed(event.proposed-action == DragAction.copy);
+        return event.proposed-action;
     }
 }
 
