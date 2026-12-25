@@ -145,6 +145,10 @@ export component Folders inherits PorcelainWindow {
     callback say(what: string);
     public function enter-list() { list.enter(); }
     public function enter-columns() { columns.enter(); }
+    public function hold-columns() { columns.hold(); }
+    public function go-to(column: int) { columns.active = column; }
+    in property <length> beside;
+    out property <length> columns-at: columns.at;
     VerticalLayout {
         path := PathBar { height: 30px; names: ["Home", "Here"]; takes(i) => { return i == 0; } dropped(i, copy) => { root.say("path " + i + (copy ? " copy" : "")); } }
         Tabs { height: 30px; tabs: ["One", "Two"]; takes(i) => { return true; } dropped(i, copy) => { root.say("tab " + i); } }
@@ -162,7 +166,7 @@ export component Folders inherits PorcelainWindow {
                 dropped(c, folder, copy) => { root.say("drop " + c + " " + folder + (copy ? " copy" : "")); }
             }
             panel-line := Divider { right: true; }
-            Rectangle { width: panel-line.at; }
+            Rectangle { width: panel-line.at + root.beside; }
         }
         list := FileList {
             vertical-stretch: 1;

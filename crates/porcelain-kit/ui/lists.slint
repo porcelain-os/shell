@@ -581,9 +581,22 @@ export component SideScroller inherits Rectangle {
             root.glides += 1;
         }
     }
+    // Where it is, or is on its way to.
+    private property <length> heading: root.glided < root.glides ? root.to : flick.content-x;
+    pure function fit(x: length, width: length) -> length {
+        return max(min(root.heading, root.width - x - width), -1 * x);
+    }
     // Glides until all of what starts at `x` and is `width` wide can be seen.
     public function show(x: length, width: length) {
-        root.glide(max(min(flick.content-x, root.width - x - width), -1 * x));
+        root.glide(root.fit(x, width));
+    }
+    // The same at once, while the window or a side next to it changes its width.
+    public function keep(x: length, width: length) {
+        if root.glided < root.glides {
+            root.to = root.fit(x, width);
+        } else {
+            flick.content-x = root.fit(x, width);
+        }
     }
     public function show-end() {
         root.glide(root.width - flick.content-width);

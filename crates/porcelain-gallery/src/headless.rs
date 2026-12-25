@@ -676,6 +676,15 @@ mod tests {
             }
         }
 
+        /// As little as a program does before it hears the next key.
+        fn turn(&self) {
+            slint::platform::update_timers_and_animations();
+            self.window.draw_if_needed(|renderer| {
+                renderer.render(&mut vec![PremultipliedRgbaColor::default(); 960 * 600], 960);
+            });
+            slint::platform::update_timers_and_animations();
+        }
+
         fn key(&self, key: Key, down: bool) {
             let text = slint::SharedString::from(key);
             self.window.dispatch_event(if down {
@@ -972,6 +981,95 @@ mod tests {
             test.mouse(head, Some(false));
             assert_eq!(test.said(), want);
         }
+    }
+
+    /// The keyboard goes to the columns without choosing anything, and stays with them when they
+    /// are replaced. The one it is in can always be seen.
+    #[test]
+    fn columns_hold_the_keyboard() {
+        use slint::Model as _;
+        let (test, _) = FolderTest::new(3);
+        let all = test.folders.get_shelves();
+        let some = |which: &[usize]| {
+            slint::ModelRc::from(Rc::new(slint::VecModel::from_iter(
+                which.iter().map(|i| all.row_data(*i).unwrap()),
+            )))
+        };
+        // The first column starts at its second file.
+        test.folders.invoke_hold_columns();
+        test.settle();
+        assert_eq!(test.said(), "", "nothing chosen");
+        test.press(Key::DownArrow);
+        assert_eq!(test.said(), "click 0 2");
+        // Replaced in the same turn, from the list below: before or after asking for the keyboard.
+        for before in [true, false] {
+            test.folders.invoke_enter_list();
+            test.settle();
+            test.said();
+            if before {
+                test.folders.invoke_hold_columns();
+            }
+            test.folders.set_shelves(some(&[1, 2]));
+            test.folders.invoke_go_to(0);
+            if !before {
+                test.folders.invoke_hold_columns();
+            }
+            test.turn();
+            assert_eq!(test.said(), "", "nothing chosen, before: {before}");
+            test.press(Key::DownArrow);
+            assert_eq!(test.said(), "click 0 0", "before: {before}");
+        }
+        // Replaced while it is in one of them, it is in the new one.
+        test.press(Key::RightArrow);
+        assert_eq!(test.said(), "click 1 0");
+        test.folders.set_shelves(some(&[0, 1, 2]));
+        test.settle();
+        assert_eq!(test.said(), "");
+        test.press(Key::DownArrow);
+        assert_eq!(test.said(), "click 1 0");
+        // While another window is in front, too.
+        test.window
+            .dispatch_event(WindowEvent::WindowActiveChanged(false));
+        test.folders.set_shelves(some(&[0, 1]));
+        test.settle();
+        test.window
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        test.settle();
+        test.press(Key::DownArrow);
+        assert_eq!(test.said(), "click 1 0");
+        // But they never take it from something else.
+        test.folders.invoke_enter_list();
+        test.settle();
+        let current = test.folders.get_current();
+        test.folders.set_shelves(some(&[0, 1, 2]));
+        test.settle();
+        test.said();
+        test.press(Key::DownArrow);
+        assert_eq!(test.said(), "", "the list has it");
+        assert_eq!(test.folders.get_current(), current + 1);
+
+        // Three columns fit. With less room the last one, where the keyboard is, is whole.
+        let taken = 960. - 120. - test.folders.get_panel() - 1.;
+        assert!(taken >= 3. * 193., "{taken}");
+        test.folders.invoke_go_to(2);
+        test.folders.invoke_hold_columns();
+        test.settle();
+        let seen = |beside: f32| {
+            test.folders.set_beside(beside);
+            test.settle();
+            let left = test.folders.get_columns_at() + 193. * test.folders.get_active() as f32;
+            (left, left + 193., taken - beside)
+        };
+        assert_eq!(seen(0.).0, 386.);
+        for beside in [240., 300., 100., 240.] {
+            let (left, right, room) = seen(beside);
+            assert!(left >= 0. && right <= room, "{left} to {right} in {room}");
+        }
+        // The first one comes back into view when the keyboard goes there.
+        test.folders.invoke_go_to(0);
+        test.folders.invoke_hold_columns();
+        test.settle();
+        assert_eq!(test.folders.get_columns_at(), 0.);
     }
 
     #[test]

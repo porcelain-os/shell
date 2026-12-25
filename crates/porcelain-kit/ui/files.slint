@@ -55,6 +55,9 @@ export component Files inherits LongList {
     // Where the keyboard starts when other files come in, like the folder you just came out of.
     in property <int> start: -1;
     out property <bool> has-keyboard: keys.has-focus;
+    // The same, said at once. Another window in front takes nothing away.
+    callback got-keyboard;
+    callback lost-keyboard;
     // How many are chosen, for the label while dragging.
     in property <int> chosen;
     in-out property <int> current: -1;
@@ -139,6 +142,14 @@ export component Files inherits LongList {
         width: 100%;
         height: root.seen;
         focus-on-click: false;
+        focus-gained(_) => {
+            root.got-keyboard();
+        }
+        focus-lost(reason) => {
+            if reason != FocusReason.window-activation {
+                root.lost-keyboard();
+            }
+        }
         key-pressed(event) => {
             if event.text == Key.UpArrow {
                 root.go(root.current - root.across, event.modifiers.shift);
@@ -492,6 +503,8 @@ export component FileColumns inherits Rectangle {
     in property <[Shelf]> shelves;
     // The column with the keyboard.
     in-out property <int> active;
+    // How far it is scrolled sideways.
+    out property <length> at: side.at;
     // How many are chosen in it.
     in property <int> chosen;
     callback clicked(column: int, index: int, more: bool, range: bool);
@@ -519,14 +532,36 @@ export component FileColumns inherits Rectangle {
             root.calls += 1;
         }
     }
+    // Takes the keyboard, and goes on from where it was in the active column: that file is `clicked`.
     public function enter() {
         root.go(root.active);
+    }
+    // Takes the keyboard to the active column, and nothing in it is chosen until a key is pressed.
+    // It holds on to it when the app puts other columns there, also in the same turn.
+    public function hold() {
+        ways.focus();
+        root.holds += 1;
+    }
+    private property <int> holds;
+    private property <bool> has-keyboard;
+    // A new column is the active one: only the next turn knows its place.
+    private property <int> fresh;
+    changed fresh => {
+        if root.has-keyboard {
+            root.holds += 1;
+        }
     }
     ways := FocusScope {
         focus-on-click: false;
         focus-on-tab-navigation: false;
         focus-gained(_) => {
-            root.calls += 1;
+            root.has-keyboard = true;
+            root.holds += 1;
+        }
+        focus-lost(reason) => {
+            if reason != FocusReason.window-activation {
+                root.has-keyboard = false;
+            }
         }
         key-pressed(event) => {
             if event.text == Key.LeftArrow {
@@ -560,6 +595,25 @@ export component FileColumns inherits Rectangle {
                             side.show(place.x, place.width);
                         }
                     }
+                    private property <int> holds: root.holds;
+                    changed holds => {
+                        if c == root.active {
+                            list.focus();
+                            side.show(place.x, place.width);
+                        }
+                    }
+                    init => {
+                        if c == root.active {
+                            root.fresh += 1;
+                        }
+                    }
+                    // Less room, like when the preview opens: where you are stays in view.
+                    private property <length> room: side.width;
+                    changed room => {
+                        if c == root.active {
+                            side.keep(place.x, place.width);
+                        }
+                    }
                     list := Files {
                         width: line.at;
                         as-list: true;
@@ -568,10 +622,12 @@ export component FileColumns inherits Rectangle {
                         files: shelf.files;
                         start: shelf.start;
                         chosen: root.chosen;
-                        changed has-keyboard => {
-                            if self.has-keyboard {
-                                root.active = c;
-                            }
+                        got-keyboard => {
+                            root.has-keyboard = true;
+                            root.active = c;
+                        }
+                        lost-keyboard => {
+                            root.has-keyboard = false;
                         }
                         clicked(i, more, range) => {
                             root.active = c;
