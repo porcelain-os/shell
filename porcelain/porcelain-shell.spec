@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.14.1
+Version:        0.15.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -172,7 +172,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
-* Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.14.1-1
+* Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.15.0-1
 - Emptying the Trash: it is empty at once, however much is in it, and what was
   in it is removed in the background. The bar goes by what is really removed.
   Stopped, what is left is in the Trash again; cut off, it is finished the next
@@ -183,6 +183,16 @@ fc-cache -sf >/dev/null 2>&1 || :
   Trash, Ctrl+W closes the window. Ctrl+A works from everywhere in it
 - Settings, Touchpad: a right click is a press in the bottom right corner, or
   with two fingers. This needs niri 26.04-15; without it the row isn't there
+- Disks, a window of its own: formats USB sticks and other disks that aren't
+  the system's, and creates, deletes and renames partitions. In Files, a disk
+  has a menu with Format in it
+- View options at the top of Files: hidden items, name extensions, sorting,
+  the size of icons and more, in a panel that stays open
+- Properties, for files, folders, several at once and disks: permissions,
+  checksums, which app opens it. Alt+Enter or Ctrl+I
+- Ctrl+N opens a new window, Ctrl+Shift+N creates a folder
+- A long text stays inside its field
+- help in the Terminal lists our commands, and help with a name explains one
 
 * Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.14.0-1
 - Files, the file browser: icons, a list or columns, with a preview; copying,
