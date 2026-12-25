@@ -4,6 +4,7 @@ mod looks;
 mod model;
 mod pane;
 pub mod places;
+pub mod sticks;
 mod window;
 mod words;
 mod work;

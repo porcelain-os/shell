@@ -54,6 +54,7 @@ export component FilesWindow inherits PorcelainWindow {
     in property <string> room;
 
     callback went(index: int);
+    callback ejected(index: int);
     callback stepped(index: int);
     callback viewed(view: int);
     callback preview-changed(on: bool);
@@ -98,7 +99,9 @@ export component FilesWindow inherits PorcelainWindow {
     }
 
     title: root.name;
-    preferred-width: Tokens.settings-sidebar-width + 4 * (Tokens.file-column-width + 1px);
+    // Three whole columns beside the preview, each with the line next to it. niri never opens a
+    // window larger than the screen.
+    preferred-width: Tokens.settings-sidebar-width + 3 * (Tokens.file-column-width + 1px) + Tokens.file-preview-width + 1px;
     preferred-height: Tokens.file-toolbar-height + Tokens.bar-height + 16 * Tokens.list-row-height;
     min-width: Tokens.settings-sidebar-width + 2 * (Tokens.file-column-width + 1px);
     min-height: Tokens.file-toolbar-height + Tokens.bar-height + 6 * Tokens.list-row-height;
@@ -187,6 +190,9 @@ export component FilesWindow inherits PorcelainWindow {
                         current <=> root.place;
                         picked(i) => {
                             root.went(i);
+                        }
+                        acted(i) => {
+                            root.ejected(i);
                         }
                         takes(i) => {
                             return root.takes-place(i);

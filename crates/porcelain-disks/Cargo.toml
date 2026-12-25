@@ -1,0 +1,15 @@
+[package]
+name = "porcelain-disks"
+description = "Sticks, cards and other disks that come and go, through UDisks2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dbus.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+env_logger.workspace = true

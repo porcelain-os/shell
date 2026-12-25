@@ -148,7 +148,7 @@ impl Desk {
     pub fn open_sized(&self, folder: &Path, scale: f32) -> Screen {
         let files = porcelain_files::open(Some(folder.to_path_buf())).unwrap();
         let window = self.last.take().expect("it made a window");
-        let (wide, high) = ((971. * scale) as usize, (640. * scale) as usize);
+        let (wide, high) = ((1018. * scale) as usize, (640. * scale) as usize);
         window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: scale,
         });

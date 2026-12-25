@@ -16,6 +16,7 @@ porcelain-theme = { path = "crates/porcelain-theme" }
 porcelain-ui = { path = "crates/porcelain-ui" }
 porcelain-kit = { path = "crates/porcelain-kit" }
 porcelain-files-engine = { path = "crates/porcelain-files-engine" }
+porcelain-disks = { path = "crates/porcelain-disks" }
 porcelain-kit-build = { path = "crates/porcelain-kit-build" }
 anyhow = "1"
 calloop = "0.14"

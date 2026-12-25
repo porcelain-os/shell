@@ -1,10 +1,11 @@
 //! Copying, moving and the like, each on a thread of its own. The window hears how far it is, and
 //! is asked when a name is taken.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Instant;
 
+use porcelain_disks::{Trouble, Volume};
 use porcelain_files_engine::{Clash, Control, Fault, OnClash, Phase, Progress, Report, Talk};
 
 use crate::words;
@@ -63,6 +64,12 @@ pub enum Told {
     /// whether it is meant for all the others.
     Clash(Clash, bool, Sender<(OnClash, bool)>),
     Ended(u64, Report),
+    /// All sticks that are in now.
+    Sticks(Vec<Volume>),
+    /// One that was asked for is open, or not.
+    Opened(Volume, Result<PathBuf, Trouble>),
+    /// These are let go, or not.
+    Ejected(Vec<Volume>, Result<(), Trouble>),
 }
 
 /// One piece of work that is going on.
@@ -71,6 +78,8 @@ pub struct Work {
     pub deed: Deed,
     /// The name of where it goes, if it goes somewhere.
     pub to: Option<String>,
+    /// What it reads and writes. `None` if it can't be told.
+    touches: Option<Vec<PathBuf>>,
     pub control: Control,
     pub paused: bool,
     pub start: Instant,
@@ -80,17 +89,24 @@ pub struct Work {
 }
 
 impl Work {
-    pub fn new(id: u64, deed: Deed, to: Option<String>) -> Self {
+    pub fn new(id: u64, deed: Deed, to: Option<String>, touches: Option<Vec<PathBuf>>) -> Self {
         Self {
             id,
             deed,
             to,
+            touches,
             control: Control::new(),
             paused: false,
             start: Instant::now(),
             now: Progress::default(),
             moving: None,
         }
+    }
+
+    /// Whether it may still need what is there.
+    pub fn needs(&self, folder: &Path) -> bool {
+        let touches = self.touches.as_ref();
+        touches.is_none_or(|all| all.iter().any(|path| path.starts_with(folder)))
     }
 
     pub fn progress(&mut self, now: Progress) {

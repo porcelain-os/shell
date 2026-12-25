@@ -52,6 +52,8 @@ Requires(post): fontconfig
 Requires(postun): fontconfig
 # Battery status (started on demand through D-Bus).
 Requires:       upower
+# USB sticks: finds, opens and ejects them.
+Requires:       udisks2
 # The names of the keyboard layouts.
 Requires:       xkeyboard-config
 # The names of the graphics chips, for About.

@@ -1,0 +1,153 @@
+//! Sticks, cards and other disks that come and go: what they are called, and what is said about
+//! those that don't open or can't be let go.
+
+use std::path::{Path, PathBuf};
+
+use porcelain_disks::{Disks, State, Trouble, Volume};
+
+use crate::words;
+
+/// Who opens them and lets them go. In tests, someone else.
+pub trait Keeper: Send + Sync {
+    fn mount(&self, volume: &Volume) -> Result<PathBuf, Trouble>;
+    fn eject(&self, volume: &Volume) -> Result<(), Trouble>;
+}
+
+/// UDisks2. Each of these can take long, and has a connection of its own.
+pub struct System;
+
+impl Keeper for System {
+    fn mount(&self, volume: &Volume) -> Result<PathBuf, Trouble> {
+        Disks::connect()?.mount(volume)
+    }
+
+    fn eject(&self, volume: &Volume) -> Result<(), Trouble> {
+        Disks::connect()?.eject(volume)
+    }
+}
+
+pub fn place(volume: &Volume) -> Option<&Path> {
+    match &volume.state {
+        State::Open(path) => Some(path),
+        _ => None,
+    }
+}
+
+/// What people called it. The second of two with the same name has a number, as its folder does.
+pub fn name(volume: &Volume) -> String {
+    if volume.label.is_empty() {
+        return format!("{} disk", words::size(volume.size));
+    }
+    let folder = place(volume).and_then(Path::file_name);
+    let folder = folder.unwrap_or_default().to_string_lossy();
+    let number = folder.strip_prefix(&volume.label);
+    match number {
+        Some(number) if number.parse::<u32>().is_ok() => folder.into_owned(),
+        _ => volume.label.clone(),
+    }
+}
+
+/// "“FIRST” and “SECOND”"
+pub fn names<'a>(volumes: impl IntoIterator<Item = &'a Volume>) -> String {
+    let quoted = |volume| format!("“{}”", name(volume));
+    let names: Vec<_> = volumes.into_iter().map(quoted).collect();
+    match &names[..] {
+        [] => String::new(),
+        [one] => one.clone(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    }
+}
+
+/// Why it doesn't open: the title and the text. Nothing for one that is out again.
+pub fn why_closed(name: &str, trouble: &Trouble) -> Option<(String, String)> {
+    let text = match trouble {
+        Trouble::Gone => return None,
+        Trouble::Unknown => "It's empty, or its format isn't known here.".into(),
+        Trouble::Damaged => "It's damaged and needs a repair.".into(),
+        Trouble::NotAllowed => "That isn't allowed.".into(),
+        Trouble::InUse(_) => "Something else is using it.".into(),
+        Trouble::Other(what) => what.clone(),
+    };
+    Some((format!("“{name}” can't be opened"), text))
+}
+
+/// It broke off once, like when it was pulled out while something was copied to it.
+pub fn needs_repair(volume: &Volume) -> (String, String) {
+    let text = "Its files can be read, but nothing can be changed.";
+    // Nothing on Linux repairs these as well.
+    let windows = if volume.kind == "ntfs" {
+        " Windows can repair it."
+    } else {
+        ""
+    };
+    (
+        format!("“{}” needs a repair", name(volume)),
+        format!("{text}{windows}"),
+    )
+}
+
+/// Why it can't be let go. `names` has the quotes already.
+pub fn why_kept(names: &str, trouble: &Trouble) -> Option<(String, String)> {
+    let text = match trouble {
+        Trouble::Gone => return None,
+        Trouble::InUse(who) => match &who[..] {
+            [] => "Something on it is still open.".into(),
+            [one] => format!("{one} is using it."),
+            [most @ .., last] => format!("{} and {last} are using it.", most.join(", ")),
+        },
+        Trouble::NotAllowed => "That isn't allowed.".into(),
+        Trouble::Damaged | Trouble::Unknown => "It's damaged.".into(),
+        Trouble::Other(what) => what.clone(),
+    };
+    Some((format!("Don't take out {names} yet"), text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stick(label: &str, at: Option<&str>) -> Volume {
+        Volume {
+            label: label.into(),
+            size: 31_000_000_000,
+            state: at.map_or(State::Closed, |at| State::Open(at.into())),
+            ..Volume::default()
+        }
+    }
+
+    #[test]
+    fn what_they_are_called() {
+        assert_eq!(name(&stick("PHOTOS", None)), "PHOTOS");
+        assert_eq!(
+            name(&stick("PHOTOS", Some("/run/media/u/PHOTOS"))),
+            "PHOTOS"
+        );
+        assert_eq!(
+            name(&stick("PHOTOS", Some("/run/media/u/PHOTOS1"))),
+            "PHOTOS1"
+        );
+        // UDisks2 leaves out what folders can't be called.
+        assert_eq!(name(&stick("a/b", Some("/run/media/u/a_b"))), "a/b");
+        assert_eq!(
+            name(&stick("", Some("/run/media/u/A1B2-C3D4"))),
+            "31 GB disk"
+        );
+        let all = [stick("A", None), stick("B", None), stick("C", None)];
+        assert_eq!(names(&all[..1]), "“A”");
+        assert_eq!(names(&all[..2]), "“A” and “B”");
+        assert_eq!(names(&all), "“A”, “B” and “C”");
+    }
+
+    #[test]
+    fn why_it_stays() {
+        let who = |who: &[&str]| {
+            let who = who.iter().map(|&one| one.into()).collect();
+            why_kept("“A”", &Trouble::InUse(who)).unwrap().1
+        };
+        assert_eq!(who(&[]), "Something on it is still open.");
+        assert_eq!(who(&["vlc"]), "vlc is using it.");
+        assert_eq!(who(&["bash", "vlc"]), "bash and vlc are using it.");
+        assert_eq!(why_kept("“A”", &Trouble::Gone), None);
+        assert_eq!(why_closed("A", &Trouble::Gone), None);
+    }
+}

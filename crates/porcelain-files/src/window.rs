@@ -15,6 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use porcelain_disks::{Disks, State as StickState, Trouble, Volume};
 use porcelain_files_engine::{
     self as engine, Clash, Control, Done, Fault, History, OnClash, Order, Phase, Problem, Progress,
     Report, Step, Talk, Trashed,
@@ -31,6 +32,7 @@ use crate::looks::{Finder, Looks};
 use crate::model::Rows;
 use crate::pane::{self, Pane, Place};
 use crate::places::{self, Spot};
+use crate::sticks::{self, Keeper};
 use crate::work::{self, Deed, Talker, Told, Work};
 use crate::{ui, words};
 
@@ -42,6 +44,9 @@ const SOON: Duration = Duration::from_millis(60); // not a design value
 const LONG: Duration = Duration::from_millis(400); // not a design value
 /// Letters typed within this time belong to one name.
 const TYPING: Duration = Duration::from_millis(900); // not a design value
+
+/// By then the system knows that a stick was pulled out. Its errors come sooner.
+const PULLED: Duration = Duration::from_secs(1); // not a design value
 
 const COLUMNS: i32 = 2;
 
@@ -185,6 +190,11 @@ struct Known {
 struct State {
     likes: Likes,
     spots: Vec<Spot>,
+    /// All that are in.
+    sticks: Vec<Volume>,
+    keeper: Arc<dyn Keeper>,
+    /// Those that are being opened or let go.
+    waiting: Vec<Volume>,
     /// One, or in columns one after the other.
     open: Vec<Open>,
     back: Vec<Place>,
@@ -231,9 +241,18 @@ pub fn run(folder: Option<PathBuf>) -> anyhow::Result<()> {
     let files = open(folder)?;
     slint::set_xdg_app_id(APP_ID)?;
     watch(&files.window)?;
+    files.app.follow_sticks()?;
     // What a power cut left half copied.
     thread::spawn(engine::clean_up);
     files.window.run().context("the window stopped")
+}
+
+impl Files {
+    /// For tests: these sticks are in, and someone else takes care of them.
+    pub fn sticks_are(&self, keeper: Arc<dyn Keeper>, sticks: Vec<Volume>) {
+        self.app.state.borrow_mut().keeper = keeper;
+        self.app.hear(Told::Sticks(sticks));
+    }
 }
 
 /// The window, not shown yet.
@@ -248,6 +267,9 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
         state: RefCell::new(State {
             likes: Likes::load(),
             spots: Vec::new(),
+            sticks: Vec::new(),
+            keeper: Arc::new(sticks::System),
+            waiting: Vec::new(),
             open: Vec::new(),
             back: Vec::new(),
             forward: Vec::new(),
@@ -373,14 +395,23 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }};
     }
     on!(on_went, |app, i| {
-        let place = app
-            .state
-            .borrow()
-            .spots
-            .get(i as usize)
-            .map(|s| s.place.clone());
-        if let Some(place) = place {
-            app.go(place);
+        let spot = app.state.borrow().spots.get(i as usize).cloned();
+        match spot {
+            // It is being let go: going there would keep it.
+            Some(Spot {
+                stick: Some(stick), ..
+            }) if app.waits(&stick) => app.show_where(),
+            Some(Spot {
+                stick: Some(stick), ..
+            }) if sticks::place(&stick).is_none() => app.open_stick(stick),
+            Some(spot) => app.go(spot.place),
+            None => {}
+        }
+    });
+    on!(on_ejected, |app, i| {
+        let spot = app.state.borrow().spots.get(i as usize).cloned();
+        if let Some(stick) = spot.and_then(|spot| spot.stick) {
+            app.eject(&stick);
         }
     });
     on!(on_stepped, |app, i| if let Some(place) = app.step(i) {
@@ -711,7 +742,7 @@ impl App {
     }
 
     fn show_places(&self) {
-        let spots = places::all();
+        let spots = places::all(&self.state.borrow().sticks);
         let mut rows = Vec::new();
         // The heading over the disks takes a row, too: the rows and spots have the same places.
         let mut with_heading: Vec<Spot> = Vec::new();
@@ -728,13 +759,20 @@ impl App {
                     name: String::new(),
                     place: Place::Folder(PathBuf::new()),
                     is_disk: false,
+                    stick: None,
                 });
             }
-            rows.push(ui::Choice {
+            let mut row = ui::Choice {
                 icon: spot.icon.into(),
                 text: spot.name.as_str().into(),
                 ..Default::default()
-            });
+            };
+            if let Some(stick) = &spot.stick {
+                row.action = "eject".into();
+                row.action_name = "Eject".into();
+                row.waits = self.waits(stick);
+            }
+            rows.push(row);
             with_heading.push(spot);
         }
         self.state.borrow_mut().spots = with_heading;
@@ -759,6 +797,196 @@ impl App {
         window.set_trash(here == Place::Trash);
         window.set_can_back(!state.back.is_empty());
         window.set_can_forward(!state.forward.is_empty());
+    }
+
+    // ---- Sticks
+
+    /// Hears from UDisks2 what is in, for as long as the window is open.
+    fn follow_sticks(&self) -> anyhow::Result<()> {
+        let (say, tell) = (self.tell.clone(), self.teller());
+        thread::Builder::new()
+            .name("files-sticks".into())
+            .spawn(move || {
+                let mut last = None;
+                let end = Disks::connect().map(|disks| {
+                    disks.follow(|sticks, _| {
+                        if last.as_ref() != Some(&sticks) {
+                            last = Some(sticks.clone());
+                            let _ = say.send(Told::Sticks(sticks));
+                            tell();
+                        }
+                        true
+                    })
+                });
+                // Those that are open are still shown, from what the system says is mounted.
+                log::warn!("sticks can't be ejected: {}", end.unwrap_or_else(|end| end));
+                let _ = say.send(Told::Sticks(Vec::new()));
+                tell();
+            })?;
+        Ok(())
+    }
+
+    /// Something that takes a while. The rows of these sticks wait for it.
+    fn while_waiting(
+        &self,
+        sticks: &[Volume],
+        run: impl FnOnce(&dyn Keeper) -> Told + Send + 'static,
+    ) {
+        let keeper = {
+            let mut state = self.state.borrow_mut();
+            state.waiting.extend_from_slice(sticks);
+            state.keeper.clone()
+        };
+        self.show_places();
+        self.show_where();
+        let (say, tell) = (self.tell.clone(), self.teller());
+        thread::Builder::new()
+            .name("files-stick".into())
+            .spawn(move || {
+                let _ = say.send(run(&*keeper));
+                tell();
+            })
+            .expect("there is room for a thread");
+    }
+
+    fn waits(&self, stick: &Volume) -> bool {
+        let state = self.state.borrow();
+        state.waiting.iter().any(|one| one.object == stick.object)
+    }
+
+    fn waited(&self, sticks: &[Volume]) {
+        let mut state = self.state.borrow_mut();
+        let done = |one: &Volume| sticks.iter().any(|stick| stick.object == one.object);
+        state.waiting.retain(|one| !done(one));
+        drop(state);
+        self.show_places();
+        self.show_where();
+    }
+
+    /// It was clicked, but there is no folder to go to yet.
+    fn open_stick(self: &Rc<Self>, stick: Volume) {
+        let name = sticks::name(&stick);
+        match stick.state {
+            StickState::Locked => self.tell(
+                format!("“{name}” is locked with a password"),
+                "Files can't unlock it yet.".into(),
+            ),
+            StickState::Unknown => self.stick_trouble(&stick, &Trouble::Unknown),
+            _ => {
+                let asked = stick.clone();
+                self.while_waiting(&[stick], move |keeper| {
+                    let result = keeper.mount(&asked);
+                    Told::Opened(asked, result)
+                });
+                return;
+            }
+        }
+        // The row on the left is where you are, not what was clicked.
+        self.show_where();
+    }
+
+    fn stick_trouble(self: &Rc<Self>, stick: &Volume, trouble: &Trouble) {
+        if let Some((title, text)) = sticks::why_closed(&sticks::name(stick), trouble) {
+            self.tell(title, text);
+        }
+    }
+
+    fn stick_opened(&self, stick: &Volume, result: Result<PathBuf, Trouble>) {
+        self.waited(std::slice::from_ref(stick));
+        match result {
+            Ok(path) => self.go(Place::Folder(path)),
+            Err(trouble) => {
+                log::warn!("can't open {}: {trouble}", stick.device);
+                if let Some(app) = self.me.upgrade() {
+                    app.stick_trouble(stick, &trouble);
+                }
+            }
+        }
+    }
+
+    /// Lets go of a stick, with everything on it.
+    fn eject(self: &Rc<Self>, stick: &Volume) {
+        if self.waits(stick) {
+            return;
+        }
+        let (all, busy) = {
+            let state = self.state.borrow();
+            let all = state.sticks.iter().filter(|one| one.is_with(stick));
+            let all: Vec<Volume> = all.cloned().collect();
+            let needed = |one: &Volume| {
+                let place = sticks::place(one);
+                place.is_some_and(|place| state.works.iter().any(|work| work.needs(place)))
+            };
+            let busy = all.iter().any(needed);
+            (all, busy)
+        };
+        if busy {
+            return self.tell(
+                format!("Don't take out {} yet", sticks::names(&all)),
+                "Files is still busy with it.".into(),
+            );
+        }
+        let on_it = |place: &Place| match place {
+            Place::Folder(path) => all
+                .iter()
+                .filter_map(sticks::place)
+                .any(|stick| path.starts_with(stick)),
+            Place::Trash => false,
+        };
+        // Nothing of it stays open here, and nothing leads back to it.
+        if self.here().is_some_and(|here| on_it(&here)) {
+            self.open_at(Place::Folder(places::home()), None);
+        }
+        {
+            let mut state = self.state.borrow_mut();
+            state.back.retain(|place| !on_it(place));
+            state.forward.retain(|place| !on_it(place));
+        }
+        let stick = stick.clone();
+        self.while_waiting(&all.clone(), move |keeper| {
+            let result = keeper.eject(&stick);
+            Told::Ejected(all, result)
+        });
+    }
+
+    fn ejected(&self, all: &[Volume], result: Result<(), Trouble>) {
+        self.waited(all);
+        let names = sticks::names(all);
+        match result {
+            Ok(()) => {
+                self.toast.set(None);
+                let window = self.window();
+                let toasts = window.global::<ui::Toasts>();
+                toasts.invoke_say(format!("You can take out {names}").into(), "".into());
+            }
+            Err(trouble) => {
+                log::warn!("can't eject {names}: {trouble}");
+                let why = sticks::why_kept(&names, &trouble);
+                if let (Some((title, text)), Some(app)) = (why, self.me.upgrade()) {
+                    app.tell(title, text);
+                }
+            }
+        }
+    }
+
+    /// The sticks that this work couldn't write to, though they aren't write-protected. They need
+    /// a repair, unless they are out by now.
+    fn maybe_hurt(&self, work: &Work, report: &Report) -> Vec<Volume> {
+        let faults = report.problems.iter().map(|problem| &problem.fault);
+        let faults: Vec<_> = faults.chain(&report.ended).collect();
+        let reads = faults.iter().any(|fault| matches!(fault, Fault::ReadOnly));
+        let errors = faults.iter().any(|fault| matches!(fault, Fault::DiskGone));
+        let state = self.state.borrow();
+        let hurt = state.sticks.iter().filter(|stick| {
+            let place = sticks::place(stick);
+            place.is_some_and(|place| work.needs(place))
+                && (errors || (reads && stick.needs_repair()))
+        });
+        hurt.cloned().collect()
+    }
+
+    fn has_stick(&self, stick: &Volume) -> bool {
+        self.state.borrow().sticks.contains(stick)
     }
 
     // ---- What is there
@@ -1606,12 +1834,13 @@ impl App {
         &self,
         deed: Deed,
         to: Option<String>,
+        touches: Option<Vec<PathBuf>>,
         run: impl FnOnce(&Control, &mut dyn Talk) -> Report + Send + 'static,
     ) {
         let (id, control) = {
             let mut state = self.state.borrow_mut();
             state.next += 1;
-            let work = Work::new(state.next, deed, to);
+            let work = Work::new(state.next, deed, to, touches);
             let made = (work.id, work.control.clone());
             state.works.push(work);
             made
@@ -1650,7 +1879,8 @@ impl App {
         all: Vec<T>,
         one: impl Fn(&T) -> Result<Option<Step>, Fault> + Send + 'static,
     ) {
-        self.work(deed, None, move |control, talk| {
+        let touches = all.iter().map(|one| one.path().to_owned()).collect();
+        self.work(deed, None, Some(touches), move |control, talk| {
             let mut report = Report::default();
             let mut now = Progress {
                 phase: Phase::Working,
@@ -1725,7 +1955,9 @@ impl App {
         let way = places::way(&self.state.borrow().spots, &Place::Folder(folder.clone()));
         let to = way.into_iter().next_back().map(|(name, _)| name);
         let deed = if copy { Deed::Copy } else { Deed::Move };
-        self.work(deed, to, move |control, talk| match copy {
+        let mut touches = paths.clone();
+        touches.push(folder.clone());
+        self.work(deed, to, Some(touches), move |control, talk| match copy {
             true => engine::copy(&paths, &folder, control, talk),
             false => engine::move_to(&paths, &folder, control, talk),
         });
@@ -1735,7 +1967,7 @@ impl App {
         self.toast.set(None);
         let history = self.history.clone();
         let deed = if redo { Deed::Redo } else { Deed::Undo };
-        self.work(deed, None, move |control, talk| {
+        self.work(deed, None, None, move |control, talk| {
             let mut history = history.lock().unwrap();
             let report = match redo {
                 true => history.redo(control, talk),
@@ -1759,6 +1991,12 @@ impl App {
                 }
             }
             Told::Ended(id, report) => self.ended(id, report),
+            Told::Sticks(sticks) => {
+                self.state.borrow_mut().sticks = sticks;
+                self.disks_changed();
+            }
+            Told::Opened(stick, result) => self.stick_opened(&stick, result),
+            Told::Ejected(sticks, result) => self.ejected(&sticks, result),
         }
         self.show_works();
     }
@@ -1779,6 +2017,7 @@ impl App {
             report.ended
         );
         let trouble = work::trouble(work.deed, &report);
+        let hurt = self.maybe_hurt(&work, &report);
         let count = report.done.steps.len();
         match work.deed {
             Deed::Copy | Deed::Move => {
@@ -1818,9 +2057,20 @@ impl App {
             return;
         }
         drop(state);
-        if let (Some((title, text)), Some(app)) = (trouble, self.me.upgrade()) {
-            app.tell(title, text);
+        let (Some((title, text)), Some(app)) = (trouble, self.me.upgrade()) else {
+            return;
+        };
+        if hurt.is_empty() {
+            return app.tell(title, text);
         }
+        Timer::single_shot(PULLED, move || {
+            let is_hurt = |stick: &&Volume| stick.is_in() && app.has_stick(stick);
+            let (title, text) = match hurt.iter().find(is_hurt) {
+                Some(stick) => sticks::needs_repair(stick),
+                None => (title, text),
+            };
+            app.tell(title, text);
+        });
     }
 
     /// What takes a little longer shows at the bottom.

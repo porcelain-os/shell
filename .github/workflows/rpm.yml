@@ -147,6 +147,31 @@ jobs:
           sudo chown -R "$USER" target
           cargo run --release --locked -p porcelain-files-engine --example measure -- check /dev/shm
 
+  # Pretended USB sticks in the real kernel, with the real UDisks2. A job of its own, as pulling one
+  # out can crash the kernel.
+  sticks:
+    name: USB sticks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - name: Install UDisks2 and the kinds of disks
+        run: |
+          options=(-o Acquire::Retries=5 -o Acquire::http::Timeout=20)
+          sudo apt-get "${options[@]}" update -qq
+          packages=(dosfstools fdisk libdbus-1-dev ntfs-3g pkg-config udisks2)
+          extra="linux-modules-extra-$(uname -r)"
+          if apt-cache madison "$extra" | grep -q .; then packages+=("$extra"); fi
+          sudo apt-get "${options[@]}" install -y -qq --no-install-recommends "${packages[@]}"
+
+      - name: Plug them in and pull them out
+        run: |
+          cargo build --locked -p porcelain-disks --example sticks
+          sudo THROWAWAY=1 porcelain/test-sticks.sh target/debug/examples/sticks
+
   rpm:
     strategy:
       fail-fast: false

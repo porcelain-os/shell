@@ -3651,6 +3651,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "porcelain-disks"
+version = "0.13.0"
+dependencies = [
+ "dbus",
+ "env_logger",
+ "log",
+]
+
+[[package]]
 name = "porcelain-files"
 version = "0.13.0"
 dependencies = [
@@ -3661,6 +3670,7 @@ dependencies = [
  "kamadak-exif",
  "libc",
  "log",
+ "porcelain-disks",
  "porcelain-files-engine",
  "porcelain-kit",
  "porcelain-kit-build",
@@ -3723,6 +3733,7 @@ dependencies = [
  "env_logger",
  "libc",
  "log",
+ "porcelain-disks",
  "porcelain-kit",
  "porcelain-kit-build",
  "porcelain-ui",

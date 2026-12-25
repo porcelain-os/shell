@@ -4,6 +4,7 @@
 //! - The appearance goes to niri, the Terminal and GTK apps; the displays' settings and those of
 //!   the mouse, touchpad and keyboard go to niri.
 //! - Night light tints the displays between two times of day.
+//! - USB sticks and the like open when they are plugged in, on threads of their own.
 //! - When nobody uses the computer, the screen goes off and the computer goes to sleep. The
 //!   screen comes back on after every sleep, whatever caused it.
 //!
@@ -44,6 +45,7 @@ fn main() -> anyhow::Result<()> {
     let mut daemon = Daemon::new()?;
     daemon.load();
     daemon.start();
+    porcelain_disks::open_what_comes();
     daemon.run(&watcher)
 }
 

@@ -5,14 +5,19 @@ use std::fs;
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::Place;
+use porcelain_disks::Volume;
+
+use crate::{Place, sticks};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spot {
     pub icon: &'static str,
     pub name: String,
+    /// No folder at all for a stick that isn't open.
     pub place: Place,
     pub is_disk: bool,
+    /// The stick that it is.
+    pub stick: Option<Volume>,
 }
 
 pub fn home() -> PathBuf {
@@ -27,7 +32,7 @@ pub fn trash_files() -> PathBuf {
         .join("Trash/files")
 }
 
-pub fn all() -> Vec<Spot> {
+pub fn all(volumes: &[Volume]) -> Vec<Spot> {
     let home = home();
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
     let config = config.unwrap_or_else(|| home.join(".config"));
@@ -38,6 +43,7 @@ pub fn all() -> Vec<Spot> {
         name: name.into(),
         place: Place::Folder(path),
         is_disk,
+        stick: None,
     };
     let mut spots = vec![spot("home", "Home", home.clone(), false)];
     let folders = [
@@ -59,9 +65,19 @@ pub fn all() -> Vec<Spot> {
         name: "Trash".into(),
         place: Place::Trash,
         is_disk: false,
+        stick: None,
     });
     spots.push(spot("hard-drive", "Porcelain", "/".into(), true));
-    for path in disks(&mounts) {
+    for volume in volumes {
+        let path = sticks::place(volume).unwrap_or(Path::new(""));
+        let name = sticks::name(volume);
+        spots.push(Spot {
+            stick: Some(volume.clone()),
+            ..spot("hard-drive", &name, path.to_path_buf(), true)
+        });
+    }
+    let known = |path: &PathBuf| volumes.iter().any(|one| sticks::place(one) == Some(path));
+    for path in disks(&mounts).into_iter().filter(|path| !known(path)) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         spots.push(spot("hard-drive", &name, path.clone(), true));
     }
@@ -200,11 +216,14 @@ mod tests {
             name: name.into(),
             place: Place::Folder(path.into()),
             is_disk,
+            stick: None,
         };
         let spots = [
             spot("Home", "/home/u", false),
             spot("Pictures", "/home/u/Pictures", false),
             spot("Porcelain", "/", true),
+            // One that isn't open.
+            spot("Closed", "", true),
             spot("Stick", "/run/media/u/Stick", true),
         ];
         let names = |path: &str| -> Vec<String> {
