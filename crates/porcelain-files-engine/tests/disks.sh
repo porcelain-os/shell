@@ -70,8 +70,9 @@ binary() {
 
 # Something may still be on its way out.
 unmount() {
-  for _ in $(seq 50); do umount "$1" 2>/dev/null && return; sleep 0.1; done
-  umount "$1"
+  # With what a failed test left open in it.
+  for _ in $(seq 50); do umount -R "$1" 2>/dev/null && return; sleep 0.1; done
+  umount -R "$1"
 }
 
 # `discard` gives the memory of deleted files back: all kinds at once take a lot of it.
@@ -135,6 +136,10 @@ table() {
 case \$1 in
   break) table "0 $sectors error" ;;
   leave) umount "$at/disk" ;;
+  inside) mount -t tmpfs none "\$2" ;;
+  bind) mount --bind "\$2" "\$3" ;;
+  outside) umount "\$2" ;;
+  subvolume) btrfs subvolume create "\$2" >/dev/null ;;
   forget) sync; mount -o remount "$at/disk" ;;
   back) mount -t $kind -o "$(options "$kind")" /dev/mapper/$name "$at/disk" ;;
   fresh)
@@ -155,7 +160,8 @@ END
   dmsetup --noudevsync create "$name" --table "0 $sectors linear $loop 0"
   dmsetup --noudevsync mknodes "$name"
   mount -t "$kind" -o "$(options "$kind")$(flush "$kind")" "/dev/mapper/$name" "$at/disk"
-  for one in a_followed_disk_is_taken_out another_case_is_no_second_file a_disk_that_breaks_off \
+  for one in a_followed_disk_is_taken_out another_case_is_no_second_file another_disk_inside \
+    a_disk_that_opens_meanwhile     a_disk_that_breaks_off \
     an_original_on_a_disk_that_breaks_off; do
     FILES_TEST_DISK=$at/disk FILES_TEST_HOME=$at/home FILES_TEST_SCRIPT=$at/switch.sh HOME=$at/home \
       FILES_TEST_KIND=$kind timeout 100 "$bad_disks" --exact $one --ignored --show-output \

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::*;
 use porcelain_files_engine::{
-    Control, Fault, News, OnClash, Phase, Progress, Quiet, clean_up, follow,
+    Control, Fault, News, OnClash, Phase, Progress, Quiet, clean_up, delete_for_good, follow, trash,
 };
 
 fn path(name: &str) -> PathBuf {
@@ -27,9 +27,15 @@ fn free(folder: &Path) -> u64 {
 /// as it should be, `back` puts it in again, `forget` lets Linux forget its names, and `fresh`
 /// formats it.
 fn disk(what: &str) {
-    let script = path("FILES_TEST_SCRIPT");
-    let done = Command::new("bash").arg(script).arg(what).status().unwrap();
-    assert!(done.success(), "{what}");
+    assert!(ask(what, &[]), "{what}");
+}
+
+/// With paths: `inside` opens another disk at one, `bind` makes the first show up at the second,
+/// too, `outside` closes it, and `subvolume` makes a btrfs folder with a number of its own.
+fn ask(what: &str, paths: &[&Path]) -> bool {
+    let mut script = Command::new("bash");
+    script.arg(path("FILES_TEST_SCRIPT")).arg(what).args(paths);
+    script.status().unwrap().success()
 }
 
 /// Following a folder doesn't hold on to its disk.
@@ -71,6 +77,138 @@ fn another_case_is_no_second_file() {
         assert!(shown.next(LONG).is_some());
     }
     shown.is_right(&stick.0);
+}
+
+/// What is on a disk that is open in a folder stays, whatever is done to the folder.
+#[test]
+#[ignore]
+fn another_disk_inside() {
+    let refused = |fault: &Fault| matches!(fault, Fault::DiskInside);
+    // Also one that has the same number, as it is a second way to the same disk.
+    for (on_stick, same) in [(false, false), (false, true), (true, false), (true, true)] {
+        let round = format!("on the stick {on_stick}, the same disk {same}");
+        println!("{round}");
+        let (here, there) = if on_stick {
+            (Temp::other_disk(), Temp::here())
+        } else {
+            (Temp::here(), Temp::other_disk())
+        };
+        here.file("Box/A/mine.txt", "mine");
+        here.file("Box/z.txt", "z");
+        let at = here.folder("Box/In it/My Disk");
+        let real = here.folder("Real");
+        let open = |at: &Path| {
+            let done = if same {
+                ask("bind", &[&real, at])
+            } else {
+                ask("inside", &[at])
+            };
+            assert!(done, "{round}");
+            fs::write(at.join("keep.txt"), "keep").unwrap();
+        };
+        open(&at);
+        let boxed = here.path("Box");
+        let before = here.look();
+        assert_eq!(before["Box/In it/My Disk/keep.txt"], "file keep");
+
+        // The folder, and the disk itself.
+        for what in [&boxed, &at] {
+            let fault = trash(what).unwrap_err();
+            assert!(refused(&fault), "{round}: {fault:?}");
+            let report = move_to(&[what], &there.0);
+            assert!(refused(one_problem(&report)), "{round}: {report:?}");
+            assert!(there.look().is_empty(), "{round}");
+        }
+        // A new one can't take its place.
+        let new = there.file("Box/new.txt", "new");
+        let mut talk = Answers {
+            clash: OnClash::Replace,
+            on: |_: &Progress| {},
+        };
+        let from = [there.path("Box")];
+        let report = porcelain_files_engine::copy(&from, &here.0, &Control::new(), &mut talk);
+        assert!(refused(one_problem(&report)), "{round}: {report:?}");
+        fs::remove_file(new).unwrap();
+        fs::remove_dir(&from[0]).unwrap();
+        assert_eq!(here.look(), before, "{round}");
+
+        // Moved on its own disk, it goes along, and back. A copy has what is on it, too.
+        let into = here.folder("Into");
+        let moved = whole(move_to(&[&boxed], &into));
+        assert!(into.join("Box/In it/My Disk/keep.txt").exists(), "{round}");
+        whole(undo(&moved));
+        fs::remove_dir(&into).unwrap();
+        whole(copy(&[&boxed], &there.0));
+        let copied = there.path("Box/In it/My Disk/keep.txt");
+        assert_eq!(fs::read(copied).unwrap(), b"keep", "{round}");
+        assert_eq!(here.look(), before, "{round}");
+        assert!(ask("outside", &[&at]));
+
+        // Opened in something that is in the trash.
+        let trashed = trash(&boxed).unwrap();
+        let at = trashed.item.join("In it/My Disk");
+        open(&at);
+        let before = look(&trashed.item);
+        let fault = delete_for_good(&trashed).unwrap_err();
+        assert!(refused(&fault), "{round}: {fault:?}");
+        assert_eq!(look(&trashed.item), before, "{round}");
+        assert!(ask("outside", &[&at]));
+        delete_for_good(&trashed).unwrap();
+        assert!(!trashed.item.exists());
+    }
+
+    // A part of btrfs has a number of its own, but it is no other disk.
+    if std::env::var("FILES_TEST_KIND").is_ok_and(|kind| kind == "btrfs") {
+        let stick = Temp::other_disk();
+        stick.file("Box/a.txt", "a");
+        assert!(ask("subvolume", &[&stick.path("Box/Part")]));
+        stick.file("Box/Part/b.txt", "b");
+        delete_for_good(&trash(&stick.path("Box")).unwrap()).unwrap();
+        assert!(stick.look().is_empty());
+    }
+}
+
+/// Opened there while the folder is already being removed.
+#[test]
+#[ignore]
+fn a_disk_that_opens_meanwhile() {
+    let (mut opened, mut stopped) = (0, 0);
+    for round in 0..15 {
+        let stick = Temp::other_disk();
+        let keep = stick.file("Real/keep.txt", "keep");
+        // No files: a FAT stick takes its time for each.
+        for n in 0..1500 {
+            stick.folder(&format!("Box/{n}/a"));
+        }
+        let at = stick.folder("Box/700/Disk");
+        let real = stick.path("Real");
+        let trashed = trash(&stick.path("Box")).unwrap();
+        let at = trashed
+            .item
+            .join(at.strip_prefix(stick.path("Box")).unwrap());
+        let result = std::thread::scope(|scope| {
+            let removes = scope.spawn(|| delete_for_good(&trashed));
+            std::thread::sleep(Duration::from_millis(round));
+            // Too late in some rounds: then it is gone.
+            opened += u32::from(ask("bind", &[&real, &at]));
+            removes.join().unwrap()
+        });
+        assert_eq!(
+            fs::read(&keep).unwrap(),
+            b"keep",
+            "round {round}: {result:?}"
+        );
+        if let Err(fault) = result {
+            assert!(
+                matches!(fault, Fault::DiskInside),
+                "round {round}: {fault:?}"
+            );
+            stopped += 1;
+            assert!(ask("outside", &[&at]));
+            delete_for_good(&trashed).unwrap();
+        }
+    }
+    println!("opened in {opened} of 15 rounds, and {stopped} stopped there");
 }
 
 /// A 40 MB disk.

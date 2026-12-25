@@ -38,6 +38,8 @@ pub enum Fault {
     TooDeep,
     /// Not a file, a folder or a link.
     NotAFile,
+    /// Another disk is open in this folder, or is this folder. What is on it isn't ours to remove.
+    DiskInside,
     /// There is no trash where it is.
     NoTrash,
     Other(io::Error),
@@ -98,6 +100,7 @@ impl fmt::Display for Fault {
             Fault::NotOnThisDisk => "This disk can't hold it",
             Fault::TooDeep => "Too many folders in each other",
             Fault::NotAFile => "It isn't a file",
+            Fault::DiskInside => "A disk is open in it",
             Fault::NoTrash => "This disk has no trash",
             Fault::Other(error) => return error.fmt(f),
         };

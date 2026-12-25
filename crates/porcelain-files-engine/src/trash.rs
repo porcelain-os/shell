@@ -43,6 +43,10 @@ pub fn trash(path: &Path) -> Result<Trashed, Fault> {
     // Its folder's real place, but if it is a link, the link itself.
     let folder = fs::canonicalize(path.parent().unwrap_or(Path::new("/")))?;
     let path = folder.join(name);
+    // It would go along, and be emptied with the trash.
+    if meta.is_dir() {
+        sys::no_disk_in(&path)?;
+    }
     if let Some(home) = home_bin() {
         if path.starts_with(&home.folder) {
             return Err(Fault::NoTrash);
@@ -306,64 +310,37 @@ fn top_of(folder: &Path) -> Result<PathBuf, Fault> {
 
 /// The top folders of all disks.
 fn tops() -> Vec<PathBuf> {
-    let Ok(mounts) = fs::read("/proc/self/mountinfo") else {
-        return Vec::new();
-    };
-    let mut tops: Vec<PathBuf> = mounts
-        .split(|&byte| byte == b'\n')
-        .filter_map(|line| {
-            let line = String::from_utf8_lossy(line);
-            let (mount, kind) = line.split_once(" - ")?;
-            let kind = kind.split(' ').next()?;
-            // Not the system's own, which aren't disks.
-            let made_up = [
-                "proc",
-                "sysfs",
-                "cgroup2",
-                "devpts",
-                "devtmpfs",
-                "mqueue",
-                "autofs",
-                "debugfs",
-                "tracefs",
-                "securityfs",
-                "pstore",
-                "bpf",
-                "configfs",
-                "fusectl",
-                "hugetlbfs",
-                "efivarfs",
-                "selinuxfs",
-                "binfmt_misc",
-                "nsfs",
-            ];
-            if made_up.contains(&kind) {
-                return None;
-            }
-            Some(PathBuf::from(OsString::from_vec(unescape(
-                mount.split(' ').nth(4)?.as_bytes(),
-            ))))
-        })
+    // Not the system's own, which aren't disks.
+    let made_up = [
+        "proc",
+        "sysfs",
+        "cgroup2",
+        "devpts",
+        "devtmpfs",
+        "mqueue",
+        "autofs",
+        "debugfs",
+        "tracefs",
+        "securityfs",
+        "pstore",
+        "bpf",
+        "configfs",
+        "fusectl",
+        "hugetlbfs",
+        "efivarfs",
+        "selinuxfs",
+        "binfmt_misc",
+        "nsfs",
+    ];
+    let mut tops: Vec<PathBuf> = sys::mounts()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|mount| !made_up.contains(&&*mount.kind))
+        .map(|mount| mount.at)
         .collect();
     tops.sort();
     tops.dedup();
     tops
-}
-
-/// The system writes a space in a path as `\040`.
-fn unescape(path: &[u8]) -> Vec<u8> {
-    let mut plain = Vec::with_capacity(path.len());
-    let mut rest = path;
-    while let Some((&byte, after)) = rest.split_first() {
-        let code = after
-            .get(..3)
-            .filter(|_| byte == b'\\')
-            .and_then(|code| std::str::from_utf8(code).ok())
-            .and_then(|code| u8::from_str_radix(code, 8).ok());
-        plain.push(code.unwrap_or(byte));
-        rest = if code.is_some() { &after[3..] } else { after };
-    }
-    plain
 }
 
 /// As in web addresses: `ž` is `%C5%BE`.
@@ -410,14 +387,5 @@ mod tests {
         assert_eq!(decode(text.as_bytes()).unwrap(), path);
         assert_eq!(decode(b"a%0"), None);
         assert_eq!(decode(b"a%00b"), None);
-    }
-
-    #[test]
-    fn mounted_paths_with_spaces() {
-        assert_eq!(
-            unescape(br"/run/media/My\040Stick\134a"),
-            br"/run/media/My Stick\a"
-        );
-        assert_eq!(unescape(br"/a\0"), br"/a\0");
     }
 }

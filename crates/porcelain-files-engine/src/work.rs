@@ -278,7 +278,13 @@ impl<'a> Work<'a> {
                     OnClash::Replace if there.is_dir() && is_around(&to, from)? => {
                         return Err(Fault::IntoItself);
                     }
-                    OnClash::Replace => way = Way::Replace,
+                    OnClash::Replace => {
+                        // Better known before copying gigabytes, here too.
+                        if there.is_dir() {
+                            sys::no_disk_in(&to)?;
+                        }
+                        way = Way::Replace;
+                    }
                     OnClash::Merge if both_folders => return self.merge(from, &to, &meta, moves),
                     OnClash::Merge | OnClash::Skip => return Ok(()),
                     OnClash::Stop => return Err(Fault::Stopped),
@@ -345,6 +351,10 @@ impl<'a> Work<'a> {
         // Better known before copying gigabytes.
         if !from.parent().is_some_and(sys::may_change) {
             return Err(Fault::NotAllowed);
+        }
+        // On the same disk it goes along with its folder. Here all that is on it would go.
+        if meta.is_dir() {
+            sys::no_disk_in(from)?;
         }
         self.copy_one(from, into, name, way, true)
     }

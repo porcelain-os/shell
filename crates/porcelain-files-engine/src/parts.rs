@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustix::fs::{FlockOperation, flock};
 
-use crate::sys;
+use crate::{Fault, sys};
 
 const MARK: &str = ".porcelain-part-";
 /// A stick that hasn't come back for this long is forgotten.
@@ -148,7 +148,7 @@ pub fn clean_up() {
     }
 }
 
-fn clean_one(note: &Path) -> io::Result<()> {
+fn clean_one(note: &Path) -> Result<(), Fault> {
     let mut file = File::open(note)?;
     // Whoever wrote it is still here.
     flock(&file, FlockOperation::NonBlockingLockExclusive)?;
