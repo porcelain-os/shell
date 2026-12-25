@@ -5,8 +5,11 @@ mod common;
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use common::Desk;
+use porcelain_disks::{State, Volume};
+use porcelain_files::sticks::System;
 use porcelain_files::ui;
 use slint::platform::Key;
 use slint::{ComponentHandle as _, Model as _};
@@ -94,6 +97,25 @@ fn pictures() {
             screen.save(&name("menu"));
             screen.key(Key::Escape);
             screen.wait(400);
+            let stick = Volume {
+                device: "/dev/sda1".into(),
+                label: "HOLIDAY".into(),
+                state: State::Closed,
+                ..Volume::default()
+            };
+            screen.files.sticks_are(Arc::new(System), vec![stick]);
+            screen.wait(50);
+            for (at, what) in ["Porcelain", "HOLIDAY"].iter().enumerate() {
+                let places = screen.ui().get_places();
+                let row = places.iter().position(|place| place.text == *what);
+                screen
+                    .ui()
+                    .invoke_place_menu(row.unwrap() as i32, 90., 330.);
+                screen.wait(400);
+                screen.save(&name(["computer-menu", "stick-menu"][at]));
+                screen.key(Key::Escape);
+                screen.wait(400);
+            }
             screen.key(Key::F2);
             screen.wait(500);
             screen.save(&name("rename"));

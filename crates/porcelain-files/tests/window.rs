@@ -763,13 +763,28 @@ fn sticks(desk: &Desk) {
         screen.ui().global::<ui::Menus>().invoke_close();
         screen.turn();
     };
-    let four = ["Open", "Eject", "Format", "Disks"];
+    let four = ["Open", "Eject", "Format", "Show in Disks"];
     assert_eq!(menu(&mut screen, "LINUX"), four);
     pick(&mut screen, 3);
     assert_eq!(menu(&mut screen, "LINUX"), four);
     pick(&mut screen, 4);
-    assert_eq!(menu(&mut screen, "Porcelain"), ["Disks"]);
-    pick(&mut screen, 0);
+    // Its Format would be the end of the computer.
+    let own = ["Open", "Show in Disks"];
+    assert_eq!(menu(&mut screen, "Porcelain"), own);
+    pick(&mut screen, 2);
+    let mut locked = all.clone();
+    locked[1].read_only = true;
+    screen.files.sticks_are(keeper.clone(), locked);
+    let three = ["Open", "Eject", "Show in Disks"];
+    assert_eq!(menu(&mut screen, "LINUX"), three);
+    screen.ui().global::<ui::Menus>().invoke_close();
+    screen.files.sticks_are(keeper.clone(), all.clone());
+    // No disk has none.
+    for name in ["Home", "Trash", "Disks"] {
+        let ticket = screen.ui().global::<ui::Menus>().get_ticket();
+        screen.ui().invoke_place_menu(row(&screen, name), 50., 50.);
+        assert_eq!(screen.ui().global::<ui::Menus>().get_ticket(), ticket);
+    }
     // The same with the mouse: somewhere on the left is its row.
     let hits = (10..600).step_by(10).any(|y| {
         screen.right_click((60., y as f32));
@@ -783,7 +798,10 @@ fn sticks(desk: &Desk) {
     assert!(hits, "a right click on a stick opens no menu");
     let asked = std::mem::take(&mut *keeper.disks.lock().unwrap());
     let linux = || Some("/dev/one2".to_owned());
-    assert_eq!(asked, [(linux(), true), (linux(), false), (None, false)]);
+    assert_eq!(
+        asked,
+        [(linux(), true), (linux(), false), (Some("/".into()), false)]
+    );
 
     // Those that can't be opened say why, and you stay where you are.
     let here = screen.ui().get_place();

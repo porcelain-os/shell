@@ -348,6 +348,20 @@ fn shows(desk: &Desk) {
 
 fn formatting(desk: &Desk) {
     let ends = worker(false);
+    // The computer's own from Files: the partition that the system is on.
+    let start = Start {
+        device: Some("/".into()),
+        format: false,
+    };
+    let mut screen = show(desk, start);
+    screen
+        .files
+        .disks_are(ends.worker.clone(), vec![sandisk(), samsung()]);
+    screen.wait(30);
+    assert_eq!(ui(&screen).get_place(), 1);
+    assert_eq!(ui(&screen).get_part(), 2);
+    assert_eq!(title(&screen), None);
+    drop(screen);
     // From Files: this one, right away.
     let start = Start {
         device: Some("/dev/sda2".into()),

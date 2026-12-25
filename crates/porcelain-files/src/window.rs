@@ -823,6 +823,7 @@ impl App {
                     place: Place::Folder(PathBuf::new()),
                     is_disk: false,
                     stick: None,
+                    device: None,
                 });
             }
             let mut row = ui::Choice {
@@ -1552,21 +1553,21 @@ impl App {
     fn place_menu(&self, row: usize, x: f32, y: f32) {
         let spot = self.state.borrow().spots.get(row).cloned();
         let Some(spot) = spot else { return };
-        let mut items = Vec::new();
-        if let Some(stick) = &spot.stick {
-            if self.waits(stick) {
-                return;
-            }
-            items.push(item(Act::OpenStick, "Open", "external-link", ""));
-            items.push(item(Act::Eject, "Eject", "eject", ""));
-            items.push(line());
-            if !stick.read_only {
-                items.push(item(Act::Format, "Format", "refresh-cw", ""));
-            }
-        } else if spot.place != Place::Folder("/".into()) {
+        if !spot.is_disk || spot.stick.as_ref().is_some_and(|stick| self.waits(stick)) {
             return;
         }
-        items.push(item(Act::Disks, "Disks", "hard-drive", ""));
+        let mut items = vec![item(Act::OpenStick, "Open", "external-link", "")];
+        if spot.stick.is_some() {
+            items.push(item(Act::Eject, "Eject", "eject", ""));
+        }
+        if spot.device.is_some() {
+            items.push(line());
+            // Only what was plugged in.
+            if spot.stick.as_ref().is_some_and(|stick| !stick.read_only) {
+                items.push(item(Act::Format, "Format", "refresh-cw", ""));
+            }
+            items.push(item(Act::Disks, "Show in Disks", "hard-drive", ""));
+        }
         self.show_menu(items, x, y);
         self.state.borrow_mut().menu_spot = Some(spot);
     }
@@ -1583,7 +1584,7 @@ impl App {
         let Some(spot) = self.state.borrow_mut().menu_spot.take() else {
             return;
         };
-        let device = spot.stick.as_ref().map(|stick| stick.device.clone());
+        let device = spot.device;
         match (act, spot.stick) {
             (Act::OpenStick, Some(stick)) if self.waits(&stick) => {}
             (Act::OpenStick, Some(stick)) if sticks::place(&stick).is_none() => {

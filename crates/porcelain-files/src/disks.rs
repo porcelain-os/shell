@@ -54,7 +54,7 @@ impl Worker for System {
 /// What the window opens with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Start {
-    /// Like "/dev/sda1".
+    /// Like "/dev/sda1", or "/" for the one that the running system is on.
     pub device: Option<String>,
     /// Asks right away whether to format it.
     pub format: bool,
@@ -621,9 +621,12 @@ impl App {
             let found = {
                 let state = self.state.borrow();
                 let mut disks = state.disks.iter();
+                let is_it = |part: &Part| match device.as_str() {
+                    "/" => part.root,
+                    device => part.volume.device == device,
+                };
                 disks.find_map(|disk| {
-                    let mut parts = disk.parts.iter();
-                    let part = parts.find(|part| part.volume.device == *device);
+                    let part = disk.parts.iter().find(|part| is_it(part));
                     let part = part.map(|part| part.volume.object.clone());
                     (part.is_some() || disk.device == *device).then(|| (disk.object.clone(), part))
                 })
