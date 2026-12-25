@@ -186,8 +186,23 @@ impl Screen {
         &self.files.window
     }
 
-    /// What an event loop does in one go. Says whether anything was drawn.
+    /// What an event loop does in one go, and on until the folders are read, as a person would
+    /// wait to see them: a busy computer takes its time. Says whether anything was drawn.
     pub fn turn(&mut self) -> bool {
+        let start = Instant::now();
+        let mut drawn = self.turn_once();
+        while self.files.is_reading() && start.elapsed() < Duration::from_secs(10) {
+            if self.names().is_empty() {
+                assert_eq!(self.ui().get_state_title(), "", "it isn't read yet");
+                assert_eq!(self.ui().get_count(), "", "it isn't read yet");
+            }
+            sleep(Duration::from_millis(1));
+            drawn |= self.turn_once();
+        }
+        drawn
+    }
+
+    fn turn_once(&mut self) -> bool {
         loop {
             let task = self.tasks.lock().unwrap().pop_front();
             let Some(task) = task else { break };
@@ -272,6 +287,7 @@ impl Screen {
         })
     }
 
+    #[track_caller]
     pub fn answer(&mut self, title: &str, button: &str) {
         self.answer_with(title, button, None);
     }

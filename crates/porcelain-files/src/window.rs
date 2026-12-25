@@ -256,6 +256,12 @@ impl Files {
         self.app.hear(Told::Sticks(sticks));
     }
 
+    /// For tests: whether a folder that is open isn't read to its end yet.
+    pub fn is_reading(&self) -> bool {
+        let state = self.app.state.borrow();
+        state.open.iter().any(|open| open.rows.shown().reading)
+    }
+
     /// For tests: what is started from now on waits until it is stopped.
     pub fn holds_work(&self) {
         self.app.state.borrow_mut().holds = true;
@@ -1119,7 +1125,9 @@ impl App {
         let chosen = rows.chosen_rows();
         window.set_chosen(chosen.len() as i32);
         let shown = rows.shown();
-        let count = if chosen.is_empty() || !is_last {
+        let count = if last_rows.row_count() == 0 && last_rows.shown().reading {
+            String::new()
+        } else if chosen.is_empty() || !is_last {
             words::items(last_rows.row_count() as u64)
         } else {
             let sizes = chosen.iter().map(|&row| shown.entry(row).size);
@@ -1175,7 +1183,8 @@ impl App {
             [] => {
                 let here = if trash { "trash-2" } else { "folder" };
                 let kind = if trash { "" } else { "Folder" };
-                let items = Some(shown.len().to_string());
+                let known = !(shown.reading && shown.len() == 0);
+                let items = known.then(|| shown.len().to_string());
                 let action = if trash { "Empty Trash" } else { "New folder" };
                 let name = window.get_name().to_string();
                 (here, name, kind.to_owned(), vec![("Items", items)], action)

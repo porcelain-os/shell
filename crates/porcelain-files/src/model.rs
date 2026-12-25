@@ -59,7 +59,11 @@ impl Rows {
             .expect("there is room for a thread");
         Self {
             place,
-            shown: RefCell::default(),
+            // Not empty: nobody knows yet what is in there.
+            shown: RefCell::new(Shown {
+                reading: true,
+                ..Default::default()
+            }),
             chosen: RefCell::default(),
             anchor: RefCell::default(),
             counts: RefCell::default(),

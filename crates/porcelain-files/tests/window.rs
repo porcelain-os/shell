@@ -106,7 +106,9 @@ fn going_around(desk: &Desk) {
     // A folder that isn't there anymore: the closest one.
     let gone = desk.folder("Around/Gone/Inside");
     screen.ui().invoke_opened(0, screen.row("Around") as i32);
+    screen.turn();
     screen.ui().invoke_opened(0, screen.row("Gone") as i32);
+    screen.turn();
     screen.ui().invoke_opened(0, 0);
     screen.turn();
     assert_eq!(screen.way().last().unwrap(), "Inside");
@@ -256,6 +258,7 @@ fn copy_and_paste(desk: &Desk) {
     screen.ctrl('a');
     screen.ctrl('c');
     screen.ui().invoke_stepped(0);
+    screen.turn();
     screen.ui().invoke_opened(0, screen.row("To") as i32);
     screen.turn();
     screen.ctrl('v');
@@ -291,6 +294,7 @@ fn names_taken(desk: &Desk) {
         screen.ctrl('a');
         screen.ctrl('c');
         screen.ui().invoke_stepped(0);
+        screen.turn();
         screen.ui().invoke_opened(0, screen.row("Old") as i32);
         screen.turn();
         screen.ctrl('v');
@@ -766,6 +770,7 @@ fn closing(desk: &Desk) {
     screen.ctrl('a');
     screen.ctrl('c');
     screen.ui().invoke_stepped(0);
+    screen.turn();
     screen.ui().invoke_opened(0, screen.row("Into") as i32);
     screen.turn();
     screen.ctrl('v');
