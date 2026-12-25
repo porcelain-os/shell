@@ -1,0 +1,38 @@
+//! What Files does with files, without a window: list a folder, copy, move, rename, trash, undo.
+//!
+//! The one rule here is that nobody loses a file:
+//!
+//! - Nothing is ever overwritten. A taken name gets a number, or the old one goes to the trash
+//!   first when the user chose to replace it. The system checks the name as it puts the file
+//!   there, so a file that appears at the last moment is safe too.
+//! - What is copied grows under a hidden name next to its place, and gets its name when it is
+//!   whole. If the copy stops or fails, that hidden piece is removed; if the power goes, it is
+//!   removed the next time ([`clean_up`]).
+//! - A move to another disk removes the original only after all of it is on the other disk and only
+//!   if nobody changed it meanwhile.
+//! - Undo never deletes: a copy that is undone goes to the trash.
+//!
+//! Everything here waits for the disk, so it never runs on the thread that draws the window.
+
+mod copy;
+mod fault;
+mod follow;
+mod job;
+mod list;
+mod name;
+mod parts;
+mod space;
+mod sys;
+mod trash;
+mod undo;
+mod work;
+
+pub use fault::Fault;
+pub use follow::{Follow, News, follow};
+pub use job::{Clash, Control, OnClash, OnProblem, Phase, Problem, Progress, Quiet, Report, Talk};
+pub use list::{By, Entry, Kind, Order, list, sort};
+pub use name::check as check_name;
+pub use parts::clean_up;
+pub use trash::{Trashed, delete_for_good, restore, trash, trashed};
+pub use undo::{Done, History, Step, undo};
+pub use work::{copy, move_to, new_folder, rename};

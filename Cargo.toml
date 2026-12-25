@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/porcelain-os/shell"
@@ -15,6 +15,8 @@ rust-version = "1.88"
 porcelain-theme = { path = "crates/porcelain-theme" }
 porcelain-ui = { path = "crates/porcelain-ui" }
 porcelain-kit = { path = "crates/porcelain-kit" }
+porcelain-files-engine = { path = "crates/porcelain-files-engine" }
+porcelain-disks = { path = "crates/porcelain-disks" }
 porcelain-kit-build = { path = "crates/porcelain-kit-build" }
 anyhow = "1"
 calloop = "0.14"
@@ -38,6 +40,9 @@ pangocairo = "0.22"
 # App icons in the dock: SVG without text or embedded images.
 resvg = { version = "0.45", default-features = false }
 rustix = { version = "1", features = ["time", "fs", "event", "param", "process", "termios"] }
+# Files reads pictures with it, and when they were taken.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+kamadak-exif = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The apps' windows. Used under its GPL-3.0-only option.
@@ -46,6 +51,8 @@ slint-build = "1.19"
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 # Icons and graphs in the design kit, without the graphics chip.
 tiny-skia = "0.12"
+# Files sorts é next to e.
+unicode-normalization = "0.1"
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-egl = "0.32"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
@@ -60,6 +67,12 @@ panic = "abort"
 
 # What draws the kit's glass, icons and windows is too slow for tests without this.
 [profile.dev.package.porcelain-kit]
+opt-level = 2
+[profile.dev.package.porcelain-files-engine]
+opt-level = 1
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+[profile.dev.package.image]
 opt-level = 2
 [profile.dev.package.tiny-skia]
 opt-level = 2

@@ -1,0 +1,787 @@
+//! The whole window, driven like a person does it. One test, as Slint lives on one thread.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use common::{Desk, Screen};
+use porcelain_disks::{State, Trouble, Volume};
+use porcelain_files::sticks::Keeper;
+use porcelain_files::ui;
+use porcelain_theme::{file, list, settings};
+use slint::platform::Key;
+use slint::{ComponentHandle as _, Model as _};
+
+/// The middle of a row in the list.
+fn in_list(row: usize) -> (f32, f32) {
+    (400., 44. + 1. + 32. + 4. + 32. * row as f32 + 16.)
+}
+
+/// The first row of the last column, when there are more than fit.
+fn in_last_column(screen: &Screen) -> (f32, f32) {
+    let line = 1.;
+    let end = settings::SIDEBAR_WIDTH as f32 + line + screen.ui().get_columns_width();
+    let row = file::TOOLBAR_HEIGHT + list::ROW_HEIGHT / 2.;
+    (end - file::COLUMN_WIDTH as f32 / 2., row as f32 + line)
+}
+
+fn there(path: impl AsRef<Path>) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+fn list(desk: &Desk, folder: &Path) -> Screen {
+    let mut screen = desk.open(folder);
+    screen.ui().invoke_viewed(1);
+    screen.turn();
+    screen
+}
+
+type Step = fn(&Desk);
+
+#[test]
+fn the_window() {
+    let desk = Desk::new();
+    // Only this one, to run them side by side.
+    let only = std::env::var("FILES_TEST_STEP").ok();
+    let steps: [(&str, Step); 13] = [
+        ("going around", going_around),
+        ("choosing", choosing),
+        ("columns", columns),
+        ("copy and paste", copy_and_paste),
+        ("a name that is taken", names_taken),
+        ("trash and undo", trash_and_undo),
+        ("the trash itself", the_trash),
+        ("new folder and rename", names),
+        ("dragging", dragging),
+        ("following", following),
+        ("preview", preview),
+        ("sticks", sticks),
+        ("closing while copying", closing),
+    ];
+    for (name, step) in steps {
+        if only.as_deref().is_some_and(|only| only != name) {
+            continue;
+        }
+        let start = std::time::Instant::now();
+        // No step finds what another one left.
+        desk.clean_home();
+        step(&desk);
+        println!("{name}: {:.0?}", start.elapsed());
+    }
+}
+
+fn going_around(desk: &Desk) {
+    desk.file("Around/Inner/Deep/a.txt", "a");
+    desk.file("Around/b.txt", "bb");
+    let mut screen = desk.open(&desk.home.join("Around"));
+    // It is there with the first picture.
+    assert_eq!(screen.names(), ["Inner", "b.txt"]);
+    assert_eq!(screen.way(), ["Home", "Around"]);
+    assert_eq!(screen.ui().get_name(), "Around");
+    assert_eq!(screen.ui().get_count(), "2 items");
+    assert!(screen.ui().get_room().ends_with(" free"));
+    screen.ui().invoke_opened(0, 0);
+    screen.turn();
+    assert_eq!(screen.way(), ["Home", "Around", "Inner"]);
+    assert!(screen.ui().get_can_back());
+    screen.hold(Key::Alt);
+    screen.key(Key::LeftArrow);
+    screen.let_go(Key::Alt);
+    // Coming back, the folder is where you are.
+    assert_eq!(screen.way(), ["Home", "Around"]);
+    assert_eq!(screen.chosen(), ["Inner"]);
+    assert!(screen.ui().get_can_forward());
+    screen.key(Key::Return);
+    assert_eq!(screen.way(), ["Home", "Around", "Inner"]);
+    screen.key(Key::Backspace);
+    assert_eq!(screen.chosen(), ["Inner"]);
+    screen.ui().invoke_stepped(0);
+    screen.turn();
+    assert_eq!(screen.way(), ["Home"]);
+    assert_eq!(screen.chosen(), ["Around"]);
+    // A folder that isn't there anymore: the closest one.
+    let gone = desk.folder("Around/Gone/Inside");
+    screen.ui().invoke_opened(0, screen.row("Around") as i32);
+    screen.turn();
+    screen.ui().invoke_opened(0, screen.row("Gone") as i32);
+    screen.turn();
+    screen.ui().invoke_opened(0, 0);
+    screen.turn();
+    assert_eq!(screen.way().last().unwrap(), "Inside");
+    assert_eq!(screen.ui().get_state_title(), "Empty");
+    fs::remove_dir_all(gone.parent().unwrap()).unwrap();
+    screen.until("it leaves", |screen| screen.way() == ["Home", "Around"]);
+    // A file opens the folder it is in.
+    let screen = desk.open(&desk.home.join("Around/b.txt"));
+    assert_eq!(screen.chosen(), ["b.txt"]);
+}
+
+fn choosing(desk: &Desk) {
+    for name in ["a", "b", "c", "d", "e", "f"] {
+        desk.file(&format!("Choose/{name}.txt"), "12345");
+    }
+    desk.file("Choose/.secret", "");
+    let mut screen = list(desk, &desk.home.join("Choose"));
+    screen.click(in_list(1));
+    assert_eq!(screen.chosen(), ["b.txt"]);
+    assert_eq!(screen.ui().get_count(), "1 of 6 chosen, 5 B");
+    screen.hold(Key::Shift);
+    screen.click(in_list(3));
+    screen.let_go(Key::Shift);
+    assert_eq!(screen.chosen(), ["b.txt", "c.txt", "d.txt"]);
+    screen.hold(Key::Control);
+    screen.click(in_list(2));
+    screen.click(in_list(5));
+    screen.let_go(Key::Control);
+    assert_eq!(screen.chosen(), ["b.txt", "d.txt", "f.txt"]);
+    assert_eq!(screen.ui().get_count(), "3 of 6 chosen, 15 B");
+    screen.key(Key::Escape);
+    assert!(screen.chosen().is_empty());
+    screen.ctrl('a');
+    assert_eq!(screen.chosen().len(), 6);
+    // Typing goes to a name, and the arrows go on from there.
+    screen.write("d.t");
+    assert_eq!(screen.chosen(), ["d.txt"]);
+    screen.key(Key::DownArrow);
+    assert_eq!(screen.chosen(), ["e.txt"]);
+    screen.ctrl('h');
+    screen.until("hidden files", |screen| screen.names().len() == 7);
+    assert_eq!(screen.chosen(), ["e.txt"]);
+    screen.ctrl('h');
+    screen.until("no hidden files", |screen| screen.names().len() == 6);
+    // By size, and back.
+    desk.file("Choose/a.txt", "a longer one");
+    screen.ui().invoke_sorted(2, true);
+    screen.until("the biggest first", |screen| screen.names()[0] == "a.txt");
+    screen.ui().invoke_sorted(0, false);
+    // The menu opens where the mouse is.
+    screen.right_click(in_list(4));
+    assert!(
+        screen
+            .ui()
+            .global::<porcelain_files::ui::Menus>()
+            .get_open()
+    );
+    screen.key(Key::Escape);
+    screen.wait(300);
+    // The keyboard is back.
+    screen.key(Key::UpArrow);
+    assert_eq!(screen.chosen(), ["d.txt"]);
+}
+
+fn columns(desk: &Desk) {
+    // Every view has the keyboard as soon as it is chosen.
+    desk.file("Flat/a.txt", "a");
+    let mut screen = desk.open(&desk.home.join("Flat"));
+    for view in [2, 0, 1, 2] {
+        screen.ui().invoke_viewed(view);
+        screen.wait(50);
+        assert_eq!(screen.chosen().len(), 0, "view {view}");
+        screen.key(Key::DownArrow);
+        assert_eq!(screen.chosen(), ["a.txt"], "view {view}");
+        let column = if view == 2 {
+            screen.ui().get_active()
+        } else {
+            0
+        };
+        screen.ui().invoke_nothing(column);
+    }
+    drop(screen);
+    fs::remove_dir_all(desk.home.join("Flat")).unwrap();
+    desk.file("Side/One/Two/x.txt", "x");
+    desk.file("Side/One/y.txt", "y");
+    desk.file("Side/z.txt", "z");
+    let mut screen = desk.open(&desk.home.join("Side"));
+    screen.ui().invoke_viewed(2);
+    screen.turn();
+    // From home on, with the way chosen.
+    let shown = screen.columns();
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[0].1, ["Side"]);
+    assert_eq!(shown[1].0, ["One", "z.txt"]);
+    screen.ui().invoke_clicked(1, 0, false, false);
+    screen.turn();
+    assert_eq!(screen.columns()[2].0, ["Two", "y.txt"]);
+    assert_eq!(screen.way(), ["Home", "Side", "One"]);
+    // With the keys.
+    screen.ui().invoke_hold();
+    screen.turn();
+    screen.key(Key::RightArrow);
+    assert_eq!(screen.ui().get_active(), 2);
+    screen.key(Key::DownArrow);
+    screen.key(Key::UpArrow);
+    assert_eq!(screen.columns()[3].0, ["x.txt"]);
+    assert_eq!(screen.way(), ["Home", "Side", "One", "Two"]);
+    // A file has nothing after it.
+    screen.ui().invoke_clicked(1, 1, false, false);
+    screen.turn();
+    assert_eq!(screen.columns().len(), 2);
+    screen.ui().invoke_clicked(1, 0, false, false);
+    screen.turn();
+    fs::remove_dir_all(desk.home.join("Side/One")).unwrap();
+    screen.until("its column goes", |screen| screen.columns().len() == 2);
+    screen.until("it goes itself", |screen| {
+        screen.columns()[1].0 == ["z.txt"]
+    });
+    // Out of a folder, it isn't chosen: it would be open.
+    screen.ui().invoke_stepped(0);
+    screen.wait(50);
+    assert_eq!(screen.columns(), [(vec!["Side".to_owned()], vec![])]);
+    // Going somewhere else chooses nothing there, and the keys start at the top.
+    let places = screen.ui().get_places();
+    let trash = places
+        .iter()
+        .position(|place| place.text == "Trash")
+        .unwrap();
+    screen.ui().invoke_went(trash as i32);
+    screen.wait(50);
+    screen.ui().invoke_went(0);
+    screen.wait(50);
+    assert_eq!(screen.columns()[0].1.len(), 0);
+    screen.key(Key::DownArrow);
+    assert_eq!(screen.columns()[0].1, ["Side"]);
+    assert_eq!(screen.columns()[1].0, ["z.txt"]);
+    screen.ui().invoke_viewed(0);
+    screen.turn();
+    assert_eq!(screen.way(), ["Home", "Side"]);
+}
+
+fn copy_and_paste(desk: &Desk) {
+    desk.file("From/a.txt", "a");
+    desk.file("From/Folder/b.txt", "b");
+    desk.folder("To");
+    let mut screen = list(desk, &desk.home.join("From"));
+    screen.ctrl('a');
+    screen.ctrl('c');
+    screen.ui().invoke_stepped(0);
+    screen.turn();
+    screen.ui().invoke_opened(0, screen.row("To") as i32);
+    screen.turn();
+    screen.ctrl('v');
+    // What came is chosen.
+    screen.until("the copies", |screen| {
+        screen.chosen() == ["Folder", "a.txt"]
+    });
+    assert!(there(desk.home.join("From/a.txt")));
+    assert_eq!(fs::read(desk.home.join("To/Folder/b.txt")).unwrap(), b"b");
+    // Once more, moved into the folder in there.
+    screen.ui().invoke_clicked(0, 1, false, false);
+    screen.ctrl('x');
+    screen.ui().invoke_opened(0, 0);
+    screen.turn();
+    screen.ctrl('v');
+    screen.until("it moved", |screen| screen.chosen() == ["a.txt"]);
+    assert!(!there(desk.home.join("To/a.txt")));
+    screen.ctrl('z');
+    screen.until("it went back", |_| there(desk.home.join("To/a.txt")));
+    screen.until("not here", |screen| screen.names() == ["b.txt"]);
+    screen.ctrl('y');
+    screen.until("again", |screen| screen.names() == ["a.txt", "b.txt"]);
+}
+
+fn names_taken(desk: &Desk) {
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        desk.file(&format!("New/{name}"), "new");
+        desk.file(&format!("Old/{name}"), "old");
+    }
+    let read = |path: &str| fs::read_to_string(desk.home.join(path)).unwrap_or_default();
+    let mut screen = list(desk, &desk.home.join("New"));
+    let paste = |screen: &mut Screen| {
+        screen.ctrl('a');
+        screen.ctrl('c');
+        screen.ui().invoke_stepped(0);
+        screen.turn();
+        screen.ui().invoke_opened(0, screen.row("Old") as i32);
+        screen.turn();
+        screen.ctrl('v');
+    };
+    paste(&mut screen);
+    screen.answer("“a.txt” is already there", "Skip");
+    // From the second one on, the answer is for all.
+    screen.answer("“b.txt” is already there", "Keep both, all");
+    screen.until("both", |screen| screen.names().len() == 5);
+    assert_eq!(read("Old/a.txt"), "old");
+    assert_eq!(read("Old/c.txt"), "old");
+    screen.ctrl('z');
+    screen.until("undone", |screen| screen.names().len() == 3);
+    screen.ctrl('v');
+    screen.answer("“a.txt” is already there", "Replace");
+    screen.until("the next question", |screen| {
+        screen.question().is_some_and(|q| q.0.contains("b.txt"))
+    });
+    assert_eq!(read("Old/a.txt"), "new");
+    // Escape stops, and nothing more happens.
+    screen.key(Key::Escape);
+    screen.until("closed", |screen| screen.question().is_none());
+    screen.wait(100);
+    assert_eq!(read("Old/b.txt"), "old");
+    assert_eq!(screen.question(), None);
+    // What was replaced comes back.
+    screen.ctrl('z');
+    screen.until("the old one", |_| read("Old/a.txt") == "old");
+}
+
+fn trash_and_undo(desk: &Desk) {
+    desk.file("Bin/a.txt", "a");
+    desk.file("Bin/b.txt", "b");
+    let mut screen = list(desk, &desk.home.join("Bin"));
+    screen.click(in_list(0));
+    screen.key(Key::Delete);
+    screen.until("gone", |screen| screen.names() == ["b.txt"]);
+    let toasts = |screen: &Screen| {
+        let toasts = screen.ui().global::<porcelain_files::ui::Toasts>();
+        (toasts.get_text().to_string(), toasts.get_ticket())
+    };
+    screen.until("the message", |screen| {
+        toasts(screen).0 == "“a.txt” is in the Trash"
+    });
+    let ticket = toasts(&screen).1;
+    screen
+        .ui()
+        .global::<porcelain_files::ui::Toasts>()
+        .invoke_acted(ticket);
+    screen.until("back", |screen| screen.names() == ["a.txt", "b.txt"]);
+    // The same message doesn't undo something else.
+    screen
+        .ui()
+        .global::<porcelain_files::ui::Toasts>()
+        .invoke_acted(ticket);
+    screen.wait(50);
+    assert_eq!(screen.names(), ["a.txt", "b.txt"]);
+}
+
+fn the_trash(desk: &Desk) {
+    // Copies that were undone are in there, too.
+    let _ = fs::remove_dir_all(desk.home.join(".local/share/Trash"));
+    desk.file("Away/a.txt", "a");
+    desk.file("Away/b.txt", "b");
+    desk.file("Away/c.txt", "c");
+    let mut screen = list(desk, &desk.home.join("Away"));
+    screen.ctrl('a');
+    screen.key(Key::Delete);
+    screen.until("gone", |screen| screen.names().is_empty());
+    let trash = screen.ui().get_places();
+    let at = trash
+        .iter()
+        .position(|place| place.text == "Trash")
+        .unwrap();
+    screen.ui().invoke_went(at as i32);
+    screen.turn();
+    assert_eq!(screen.way(), ["Trash"]);
+    assert_eq!(screen.ui().get_place(), at as i32);
+    screen.until("all there", |screen| {
+        screen.names() == ["a.txt", "b.txt", "c.txt"]
+    });
+    screen.ui().invoke_clicked(0, 1, false, false);
+    screen.key(Key::Delete);
+    screen.answer("Delete “b.txt” for good?", "Cancel");
+    screen.wait(50);
+    assert_eq!(screen.names().len(), 3);
+    screen.key(Key::Delete);
+    screen.answer("Delete “b.txt” for good?", "Delete");
+    screen.until("two left", |screen| screen.names() == ["a.txt", "c.txt"]);
+    // Put back, over the menu.
+    screen.right_click(in_list(0));
+    screen.key(Key::DownArrow);
+    screen.key(Key::Return);
+    screen.until("one left", |screen| screen.names() == ["c.txt"]);
+    assert!(there(desk.home.join("Away/a.txt")));
+    assert!(!there(desk.home.join("Away/b.txt")));
+}
+
+fn names(desk: &Desk) {
+    desk.file("Names/a.txt", "a");
+    desk.file("Names/b.txt", "b");
+    let mut screen = list(desk, &desk.home.join("Names"));
+    screen.hold(Key::Control);
+    screen.hold(Key::Shift);
+    screen.write("N");
+    screen.let_go(Key::Shift);
+    screen.let_go(Key::Control);
+    screen.answer_with("New folder", "Create", Some("a/b"));
+    // It asks again and says why.
+    screen.until("the reason", |screen| {
+        screen.question().is_some_and(|q| !q.1.is_empty())
+    });
+    screen.answer_with("New folder", "Create", Some("Mine"));
+    screen.until("it's chosen", |screen| screen.chosen() == ["Mine"]);
+    screen.ui().invoke_clicked(0, 1, false, false);
+    screen.key(Key::F2);
+    screen.answer_with("Rename", "Rename", Some("z.txt"));
+    screen.until("renamed", |screen| screen.chosen() == ["z.txt"]);
+    assert_eq!(screen.names(), ["Mine", "b.txt", "z.txt"]);
+    screen.ctrl('z');
+    screen.until("undone", |screen| {
+        screen.names() == ["Mine", "a.txt", "b.txt"]
+    });
+    // Over the menu, with everything typed.
+    screen.right_click(in_list(1));
+    for _ in 0..4 {
+        screen.key(Key::DownArrow);
+    }
+    screen.key(Key::Return);
+    screen.until("the question", |screen| screen.question().is_some());
+    screen.wait(300);
+    screen.ctrl('a');
+    screen.write("typed.txt");
+    screen.key(Key::Return);
+    screen.until("renamed", |screen| screen.chosen() == ["typed.txt"]);
+    screen.key(Key::UpArrow);
+    assert_eq!(screen.chosen(), ["b.txt"]);
+}
+
+fn dragging(desk: &Desk) {
+    desk.file("Drag/a.txt", "a");
+    desk.file("Drag/b.txt", "b");
+    desk.folder("Drag/Into");
+    let mut screen = list(desk, &desk.home.join("Drag"));
+    assert_eq!(screen.names(), ["Into", "a.txt", "b.txt"]);
+    screen.drag(in_list(1), in_list(0));
+    screen.until("it moved", |screen| screen.names() == ["Into", "b.txt"]);
+    assert!(there(desk.home.join("Drag/Into/a.txt")));
+    // Onto a file isn't into anything: nothing happens.
+    screen.drag(in_list(0), in_list(1));
+    screen.wait(100);
+    assert_eq!(screen.names(), ["Into", "b.txt"]);
+}
+
+fn preview(desk: &Desk) {
+    // On from the start, also for who has an older file, and off stays off.
+    let empty = desk.folder("Empty");
+    let likes = desk.home.join(".local/state/porcelain/files.json");
+    assert!(!there(&likes));
+    assert!(desk.open(&empty).ui().get_preview());
+    desk.file(".local/state/porcelain/files.json", r#"{"view":1}"#);
+    let mut screen = desk.open(&empty);
+    assert_eq!(screen.ui().get_view(), 1);
+    assert!(screen.ui().get_preview());
+    screen.ui().invoke_preview_changed(false);
+    screen.turn();
+    drop(screen);
+    let screen = desk.open(&empty);
+    assert!(!screen.ui().get_preview());
+    screen.ui().invoke_viewed(0);
+    drop(screen);
+    desk.photo("Look/a.jpg", (640, 480));
+    desk.file("Look/b.jpg", "this is no picture");
+    desk.file("Look/c.txt", "12345");
+    desk.file("Look/Folder/In/d.txt", "1234567");
+    desk.file("Look/Folder/e.txt", "123");
+    let mut screen = desk.open(&desk.home.join("Look"));
+    // The icon becomes the picture; the broken one keeps its icon.
+    screen.until("the picture", |screen| {
+        let files = screen.ui().get_files();
+        files.row_data(1).unwrap().has_picture
+    });
+    screen.wait(50);
+    assert!(!screen.ui().get_files().row_data(2).unwrap().has_picture);
+    screen.ui().invoke_preview_changed(true);
+    screen.turn();
+    let known = |screen: &Screen| {
+        let ui = screen.ui();
+        let facts = ui.get_known();
+        let facts = facts.iter().map(|fact| match fact.waits {
+            true => format!("{} ...", fact.name),
+            false => format!("{} {}", fact.name, fact.value),
+        });
+        (ui.get_known_name().to_string(), facts.collect::<Vec<_>>())
+    };
+    assert_eq!(known(&screen), ("Look".into(), vec!["Items 4".to_owned()]));
+    screen.ui().invoke_clicked(0, 1, false, false);
+    screen.until("all about it", |screen| {
+        known(screen).1.iter().all(|fact| !fact.ends_with("..."))
+    });
+    let (name, facts) = known(&screen);
+    assert_eq!(name, "a.jpg");
+    assert_eq!(facts[1..3], ["Taken 18 Dec 2026", "Pixels 480 × 640"]);
+    assert!(screen.ui().get_known_picture().size().height > 0);
+    screen.ui().invoke_clicked(0, 2, false, false);
+    // Not what was there before.
+    assert_eq!(screen.ui().get_known_picture().size().height, 0);
+    screen.until("nothing to know", |screen| known(screen).1.len() == 2);
+    screen.ui().invoke_clicked(0, 0, false, false);
+    screen.until("its size", |screen| known(screen).1[1] == "Size 10 B");
+    assert_eq!(known(&screen).1[0], "Items 2");
+    screen.ui().invoke_clicked(0, 3, true, false);
+    screen.until("both", |screen| {
+        let known = known(screen);
+        known.0 == "2 chosen" && known.1 == ["Size 15 B"]
+    });
+    // Beside it there is still room for the columns.
+    screen.ui().invoke_viewed(2);
+    screen.wait(50);
+    assert!(screen.ui().get_columns_width() > 380.);
+    screen.ui().invoke_preview_changed(false);
+    screen.wait(50);
+    assert!(screen.ui().get_columns_width() > 700.);
+    // The column you are in moves into view when the preview takes its room.
+    let mut screen = desk.open(&desk.home.join("Look/Folder/In"));
+    assert_eq!(screen.columns().len(), 4);
+    screen.ui().invoke_preview_changed(true);
+    screen.wait(400);
+    screen.click(in_last_column(&screen));
+    assert_eq!(screen.columns()[3].1, ["d.txt"]);
+    screen.ui().invoke_preview_changed(false);
+    screen.ui().invoke_viewed(0);
+}
+
+fn following(desk: &Desk) {
+    desk.file("Live/a.txt", "a");
+    desk.file("Live/c.txt", "c");
+    let mut screen = list(desk, &desk.home.join("Live"));
+    screen.click(in_list(1));
+    assert_eq!(screen.chosen(), ["c.txt"]);
+    desk.file("Live/b.txt", "b");
+    screen.until("the new one", |screen| screen.names().len() == 3);
+    // Still the same one, further down, also for the keys.
+    assert_eq!(screen.chosen(), ["c.txt"]);
+    assert_eq!(screen.ui().get_current(), 2);
+    fs::remove_file(desk.home.join("Live/c.txt")).unwrap();
+    screen.until("it's gone", |screen| screen.names().len() == 2);
+    assert!(screen.chosen().is_empty());
+    assert_eq!(screen.ui().get_count(), "2 items");
+    // Then it rests.
+    screen.wait(700);
+    let drawn = (0..100)
+        .filter(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            screen.turn()
+        })
+        .count();
+    assert_eq!(drawn, 0, "something still moves");
+}
+
+/// Opens and ejects only when the test says how it ends.
+struct Slow {
+    mounts: Mutex<Receiver<Result<PathBuf, Trouble>>>,
+    ejects: Mutex<Receiver<Result<(), Trouble>>>,
+}
+
+impl Keeper for Slow {
+    fn mount(&self, _: &Volume) -> Result<PathBuf, Trouble> {
+        self.mounts.lock().unwrap().recv().unwrap()
+    }
+
+    fn eject(&self, _: &Volume) -> Result<(), Trouble> {
+        self.ejects.lock().unwrap().recv().unwrap()
+    }
+}
+
+type Says<T> = Sender<Result<T, Trouble>>;
+
+fn slow() -> (Arc<Slow>, Says<PathBuf>, Says<()>) {
+    let ((mounted, mounts), (ejected, ejects)) = (channel(), channel());
+    let (mounts, ejects) = (Mutex::new(mounts), Mutex::new(ejects));
+    (Arc::new(Slow { mounts, ejects }), mounted, ejected)
+}
+
+fn stick(drive: &str, part: &str, label: &str, state: State) -> Volume {
+    Volume {
+        object: format!("/{drive}/{part}").into(),
+        drive: format!("/{drive}").into(),
+        label: label.into(),
+        size: 31_000_000_000,
+        state,
+        ..Volume::default()
+    }
+}
+
+fn sticks(desk: &Desk) {
+    // The disks on the left, after the heading and the computer's own.
+    let rows = |screen: &Screen| -> Vec<ui::Choice> {
+        let rows = screen.ui().get_places();
+        let rows = rows
+            .iter()
+            .skip_while(|row| row.text != "Porcelain")
+            .skip(1);
+        rows.collect()
+    };
+    let names = |screen: &Screen| -> Vec<String> {
+        let rows = rows(screen).into_iter();
+        rows.map(|row| row.text.into()).collect()
+    };
+    let row = |screen: &Screen, name: &str| {
+        let rows = screen.ui().get_places();
+        let at = rows.iter().position(|row| row.text == name);
+        at.unwrap_or_else(|| panic!("no “{name}”")) as i32
+    };
+    let waits = |screen: &Screen, name: &str| {
+        let row = rows(screen).into_iter().find(|row| row.text == name);
+        row.is_some_and(|row| row.waits)
+    };
+    let toast = |screen: &Screen| -> Option<String> {
+        let toasts = screen.ui().global::<ui::Toasts>();
+        toasts.get_open().then(|| toasts.get_text().into())
+    };
+    desk.file("in/HOLIDAY/trip/a.txt", "a");
+    desk.file("in/HOLIDAY1/b.txt", "b");
+    desk.file("here/c.txt", "c");
+    let at = |name: &str| desk.home.join("in").join(name);
+    let open = |name: &str| State::Open(at(name));
+    let (keeper, mounted, ejected) = slow();
+    let mut screen = list(desk, &desk.home.join("here"));
+    let all = vec![
+        stick("one", "1", "HOLIDAY", open("HOLIDAY")),
+        stick("one", "2", "LINUX", State::Closed),
+        stick("two", "1", "HOLIDAY", open("HOLIDAY1")),
+        stick("three", "1", "SECRET", State::Locked),
+        stick("four", "1", "", State::Unknown),
+    ];
+    screen.files.sticks_are(keeper.clone(), all.clone());
+    let there = ["HOLIDAY", "LINUX", "HOLIDAY1", "SECRET", "31 GB disk"];
+    assert_eq!(names(&screen), there);
+    // Each can be ejected, and the computer's own disk can't.
+    assert!(rows(&screen).iter().all(|row| row.action == "eject"));
+    let own = row(&screen, "Porcelain") as usize;
+    let own = screen.ui().get_places().row_data(own).unwrap();
+    assert_eq!(own.action, "");
+
+    // Those that can't be opened say why, and you stay where you are.
+    let here = screen.ui().get_place();
+    let click = |screen: &mut Screen, name: &str| {
+        let at = row(screen, name);
+        screen.ui().set_place(at);
+        screen.ui().invoke_went(at);
+        screen.turn();
+    };
+    click(&mut screen, "SECRET");
+    screen.answer("“SECRET” is locked with a password", "OK");
+    click(&mut screen, "31 GB disk");
+    screen.answer("“31 GB disk” can't be opened", "OK");
+    assert_eq!(screen.ui().get_place(), here);
+    assert_eq!(screen.names(), ["c.txt"]);
+    for (trouble, says) in [
+        (Trouble::Damaged, "It's damaged and needs a repair."),
+        (
+            Trouble::Unknown,
+            "It's empty, or its format isn't known here.",
+        ),
+    ] {
+        click(&mut screen, "LINUX");
+        assert!(waits(&screen, "LINUX"));
+        // Once is enough.
+        click(&mut screen, "LINUX");
+        mounted.send(Err(trouble)).unwrap();
+        screen.until("why it doesn't open", |screen| screen.question().is_some());
+        assert_eq!(screen.question().unwrap().1, says);
+        screen.answer("“LINUX” can't be opened", "OK");
+        assert!(!waits(&screen, "LINUX"));
+    }
+    // One that was taken out meanwhile needs no words.
+    click(&mut screen, "LINUX");
+    mounted.send(Err(Trouble::Gone)).unwrap();
+    screen.until("it's done", |screen| !waits(screen, "LINUX"));
+    assert!(screen.question().is_none());
+
+    // One that opens when it is clicked.
+    desk.file("in/LINUX/l.txt", "l");
+    click(&mut screen, "LINUX");
+    mounted.send(Ok(at("LINUX"))).unwrap();
+    screen.until("it's open", |screen| screen.names() == ["l.txt"]);
+    let mut all = all;
+    all[1].state = open("LINUX");
+    screen.files.sticks_are(keeper.clone(), all.clone());
+    assert_eq!(screen.way(), ["LINUX"]);
+
+    // In use: it stays, with who uses it.
+    click(&mut screen, "HOLIDAY");
+    screen.until("the stick", |screen| screen.names() == ["trip"]);
+    let eject = |screen: &mut Screen, name: &str| {
+        screen.ui().invoke_ejected(row(screen, name));
+        screen.turn();
+    };
+    eject(&mut screen, "HOLIDAY");
+    // Nothing of it is open here while it's let go, and all of the stick waits.
+    assert_eq!(screen.way(), ["Home"]);
+    assert!(waits(&screen, "HOLIDAY") && waits(&screen, "LINUX"));
+    assert!(!waits(&screen, "HOLIDAY1"));
+    assert_eq!(toast(&screen), None, "it isn't safe yet");
+    // Once is enough here, too, and nobody goes there now.
+    eject(&mut screen, "LINUX");
+    click(&mut screen, "HOLIDAY");
+    assert_eq!(screen.way(), ["Home"]);
+    let user = Trouble::InUse(vec!["vlc".into()]);
+    ejected.send(Err(user)).unwrap();
+    screen.until("why it stays", |screen| screen.question().is_some());
+    assert_eq!(screen.question().unwrap().1, "vlc is using it.");
+    screen.answer("Don't take out “HOLIDAY” and “LINUX” yet", "OK");
+    assert_eq!(toast(&screen), None);
+    assert_eq!(names(&screen), there);
+
+    // Then it works. Nothing leads back to it.
+    eject(&mut screen, "HOLIDAY");
+    ejected.send(Ok(())).unwrap();
+    screen.until("it's safe", |screen| toast(screen).is_some());
+    assert_eq!(
+        toast(&screen).unwrap(),
+        "You can take out “HOLIDAY” and “LINUX”"
+    );
+    all.drain(..2);
+    screen.files.sticks_are(keeper.clone(), all.clone());
+    assert_eq!(names(&screen), &there[2..]);
+    while screen.ui().get_can_back() {
+        screen.ui().invoke_act("back".into());
+        screen.wait(50);
+        assert!(!["HOLIDAY", "LINUX"].contains(&screen.way()[0].as_str()));
+    }
+
+    // Not while something is copied to it.
+    drop(screen);
+    let mut screen = list(desk, &desk.home.join("here"));
+    screen.files.sticks_are(keeper.clone(), all.clone());
+    screen.files.holds_work();
+    screen.until("the file", |screen| screen.names() == ["c.txt"]);
+    screen.ui().invoke_everything(0);
+    screen.ui().invoke_act("copy".into());
+    click(&mut screen, "HOLIDAY1");
+    screen.until("the stick", |screen| screen.names() == ["b.txt"]);
+    screen.ui().invoke_act("paste".into());
+    screen.until("it copies", |screen| {
+        screen.ui().get_works().row_count() == 1
+    });
+    eject(&mut screen, "HOLIDAY1");
+    screen.until("why it stays", |screen| screen.question().is_some());
+    assert_eq!(screen.question().unwrap().1, "Files is still busy with it.");
+    screen.answer("Don't take out “HOLIDAY1” yet", "OK");
+    assert!(!waits(&screen, "HOLIDAY1"));
+    screen.ui().invoke_stopped(0);
+    screen.until("it stopped", |screen| {
+        screen.ui().get_works().row_count() == 0
+    });
+
+    // Pulled out while it is shown: you are home, and it is gone from the left.
+    all.remove(0);
+    fs::remove_dir_all(at("HOLIDAY1")).unwrap();
+    screen.files.sticks_are(keeper, all);
+    screen.until("somewhere else", |screen| screen.way()[0] == "Home");
+    assert_eq!(names(&screen), &there[3..]);
+}
+
+fn closing(desk: &Desk) {
+    for i in 0..300 {
+        desk.file(&format!("Big/{i}.bin"), vec![1; 1_000_000]);
+    }
+    desk.folder("Into");
+    let mut screen = list(desk, &desk.home.join("Big"));
+    screen.ctrl('a');
+    screen.ctrl('c');
+    screen.ui().invoke_stepped(0);
+    screen.turn();
+    screen.ui().invoke_opened(0, screen.row("Into") as i32);
+    screen.turn();
+    screen.ctrl('v');
+    let window = screen.ui().window();
+    window.dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    assert!(screen.ui().window().is_visible());
+    screen.answer("Stop and close?", "Stop");
+    screen.until("it closes", |screen| !screen.ui().window().is_visible());
+    // Whole files or none, and all of the old ones.
+    for file in fs::read_dir(desk.home.join("Into")).unwrap() {
+        assert_eq!(file.unwrap().metadata().unwrap().len(), 1_000_000);
+    }
+    assert_eq!(fs::read_dir(desk.home.join("Big")).unwrap().count(), 300);
+}

@@ -25,7 +25,10 @@ env:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    container: quay.io/fedora/fedora:45
+    container:
+      image: quay.io/fedora/fedora:45
+      # The memory is the other disk in the tests of Files. Without this it has 64 MB.
+      options: --shm-size=1g
     steps:
       - name: Install tools
         run: dnf5 -y install --setopt=install_weak_deps=False $BOOTSTRAP_DEPS rustfmt
@@ -87,6 +90,12 @@ jobs:
           cargo build --locked -p porcelain-settings
           porcelain/test-settings.sh target/debug/porcelain-settings
 
+      - name: Open Files in niri
+        run: |
+          dnf5 -y install --setopt=install_weak_deps=False wtype
+          cargo build --locked -p porcelain-files
+          porcelain/test-files.sh target/debug/porcelain-files
+
       - name: Turn the screen off and sleep in niri
         run: |
           dnf5 -y install --setopt=install_weak_deps=False wayland-utils \
@@ -103,6 +112,65 @@ jobs:
         run: |
           dnf5 -y install tzdata
           cargo test --locked -p porcelain-settings --test night_light -- --ignored
+
+  # Files' engine on real disks: every kind, full ones, and one that is pulled out in the middle.
+  files:
+    name: Files on real disks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - name: Install the kinds of disks
+        run: |
+          options=(-o Acquire::Retries=5 -o Acquire::http::Timeout=20)
+          sudo apt-get "${options[@]}" update -qq
+          packages=(btrfs-progs dmsetup dosfstools exfatprogs ntfs-3g xfsprogs)
+          # Some of Ubuntu's kernels have a part of the disks in a package of its own.
+          extra="linux-modules-extra-$(uname -r)"
+          if apt-cache madison "$extra" | grep -q .; then packages+=("$extra"); fi
+          sudo apt-get "${options[@]}" install -y -qq --no-install-recommends "${packages[@]}"
+          # What the kernel really can is tried by the test itself, which leaves no kind out.
+          for module in xfs btrfs exfat ntfs3 vfat dm-mod; do
+            sudo modprobe "$module" || echo "::warning::$(uname -r) has no $module"
+          done
+
+      - name: Try it on every kind
+        run: |
+          sudo env PATH="$PATH" HOME="$HOME" FILES_TEST_USER="$USER" CARGO_ARGS=--locked \
+            crates/porcelain-files-engine/tests/disks.sh
+
+      - name: 100,000 files in no time
+        run: |
+          sudo chown -R "$USER" target
+          cargo run --release --locked -p porcelain-files-engine --example measure -- check /dev/shm
+
+  # Pretended USB sticks in the real kernel, with the real UDisks2. A job of its own, as pulling one
+  # out can crash the kernel.
+  sticks:
+    name: USB sticks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - name: Install UDisks2 and the kinds of disks
+        run: |
+          options=(-o Acquire::Retries=5 -o Acquire::http::Timeout=20)
+          sudo apt-get "${options[@]}" update -qq
+          packages=(dosfstools eject fdisk libdbus-1-dev ntfs-3g pkg-config udisks2)
+          extra="linux-modules-extra-$(uname -r)"
+          if apt-cache madison "$extra" | grep -q .; then packages+=("$extra"); fi
+          sudo apt-get "${options[@]}" install -y -qq --no-install-recommends "${packages[@]}"
+
+      - name: Plug them in and pull them out
+        run: |
+          cargo build --locked -p porcelain-disks --example sticks
+          sudo THROWAWAY=1 porcelain/test-sticks.sh target/debug/examples/sticks
 
   rpm:
     strategy:
@@ -252,7 +320,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, rpm, commands]
+    needs: [test, files, sticks, rpm, commands]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
