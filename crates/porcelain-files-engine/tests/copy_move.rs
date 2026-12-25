@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use common::*;
 use porcelain_files_engine::{
@@ -572,8 +572,13 @@ fn work_to_be_killed() {
 fn killed_at_any_moment() {
     use std::io::{BufRead as _, BufReader};
     let mut killed = 0;
-    let rounds = std::env::var("FILES_TEST_KILLS").map_or(60u64, |n| n.parse().unwrap());
-    for round in 0..rounds {
+    let rounds = std::env::var("FILES_TEST_KILLS").map_or(60u32, |n| n.parse().unwrap());
+    // How long it takes here when nobody stops it. The first two are only for that.
+    let mut whole = [Duration::ZERO; 2];
+    for (round, measures) in (0..2)
+        .map(|n| (n, true))
+        .chain((0..rounds).map(|n| (n, false)))
+    {
         let moves = round % 2 == 0;
         let here = Temp::here();
         let there = Temp::other_disk();
@@ -596,9 +601,17 @@ fn killed_at_any_moment() {
         let mut child = child.spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         while !lines.next().unwrap().unwrap().contains("ready") {}
-        thread::sleep(Duration::from_micros(
-            round * round * 90_000 / (rounds * rounds),
-        ));
+        let whole = &mut whole[usize::from(moves)];
+        if measures {
+            let start = Instant::now();
+            assert!(child.wait().unwrap().success());
+            *whole = start.elapsed();
+            clean_up();
+            continue;
+        }
+        // More of them early on, and the last ones when it may be done.
+        let far = f64::from(round) / f64::from(rounds);
+        thread::sleep(whole.mul_f64(far * far * 1.2));
         killed += u32::from(child.try_wait().unwrap().is_none());
         child.kill().unwrap();
         child.wait().unwrap();
@@ -621,10 +634,7 @@ fn killed_at_any_moment() {
             );
         }
     }
-    assert!(
-        killed > rounds as u32 / 3,
-        "only {killed} were killed in time"
-    );
+    assert!(killed > rounds / 3, "only {killed} were killed in time");
 }
 
 #[test]
