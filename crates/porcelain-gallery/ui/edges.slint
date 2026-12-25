@@ -300,3 +300,17 @@ export component Folders inherits PorcelainWindow {
         }
     }
 }
+
+// Fields with a text that is too long: one of a given width, and one that shares a row.
+export component Typed inherits PorcelainWindow {
+    in property <string> text;
+    in property <bool> clears;
+    in property <string> note;
+    out property <length> shared: beside.width;
+    Field { x: 20px; y: 20px; width: 200px; text: root.text; clears: root.clears; note: root.note; }
+    HorizontalLayout {
+        x: 20px; y: 140px; width: 440px; height: 36px; spacing: 12px;
+        beside := Field { text: root.text; }
+        Field { }
+    }
+}

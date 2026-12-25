@@ -1056,6 +1056,49 @@ mod tests {
         assert_eq!(both(), ("ceh".into(), "d".into()));
     }
 
+    /// A text that is longer than its field stays inside it, and doesn't make the field wider.
+    #[test]
+    fn a_long_text_stays_in_its_field() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: Rc::default(),
+        }))
+        .expect("no other platform yet");
+        let typed = crate::Typed::new().unwrap();
+        porcelain_kit::connect!(&typed);
+        typed.show().unwrap();
+        window.set_size(PhysicalSize::new(480, 200));
+        let draw = |text: &str| {
+            typed.set_text(text.into());
+            slint::platform::update_timers_and_animations();
+            let mut pixels = vec![PremultipliedRgbaColor::default(); 480 * 200];
+            window.request_redraw();
+            window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 480);
+            });
+            pixels
+                .iter()
+                .map(|p| (p.red, p.green, p.blue))
+                .collect::<Vec<_>>()
+        };
+        let long = "a name that is far too long for a field of this width ".repeat(4);
+        for (clears, note) in [(false, ""), (true, ""), (false, "GB")] {
+            typed.set_clears(clears);
+            typed.set_note(note.into());
+            let (short, shared) = (draw("a"), typed.get_shared());
+            let full = draw(&long);
+            let differ = |from: usize, to: usize| {
+                (0..130 * 480)
+                    .filter(|i| (from..to).contains(&(i % 480)) && short[*i] != full[*i])
+                    .count()
+            };
+            assert!(differ(20, 220) > 0, "the text is there");
+            assert_eq!(differ(222, 480), 0, "nothing beside the field");
+            assert_eq!(typed.get_shared(), shared, "the field is as wide as before");
+        }
+    }
+
     /// Rows of a card: keys, clicks, and rows that come and go.
     #[test]
     fn one_of_a_few_rows() {
