@@ -338,6 +338,29 @@ is one now, `right_click` whether one can do both right clicks (niri's `Touchpad
 an older niri doesn't), `touchpad_buttons` whether one has real buttons, and `sleep` whether the
 computer can. `porcelain_settings::layouts` lists the keyboard layouts with their names.
 
+## The password window
+
+It asks for the password when a program needs an administrator. `crates/porcelain-password` has two
+programs:
+
+- `porcelain-password` is the session's polkit agent, a small user service. It waits for polkit's
+  questions, asks one after the other, and never sees a password.
+- `porcelain-password-window` exists only while a question is open. It gives the password to
+  polkit's own helper and to nobody else. The letters stay in a piece of memory that never goes to
+  the disk and is wiped; Slint gets the dots, or the text while the eye is on.
+
+Neither can be read by the person's other programs, and neither leaves a core dump. A question ends
+when it's answered or cancelled, or when the program that asked is gone.
+
+What Porcelain itself asks for has our own words (`src/words.rs`). Everything else has polkit's, and
+under them the program that asks. Its name counts only if it comes from `/usr`; others show their
+path.
+
+The listener is setgid `porcelain-password`, a group nobody is in, and the window inherits it. A
+program can't give itself that group, so the window knows the listener by it, and a compositor can
+know the window. That's why the user service must not have `NoNewPrivileges`, or a sandbox setting
+that turns it on. A window that anyone else starts has no group and ends at once.
+
 ## The Terminal commands
 
 `crates/porcelain-commands` is one small program, `/usr/libexec/porcelain-commands`, installed
@@ -407,6 +430,10 @@ settings file says after each.
 `porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off and the
 computer "sleep", with stand-ins for logind and UPower (see the script for what it needs). CI runs
 all four.
+
+`porcelain/test-password.sh target/release` answers, cancels and attacks the password window with a
+real polkit and a made-up person. It changes the system it runs on, so it needs a container with
+systemd that is thrown away.
 
 ## Releases
 

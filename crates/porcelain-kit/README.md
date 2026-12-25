@@ -61,7 +61,7 @@ names, like "exFAT"; what everyone uses has plain words, like "Wait before repea
 | One of a few / of many | `Segments`, `Radio`, or `Picture` / `Dropdown` |
 | Several from a list | `Check`; to narrow down: `Chip` |
 | A number | `Stepper`; an amount: `Slider` |
-| Words | `Field`; longer `Area`; with help `Suggest`; labels `TagsField`; find and replace `Finder` |
+| Words | `Field`; longer `Area`; with help `Suggest`; labels `TagsField`; find and replace `Finder`; a password that must not stay in memory `SealedField` |
 | A day, a time | `DateField` or `Calendar`, `TimeField` |
 | Rows | `ListRow` in a `Card`, with a `Line` between; a sidebar: `Picks`, with an `action` for a button at a row's end; to put in order: `Sortable`, with `removes` to take them out |
 | One of a few rows, with buttons for it under them | `CardPicks` |

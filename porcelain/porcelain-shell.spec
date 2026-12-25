@@ -42,7 +42,7 @@ BuildRequires:  pkgconfig(wayland-egl)
 BuildRequires:  pkgconfig(xkbcommon)
 # The tests draw text in the interface font.
 BuildRequires:  redhat-display-fonts
-# %%{_unitdir} and %%{_tmpfilesdir}
+# %%{_unitdir}, %%{_userunitdir}, %%{_sysusersdir} and %%{_tmpfilesdir}
 BuildRequires:  systemd-rpm-macros
 
 # The interface font from the design deck.
@@ -73,6 +73,8 @@ Requires:       glib2
 Requires:       NetworkManager
 Requires:       nftables
 Requires:       sudo
+# Asks who may do what; the password window is its agent.
+Requires:       polkit
 # GPU drivers, loaded at run time.
 Requires:       mesa-dri-drivers
 Requires:       mesa-libEGL
@@ -96,7 +98,7 @@ cat %{SOURCE2} >> .cargo/config.toml
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
-cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-commands
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-commands -p porcelain-password
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
@@ -116,6 +118,14 @@ install -Dpm0644 data/systemd/bootc-fetch-apply-updates.conf %{buildroot}%{_unit
 install -Dpm0644 data/tmpfiles/porcelain-shell.conf -t %{buildroot}%{_tmpfilesdir}
 install -Dpm0644 data/polkit/50-porcelain-commands.rules -t %{buildroot}%{_datadir}/polkit-1/rules.d
 install -Dpm0644 data/profile/porcelain-{brew,help}.sh -t %{buildroot}%{_sysconfdir}/profile.d
+# Its group (%%files) is how niri tells it from other programs. The window inherits it from the
+# listener, so it has none when anyone else starts it.
+install -Dpm2755 target/release/porcelain-password -t %{buildroot}%{_libexecdir}
+install -Dpm0755 target/release/porcelain-password-window -t %{buildroot}%{_libexecdir}
+install -Dpm0644 data/sysusers/porcelain-password.conf -t %{buildroot}%{_sysusersdir}
+install -Dpm0644 data/systemd-user/porcelain-password.service -t %{buildroot}%{_userunitdir}
+install -dm0755 %{buildroot}%{_userunitdir}/graphical-session.target.wants
+ln -s ../porcelain-password.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
 install -Dpm0644 data/porcelain-{disks,files}.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-{disks,files}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
@@ -151,6 +161,11 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_bindir}/unupdate
 %{_bindir}/update
 %{_libexecdir}/porcelain-commands
+%attr(2755,root,porcelain-password) %{_libexecdir}/porcelain-password
+%{_libexecdir}/porcelain-password-window
+%{_sysusersdir}/porcelain-password.conf
+%{_userunitdir}/porcelain-password.service
+%{_userunitdir}/graphical-session.target.wants/porcelain-password.service
 %{_unitdir}/porcelain-lockdown.service
 %{_unitdir}/porcelain-lockdown-restore.service
 %{_unitdir}/sysinit.target.wants/porcelain-lockdown-restore.service

@@ -165,6 +165,124 @@ export component Field inherits Rectangle {
     }
 }
 
+// A password that the kit never has: the program that asks for it takes the keys itself while this
+// is `typing`, and says what to show, usually only a dot for each letter. For everything else,
+// `Field` with `secret`.
+export component SealedField inherits Rectangle {
+    in property <string> hint;
+    in property <string> before;
+    in property <string> after;
+    in property <bool> all-chosen;
+    in property <bool> enabled: true;
+    in property <bool> wrong;
+    in property <string> note;
+    in property <bool> shows;
+    out property <bool> typing: keys.has-focus && root.enabled;
+    callback show-clicked;
+    public function take-focus() {
+        keys.focus();
+    }
+    private property <bool> empty: root.before == "" && root.after == "";
+    private property <length> caret-x: root.before == "" ? 0px : start.preferred-width;
+    private property <float> strength: root.enabled ? 1 : Tokens.control-disabled;
+    // The caret blinks for a while after each key, and then stays.
+    private property <int> blinks;
+    changed before => {
+        root.blinks = 0;
+    }
+    changed after => {
+        root.blinks = 0;
+    }
+    height: Tokens.menu-field-height;
+    min-width: Tokens.field-narrowest;
+    vertical-stretch: 0;
+    forward-focus: keys;
+    accessible-role: AccessibleRole.text-input;
+    accessible-label: root.hint;
+    accessible-description: root.note;
+    Timer {
+        interval: Tokens.dock-caret-blink;
+        running: root.typing && root.blinks < Tokens.dock-caret-blinks;
+        triggered => {
+            root.blinks += 1;
+        }
+    }
+    Pane {
+        width: 100%;
+        height: 100%;
+        typing: root.typing;
+        wrong: root.wrong;
+        opacity: root.strength;
+    }
+    keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+    }
+    HorizontalLayout {
+        padding-left: Tokens.field-padding;
+        padding-right: Tokens.field-padding;
+        spacing: Tokens.dock-search-icon-gap;
+        view := Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            if root.empty: Words {
+                width: 100%;
+                height: 100%;
+                text: root.hint;
+                quiet: true;
+                opacity: root.strength;
+            }
+            Rectangle {
+                // Moves along, so the caret can always be seen.
+                x: min(0px, view.width - root.caret-x - caret.width);
+                width: start.preferred-width + end.preferred-width;
+                height: 100%;
+                Rectangle {
+                    visible: root.all-chosen;
+                    height: start.preferred-height;
+                    y: (parent.height - self.height) / 2;
+                    background: Colors.selection;
+                }
+                start := Words {
+                    x: 0px;
+                    height: 100%;
+                    text: root.before;
+                    overflow: clip;
+                    opacity: root.strength;
+                }
+                end := Words {
+                    x: root.caret-x;
+                    height: 100%;
+                    text: root.after;
+                    overflow: clip;
+                    opacity: root.strength;
+                }
+                caret := Rectangle {
+                    visible: root.typing && !root.all-chosen && mod(root.blinks, 2) == 0;
+                    x: root.caret-x;
+                    y: (parent.height - self.height) / 2;
+                    width: 1px;
+                    height: Tokens.dock-caret-height;
+                    background: Colors.text;
+                }
+            }
+        }
+        if root.note != "": Small {
+            text: root.note;
+            overflow: clip;
+            horizontal-stretch: 0;
+        }
+        FieldButton {
+            icon: root.shows ? "eye-off" : "eye";
+            name: root.shows ? "Hide password" : "Show password";
+            clicked => {
+                root.show-clicked();
+            }
+        }
+    }
+}
+
 // Longer text, over several lines.
 export component Area inherits Rectangle {
     in property <string> name;

@@ -3787,6 +3787,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "porcelain-password"
+version = "0.14.1"
+dependencies = [
+ "anyhow",
+ "calloop 0.14.5",
+ "calloop-wayland-source 0.4.2",
+ "dbus",
+ "libc",
+ "porcelain-kit",
+ "porcelain-kit-build",
+ "porcelain-theme",
+ "serde",
+ "serde_json",
+ "slint",
+ "smithay-client-toolkit 0.21.1",
+ "wayland-client",
+ "wayland-protocols",
+]
+
+[[package]]
 name = "porcelain-settings"
 version = "0.15.0"
 dependencies = [

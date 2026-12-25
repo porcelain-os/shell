@@ -386,6 +386,48 @@ pub fn around(width: f32, height: f32, radius: f32, scale: f32) -> Image {
     })
 }
 
+/// The soft shadow of see-through glass that floats over the desktop: only around it, not under it.
+/// The picture reaches `shadow_reach` past the glass on every side. Slint's own shadows need the
+/// graphics chip.
+pub fn shadow(width: f32, height: f32, radius: f32, scale: f32) -> Image {
+    // As soft as it is, it can be drawn small and made bigger.
+    const SMALLER: f32 = 8.; // not a design value
+    let (w, h) = ((width * scale).round(), (height * scale).round());
+    let (radius, reach) = (radius * scale, (shadow_reach() * scale).round());
+    let drop = porcelain_theme::menu_glass::SHADOW_DROP as f32 * scale;
+    // CSS shadows blur by half their number.
+    let sigma = porcelain_theme::menu_glass::SHADOW_BLUR as f32 / 2. * scale;
+    let across = |length: f32| ((length + 2. * reach) / SMALLER).ceil() as usize + 2;
+    let mut soft = Mask::new(across(w), across(h), |x, y| {
+        let (x, y) = (
+            (x - 1.) * SMALLER - reach,
+            (y - 1.) * SMALLER - reach - drop,
+        );
+        (0.5 - distance(x, y, w, h, radius) / SMALLER).clamp(0., 1.)
+    });
+    soft.blur(sigma / SMALLER);
+    let at = |x: usize, y: usize| soft.alpha[y * soft.width + x];
+    Mask::new(
+        (w + 2. * reach) as usize,
+        (h + 2. * reach) as usize,
+        |x, y| {
+            let (sx, sy) = (x / SMALLER + 0.5, y / SMALLER + 0.5);
+            let (left, top) = (sx as usize, sy as usize);
+            let (fx, fy) = (sx.fract(), sy.fract());
+            let line = |y| at(left, y) * (1. - fx) + at(left + 1, y) * fx;
+            let shade = line(top) * (1. - fy) + line(top + 1) * fy;
+            shade * (1. - cover(distance(x - reach, y - reach, w, h, radius)))
+        },
+    )
+    .image()
+}
+
+/// How far `shadow` can be seen from the glass.
+pub fn shadow_reach() -> f32 {
+    use porcelain_theme::menu_glass::{SHADOW_BLUR, SHADOW_DROP};
+    (SHADOW_BLUR * 1.5 + SHADOW_DROP).ceil() as f32
+}
+
 /// Which piece of an edge to draw. A tall slab's edge comes in four strips, so nothing is drawn
 /// over its empty middle; a low one's comes whole.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
