@@ -1,6 +1,8 @@
 //! Sticks, cards and other disks that come and go. UDisks2, a service of the system, does the
 //! work; this asks it, and says in our words what it answers. Nothing here polls.
 
+mod change;
+mod disk;
 mod volumes;
 
 use std::collections::HashSet;
@@ -15,6 +17,9 @@ use dbus::blocking::Connection;
 use dbus::blocking::stdintf::org_freedesktop_dbus::ObjectManager as _;
 use dbus::message::MatchRule;
 
+use change::Lock;
+pub use change::{BadName, Change, For, New, SMALLEST, Sizes, Watch, Which, named, renames, sizes};
+pub use disk::{Disk, Hold, Part, Room, STEP, Table};
 use volumes::{Drive, Objects};
 pub use volumes::{State, Volume};
 
@@ -46,6 +51,20 @@ pub enum Trouble {
     NotAllowed,
     /// It was taken out.
     Gone,
+    /// It isn't as it was when someone was asked about it.
+    Changed,
+    /// Someone stopped it.
+    Stopped,
+    /// It has a switch that keeps it from being changed.
+    ReadOnly,
+    /// It can't be called that.
+    Name(BadName),
+    /// Too small or too large for that.
+    Size,
+    /// There is more on it than fits.
+    Full,
+    /// It can't be read or written.
+    Broken,
     /// There is no UDisks2, or it says something else.
     Other(String),
 }
@@ -58,6 +77,13 @@ impl fmt::Display for Trouble {
             Self::Damaged => write!(f, "it is damaged"),
             Self::NotAllowed => write!(f, "that isn't allowed"),
             Self::Gone => write!(f, "it was taken out"),
+            Self::Changed => write!(f, "it changed meanwhile"),
+            Self::Stopped => write!(f, "it was stopped"),
+            Self::ReadOnly => write!(f, "it can only be read"),
+            Self::Name(_) => write!(f, "it can't be called that"),
+            Self::Size => write!(f, "that size isn't possible"),
+            Self::Full => write!(f, "there is more on it than fits"),
+            Self::Broken => write!(f, "it can't be read or written"),
             Self::Other(what) => write!(f, "{what}"),
         }
     }
@@ -71,6 +97,7 @@ impl From<dbus::Error> for Trouble {
         let has = |what: &str| small.contains(what);
         match error.name().unwrap_or_default() {
             "org.freedesktop.UDisks2.Error.DeviceBusy" => Self::InUse(Vec::new()),
+            "org.freedesktop.UDisks2.Error.Cancelled" => Self::Stopped,
             "org.freedesktop.UDisks2.Error.NotAuthorized"
             | "org.freedesktop.UDisks2.Error.NotAuthorizedCanObtain"
             | "org.freedesktop.UDisks2.Error.NotAuthorizedDismissed" => Self::NotAllowed,
@@ -82,6 +109,12 @@ impl From<dbus::Error> for Trouble {
                 Self::Damaged
             }
             _ if has("no such device") => Self::Gone,
+            _ if has("resource busy") || has("mount point busy") || has("can't open blockdev") => {
+                Self::InUse(Vec::new())
+            }
+            _ if has("input/output error") => Self::Broken,
+            _ if has("read-only file system") => Self::ReadOnly,
+            _ if has("no space left") || has("smaller than minimum") => Self::Full,
             _ => Self::Other(words.to_owned()),
         }
     }
@@ -109,8 +142,13 @@ impl Disks {
         Ok(volumes::read(&self.objects()?))
     }
 
-    /// Opens it, and says where.
+    /// Opens it, and says where. Not while it is being changed.
     pub fn mount(&self, volume: &Volume) -> Result<PathBuf, Trouble> {
+        let _lock = Lock::of(&self.disk_of(volume)?).try_take()?;
+        self.open(volume)
+    }
+
+    fn open(&self, volume: &Volume) -> Result<PathBuf, Trouble> {
         let ask = |more: &[(&str, &str)]| -> Result<PathBuf, Trouble> {
             let mut options = quiet();
             for (name, value) in more {
@@ -131,6 +169,32 @@ impl Disks {
                 ask(&[("fstype", "ntfs3"), ("options", "ro")])
             }
             result => result,
+        }
+    }
+
+    /// Opens one that just came. While it is still being made, that waits: nothing may be opened
+    /// under the hands of whoever formats it.
+    fn open_new(&self, volume: &Volume) -> Result<PathBuf, Trouble> {
+        let disk = Lock::of(&self.disk_of(volume)?);
+        let start = Instant::now();
+        loop {
+            let lock = disk.take()?;
+            let all = self.volumes()?;
+            let now = all.into_iter().find(|one| one.object == volume.object);
+            match now {
+                Some(now) if now.id == volume.id => {
+                    if let State::Open(at) = now.state {
+                        return Ok(at);
+                    }
+                }
+                _ => return Err(Trouble::Gone),
+            }
+            let result = self.open(volume);
+            if !matches!(result, Err(Trouble::InUse(_))) || start.elapsed() > BUSY {
+                return result;
+            }
+            drop(lock);
+            thread::sleep(TRY_AGAIN);
         }
     }
 
@@ -285,9 +349,11 @@ pub fn open_what_comes() {
             for volume in what_came(&mut seen, volumes, gone) {
                 // A broken one can take long, and the next one doesn't wait for it.
                 let open = move || {
-                    let result = Disks::connect().and_then(|disks| disks.mount(&volume));
+                    let result = Disks::connect().and_then(|disks| disks.open_new(&volume));
                     match result {
                         Ok(at) => log::info!("opened {} at {}", volume.device, at.display()),
+                        // Something else is there now, which gets a turn of its own.
+                        Err(Trouble::Gone) => {}
                         Err(trouble) => log::warn!("can't open {}: {trouble}", volume.device),
                     }
                 };
@@ -376,6 +442,12 @@ mod tests {
             assert_eq!(mount(damaged), Trouble::Damaged, "{damaged}");
         }
         assert_eq!(mount("unknown filesystem type 'zfs'"), Trouble::Unknown);
+        for busy in [
+            "/dev/sda1 already mounted or mount point busy",
+            "fsconfig() failed: /dev/sda1: Can't open blockdev",
+        ] {
+            assert_eq!(mount(busy), Trouble::InUse(Vec::new()), "{busy}");
+        }
         assert_eq!(mount("fsconfig() failed: No such device"), Trouble::Gone);
         let other = says(failed, "Something else");
         assert_eq!(other, Trouble::Other("Something else".into()));

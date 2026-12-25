@@ -3657,6 +3657,7 @@ dependencies = [
  "dbus",
  "env_logger",
  "log",
+ "rustix 1.1.6",
 ]
 
 [[package]]

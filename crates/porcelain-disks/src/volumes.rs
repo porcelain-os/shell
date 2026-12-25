@@ -10,9 +10,9 @@ use dbus::arg::{PropMap, RefArg, prop_cast};
 
 pub type Objects = HashMap<Path<'static>, HashMap<String, PropMap>>;
 
-const BLOCK: &str = "org.freedesktop.UDisks2.Block";
-const TABLE: &str = "org.freedesktop.UDisks2.PartitionTable";
-const PARTITION: &str = "org.freedesktop.UDisks2.Partition";
+pub const BLOCK: &str = "org.freedesktop.UDisks2.Block";
+pub const TABLE: &str = "org.freedesktop.UDisks2.PartitionTable";
+pub const PARTITION: &str = "org.freedesktop.UDisks2.Partition";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum State {
@@ -94,15 +94,15 @@ fn only_reads(mounts: &[u8], at: &std::path::Path) -> bool {
     })
 }
 
-fn is(map: &PropMap, name: &str) -> bool {
+pub fn is(map: &PropMap, name: &str) -> bool {
     prop_cast::<bool>(map, name).copied().unwrap_or_default()
 }
 
-fn text(map: &PropMap, name: &str) -> String {
+pub fn text(map: &PropMap, name: &str) -> String {
     prop_cast::<String>(map, name).cloned().unwrap_or_default()
 }
 
-fn path(map: &PropMap, name: &str) -> Path<'static> {
+pub fn path(map: &PropMap, name: &str) -> Path<'static> {
     prop_cast::<Path>(map, name)
         .cloned()
         .unwrap_or_else(|| "/".into())
@@ -113,6 +113,12 @@ fn bytes(value: &dyn RefArg) -> Vec<u8> {
     let bytes = value.as_iter().into_iter().flatten();
     let bytes = bytes.filter_map(|byte| u8::try_from(byte.as_u64()?).ok());
     bytes.take_while(|&byte| byte != 0).collect()
+}
+
+/// Like "/dev/sda1".
+pub fn device(block: &PropMap) -> String {
+    let device = block.get("PreferredDevice").map(|device| bytes(&device.0));
+    String::from_utf8_lossy(&device.unwrap_or_default()).into_owned()
 }
 
 pub fn read(objects: &Objects) -> Vec<Volume> {
@@ -136,6 +142,34 @@ fn volume(
     if size == 0 || is(block, "HintIgnore") || is(block, "HintSystem") {
         return None;
     }
+    let block_in = |other: &HashMap<String, PropMap>, name: &str| {
+        let other = other.get(BLOCK).map(|other| path(other, name));
+        other.as_ref() == Some(object)
+    };
+    let part_of_it = |other: &HashMap<String, PropMap>| {
+        let part = other.get(PARTITION);
+        part.is_some_and(|part| path(part, "Table") == *object)
+    };
+    let volume = about(object, interfaces)?;
+    let hides = match volume.state {
+        State::Open(_) | State::Closed => false,
+        // Someone unlocked it: what is inside is a volume of its own.
+        State::Locked => objects
+            .values()
+            .any(|other| block_in(other, "CryptoBackingDevice")),
+        // The disk around the parts, which are volumes, if there are any.
+        State::Unknown if interfaces.contains_key(TABLE) => objects.values().any(part_of_it),
+        // One that only holds others.
+        State::Unknown => interfaces
+            .get(PARTITION)
+            .is_some_and(|part| is(part, "IsContainer")),
+    };
+    (!hides).then_some(volume)
+}
+
+/// All about one, whatever it is.
+pub fn about(object: &Path<'static>, interfaces: &HashMap<String, PropMap>) -> Option<Volume> {
+    let block = interfaces.get(BLOCK)?;
     let mounts = interfaces.get(super::FILESYSTEM).map(|filesystem| {
         let mounts = filesystem.get("MountPoints");
         let mounts = mounts.and_then(|mounts| mounts.0.as_iter());
@@ -145,51 +179,17 @@ fn volume(
     let state = match (mounts, text(block, "IdUsage").as_str()) {
         (Some(Some(at)), _) => State::Open(at),
         (Some(None), _) => State::Closed,
-        (None, "crypto") => {
-            // Someone unlocked it: what is inside is a volume of its own.
-            let unlocked = objects.values().any(|other| {
-                let backing = other
-                    .get(BLOCK)
-                    .map(|other| path(other, "CryptoBackingDevice"));
-                backing.as_ref() == Some(object)
-            });
-            if unlocked {
-                return None;
-            }
-            State::Locked
-        }
-        // The disk around the parts. They are volumes, if there are any.
-        (None, _) if interfaces.contains_key(TABLE) => {
-            let parts = |other: &HashMap<String, PropMap>| {
-                other
-                    .get(PARTITION)
-                    .is_some_and(|part| path(part, "Table") == *object)
-            };
-            if objects.values().any(parts) {
-                return None;
-            }
-            State::Unknown
-        }
-        (None, _) => {
-            // One that only holds others.
-            if interfaces
-                .get(PARTITION)
-                .is_some_and(|part| is(part, "IsContainer"))
-            {
-                return None;
-            }
-            State::Unknown
-        }
+        (None, "crypto") => State::Locked,
+        (None, _) => State::Unknown,
     };
-    let device = block.get("PreferredDevice").map(|device| bytes(&device.0));
     Some(Volume {
         object: object.clone(),
         drive: path(block, "Drive"),
-        device: String::from_utf8_lossy(&device.unwrap_or_default()).into_owned(),
+        device: device(block),
         id: text(block, "IdUUID"),
         label: text(block, "IdLabel"),
         kind: text(block, "IdType"),
-        size,
+        size: prop_cast::<u64>(block, "Size").copied().unwrap_or_default(),
         read_only: is(block, "ReadOnly"),
         by_itself: is(block, "HintAuto"),
         state,
