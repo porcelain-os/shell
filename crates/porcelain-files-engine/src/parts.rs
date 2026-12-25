@@ -17,7 +17,7 @@ use crate::sys;
 
 const MARK: &str = ".porcelain-part-";
 /// A stick that hasn't come back for this long is forgotten.
-const FORGET: Duration = Duration::from_secs(90 * 24 * 3600);
+const FORGET: Duration = Duration::from_secs(90 * 24 * 3600); // not a design value
 
 /// The pieces of one piece of work.
 pub struct Parts {

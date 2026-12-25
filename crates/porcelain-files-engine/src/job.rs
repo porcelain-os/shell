@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::{Done, Fault};
 
 /// How often the window hears how far it is, at most.
-const TELL: Duration = Duration::from_millis(100);
+const TELL: Duration = Duration::from_millis(100); // not a design value
 
 /// To pause or stop the work, from any thread.
 #[derive(Clone, Default)]

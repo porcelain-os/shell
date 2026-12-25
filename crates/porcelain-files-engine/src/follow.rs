@@ -22,9 +22,9 @@ use crate::list::{ask, list, mixes_cases};
 use crate::{Control, Entry, Fault, parts};
 
 /// The first change is handed over at once, the next ones together, this much later.
-const PAUSE: Duration = Duration::from_millis(100);
+const PAUSE: Duration = Duration::from_millis(100); // not a design value
 /// Wakes up no more often than this while something changes all the time.
-const REST: Duration = Duration::from_millis(10);
+const REST: Duration = Duration::from_millis(10); // not a design value
 
 #[derive(Debug)]
 pub enum News {

@@ -17,7 +17,7 @@ use porcelain_files_engine::{
 use crate::places;
 
 /// While a big folder is read, what is there so far shows this often.
-const SHOWS: Duration = Duration::from_millis(100);
+const SHOWS: Duration = Duration::from_millis(100); // not a design value
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {

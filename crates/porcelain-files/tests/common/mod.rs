@@ -88,6 +88,15 @@ impl Desk {
         Self { last, tasks, home }
     }
 
+    /// An empty home at the same place. What was in the old one is out of the way, and goes at the
+    /// end.
+    pub fn clean_home(&self) {
+        let mut old = (0..).map(|n| self.home.with_file_name(format!("old-{n}")));
+        let old = old.find(|path| !path.exists()).unwrap();
+        fs::rename(&self.home, old).unwrap();
+        fs::create_dir(&self.home).unwrap();
+    }
+
     pub fn file(&self, path: &str, content: impl AsRef<[u8]>) -> PathBuf {
         let path = self.home.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

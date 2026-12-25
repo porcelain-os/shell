@@ -36,7 +36,16 @@ fn base() -> &'static Path {
 /// Another disk: the one given, or the one in memory.
 pub fn other_base() -> PathBuf {
     base();
-    std::env::var_os("FILES_TEST_DISK").map_or_else(|| "/dev/shm".into(), PathBuf::from)
+    if let Some(disk) = std::env::var_os("FILES_TEST_DISK") {
+        return disk.into();
+    }
+    // Containers have 64 MB there, which is too little for all tests at once.
+    let stat = rustix::fs::statvfs("/dev/shm").unwrap();
+    assert!(
+        stat.f_blocks * stat.f_frsize >= 256 << 20,
+        "/dev/shm is too small: start the container with --shm-size=1g"
+    );
+    "/dev/shm".into()
 }
 
 pub fn home() -> PathBuf {

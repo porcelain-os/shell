@@ -52,6 +52,8 @@ fn the_window() {
             continue;
         }
         let start = std::time::Instant::now();
+        // No step finds what another one left.
+        desk.clean_home();
         step(&desk);
         println!("{name}: {:.0?}", start.elapsed());
     }

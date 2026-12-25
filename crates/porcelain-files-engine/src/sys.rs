@@ -92,6 +92,10 @@ const F_SETSIG: libc::c_int = 10;
 pub struct Held(#[expect(dead_code, reason = "closing it lets go")] Option<File>);
 
 impl Held {
+    const FIRST_WAIT: Duration = Duration::from_millis(5); // not a design value
+    /// All waits together come to a little more than this.
+    const LONGEST_WAIT: Duration = Duration::from_millis(500); // not a design value
+
     pub fn take(path: &Path, meta: &Metadata) -> Result<Self, Fault> {
         if !meta.is_file() {
             return Ok(Self(None));
@@ -108,12 +112,12 @@ impl Held {
         if ask(F_SETSIG, libc::SIGURG) != 0 {
             return Ok(Self(Some(file)));
         }
-        let mut wait = Duration::from_millis(5);
+        let mut wait = Self::FIRST_WAIT;
         while ask(libc::F_SETLEASE, libc::F_RDLCK) != 0 {
             match Errno::from_io_error(&io::Error::last_os_error()) {
                 // Many are done in a moment. A program that is just being started also has all our
                 // files for a blink, which takes longer when there is a lot to do.
-                Some(Errno::AGAIN) if wait < Duration::from_millis(500) => {
+                Some(Errno::AGAIN) if wait < Self::LONGEST_WAIT => {
                     std::thread::sleep(wait);
                     wait *= 2;
                 }
