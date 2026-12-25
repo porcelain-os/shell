@@ -1,0 +1,82 @@
+//! Pictures of the real window, to look at: `FILES_PICTURES=folder cargo test --test pictures
+//! -- --ignored`. The glass is see-through in them.
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+
+use common::Desk;
+use porcelain_files::ui;
+use slint::platform::Key;
+use slint::{ComponentHandle as _, Model as _};
+
+#[test]
+#[ignore = "draws pictures"]
+fn pictures() {
+    let to = PathBuf::from(std::env::var_os("FILES_PICTURES").expect("a folder for them"));
+    let desk = Desk::new();
+    for name in ["Documents", "Downloads", "Music", "Videos", "Projects"] {
+        desk.folder(name);
+    }
+    for (name, size) in [
+        ("fjord-morning.jpg", 3_840_000),
+        ("cabin.jpg", 2_910_000),
+        ("northern-lights-over-the-lake.jpg", 5_120_000),
+        ("drone-over-the-bay.mp4", 184_000_000),
+        ("ferry-song.mp3", 6_300_000),
+        ("packing-list.txt", 1_200),
+        ("tickets.pdf", 482_000),
+        ("photos.zip", 61_000_000),
+    ] {
+        let file = desk.file(&format!("Pictures/Norway/{name}"), "");
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+    }
+    for i in 0..12 {
+        desk.file(&format!("Pictures/Norway/Hike/{i}.jpg"), "a");
+    }
+    desk.folder("Pictures/Norway/Boat");
+    desk.folder("Pictures/Empty");
+    let norway = desk.home.join("Pictures/Norway");
+    for dark in [false, true] {
+        let name = |what: &str| to.join(format!("{what}-{}.png", if dark { "dark" } else { "light" }));
+        for (view, what) in ["icons", "list", "columns"].iter().enumerate() {
+            let mut screen = desk.open_sized(&norway, 1.25);
+            screen.ui().global::<ui::Theme>().set_dark(dark);
+            screen.ui().invoke_viewed(view as i32);
+            screen.wait(50);
+            let column = if view == 2 { 2 } else { 0 };
+            screen.ui().invoke_clicked(column, 3, false, false);
+            screen.wait(400);
+            screen.save(&name(what));
+            if view != 1 {
+                continue;
+            }
+            screen.right_click((400., 240.));
+            screen.wait(400);
+            screen.save(&name("menu"));
+            screen.key(Key::Escape);
+            screen.wait(400);
+            screen.key(Key::F2);
+            screen.wait(500);
+            screen.save(&name("rename"));
+            screen.key(Key::Escape);
+            screen.wait(400);
+            screen.key(Key::Delete);
+            screen.wait(700);
+            screen.save(&name("trashed"));
+            screen.ctrl('z');
+            screen.until("it's back", |screen| screen.names().len() == 10);
+            let places = screen.ui().get_places();
+            let trash = places.iter().position(|place| place.text == "Trash");
+            screen.ui().invoke_went(trash.unwrap() as i32);
+            screen.wait(400);
+            screen.save(&name("empty"));
+        }
+    }
+}

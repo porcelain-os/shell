@@ -1,0 +1,432 @@
+// The Files window: places on the left, the open folder on the right.
+import {
+    PorcelainWindow, Art, Theme, Tokens, Picks, Choice, Joined, IconButton, Menus, MenuItem, UprightLine, Line,
+    File, Files, FileList, FileColumn, FileColumns, Shelf, PathBar, Toolbar, StatusBar, Transfer, State, Scroller, Dialogs, Toasts,
+} from "@porcelain";
+
+export { Art, Theme, Dialogs, Toasts, Menus, File, Shelf }
+
+// Something that is being copied, moved or deleted.
+export struct Work {
+    icon: string,
+    name: string,
+    under: string,
+    value: float,
+    paused: bool,
+}
+
+export component FilesWindow inherits PorcelainWindow {
+    in property <string> name: "Files";
+    in property <[Choice]> places;
+    in-out property <int> place;
+    in property <[string]> path;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    // 0 icons, 1 list, 2 columns.
+    in property <int> view;
+    in property <bool> trash;
+
+    // The folder that icons and the list show, and those of the columns.
+    in property <[File]> files;
+    in property <[Shelf]> shelves;
+    in-out property <int> active;
+    in property <int> chosen;
+    in property <int> start: -1;
+    in-out property <int> current: -1;
+    in-out property <int> sort-by;
+    in-out property <bool> down;
+    // Instead of files, when there are none.
+    in property <string> state-icon;
+    in property <string> state-title;
+
+    in property <[Work]> works;
+    in property <string> count;
+    in property <string> room;
+
+    callback went(index: int);
+    callback stepped(index: int);
+    callback viewed(view: int);
+    callback sorted(column: int, down: bool);
+    // The first number is the column.
+    callback clicked(column: int, index: int, more: bool, range: bool);
+    callback opened(column: int, index: int);
+    callback boxed(column: int, across: int, from-x: int, to-x: int, from-y: int, to-y: int, more: bool);
+    callback nothing(column: int);
+    callback everything(column: int);
+    callback grabbed(column: int, index: int);
+    callback takes(column: int, folder: int) -> bool;
+    callback dropped(column: int, folder: int, copy: bool);
+    callback takes-place(index: int) -> bool;
+    callback dropped-place(index: int, copy: bool);
+    callback takes-step(index: int) -> bool;
+    callback dropped-step(index: int, copy: bool);
+    callback menu(column: int, index: int, x: length, y: length);
+    callback menu-picked(ticket: int, index: int);
+    // What a key does; says whether there is such a key.
+    callback act(what: string);
+    callback typed(text: string);
+    callback pause-changed(index: int, paused: bool);
+    callback stopped(index: int);
+    // Called from other threads.
+    callback news;
+    callback settings-changed;
+    callback disks-changed;
+
+    public function show-menu(items: [MenuItem], x: length, y: length) -> int {
+        return Menus.show(items, x, y, y, false);
+    }
+    // Gives the keyboard to the files, and chooses the current one.
+    private property <int> enters;
+    public function enter() {
+        root.enters += 1;
+    }
+    private property <int> holds;
+    public function hold() {
+        root.holds += 1;
+    }
+
+    title: root.name;
+    preferred-width: Tokens.settings-sidebar-width + 4 * (Tokens.file-column-width + 1px);
+    preferred-height: Tokens.file-toolbar-height + Tokens.bar-height + 16 * Tokens.list-row-height;
+    min-width: Tokens.settings-sidebar-width + 2 * (Tokens.file-column-width + 1px);
+    min-height: Tokens.file-toolbar-height + Tokens.bar-height + 6 * Tokens.list-row-height;
+
+    private property <int> answers: Menus.answer.count;
+    changed answers => {
+        root.menu-picked(Menus.answer.ticket, Menus.answer.index);
+    }
+    // A menu lets go of the keyboard when it closes.
+    private property <bool> menu-open: Menus.open;
+    changed menu-open => {
+        if !self.menu-open {
+            root.holds += 1;
+        }
+    }
+
+    // The glass: niri blurs what's behind it.
+    Rectangle {
+        background: Theme.glass;
+    }
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if event.modifiers.alt && event.text == Key.UpArrow {
+                root.act("up");
+            } else if event.modifiers.alt && event.text == Key.LeftArrow {
+                root.act("back");
+            } else if event.modifiers.alt && event.text == Key.RightArrow {
+                root.act("forward");
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+        key-pressed(event) => {
+            if event.modifiers.control {
+                if event.text == "z" && !event.modifiers.shift {
+                    root.act("undo");
+                } else if event.text == "y" || event.text == "z" || event.text == "Z" {
+                    root.act("redo");
+                } else if event.text == "c" {
+                    root.act("copy");
+                } else if event.text == "x" {
+                    root.act("cut");
+                } else if event.text == "v" {
+                    root.act("paste");
+                } else if event.text == "h" {
+                    root.act("hidden");
+                } else if event.text == "n" || event.text == "N" {
+                    root.act("new-folder");
+                } else if event.text == "1" {
+                    root.viewed(0);
+                } else if event.text == "2" {
+                    root.viewed(1);
+                } else if event.text == "3" {
+                    root.viewed(2);
+                } else {
+                    return reject;
+                }
+                return accept;
+            }
+            if event.modifiers.alt || event.modifiers.meta {
+                return reject;
+            }
+            if event.text == Key.Delete {
+                root.act("trash");
+            } else if event.text == Key.F2 {
+                root.act("rename");
+            } else if event.text == Key.F5 {
+                root.act("again");
+            } else if event.text == Key.Backspace {
+                root.act("up");
+            } else if event.text != Key.Tab && event.text != Key.Backtab && event.text != Key.Escape && event.text != Key.Return && event.text != Key.Shift && event.text != Key.ShiftR && event.text != Key.CapsLock {
+                root.typed(event.text);
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+        HorizontalLayout {
+            Scroller {
+                width: Tokens.settings-sidebar-width;
+                content-height: side.preferred-height;
+                side := VerticalLayout {
+                    y: 0px;
+                    height: self.preferred-height;
+                    padding: Tokens.settings-sidebar-padding;
+                    padding-top: Tokens.settings-sidebar-top;
+                    Picks {
+                        name: "Places";
+                        items: root.places;
+                        current <=> root.place;
+                        picked(i) => {
+                            root.went(i);
+                        }
+                        takes(i) => {
+                            return root.takes-place(i);
+                        }
+                        dropped(i, copy) => {
+                            root.dropped-place(i, copy);
+                        }
+                    }
+                }
+            }
+            UprightLine { }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Toolbar {
+                    IconButton {
+                        icon: "chevron-left";
+                        name: "Back";
+                        enabled: root.can-back;
+                        clicked => {
+                            root.act("back");
+                        }
+                    }
+                    IconButton {
+                        icon: "chevron-right";
+                        name: "Forward";
+                        enabled: root.can-forward;
+                        clicked => {
+                            root.act("forward");
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        // A long way loses its start, never the folder you are in.
+                        clip: true;
+                        way := PathBar {
+                            x: min(0px, parent.width - self.width);
+                            width: self.preferred-width;
+                            height: 100%;
+                            names: root.path;
+                            picked(i) => {
+                                root.stepped(i);
+                            }
+                            takes(i) => {
+                                return root.takes-step(i);
+                            }
+                            dropped(i, copy) => {
+                                root.dropped-step(i, copy);
+                            }
+                        }
+                    }
+                    Joined {
+                        stay: true;
+                        items: [
+                            { icon: "grid", name: "Icons", on: root.view == 0 },
+                            { icon: "list", name: "List", on: root.view == 1 },
+                            { icon: "columns", name: "Columns", on: root.view == 2 },
+                        ];
+                        clicked(i) => {
+                            root.viewed(i);
+                        }
+                    }
+                }
+                Line {
+                    inset: 0px;
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    if root.view == 0: icons := Files {
+                        private property <int> enters: root.enters;
+                        changed enters => {
+                            self.enter();
+                        }
+                        private property <int> holds: root.holds;
+                        changed holds => {
+                            // A question keeps it.
+                            if !Dialogs.open {
+                                self.focus();
+                            }
+                        }
+                        init => {
+                            self.focus();
+                        }
+                        files: root.files;
+                        chosen: root.chosen;
+                        start: root.start;
+                        current <=> root.current;
+                        clicked(i, more, range) => {
+                            root.clicked(0, i, more, range);
+                        }
+                        opened(i) => {
+                            root.opened(0, i);
+                        }
+                        boxed(from-x, to-x, from-y, to-y, more) => {
+                            root.boxed(0, self.across, from-x, to-x, from-y, to-y, more);
+                        }
+                        nothing => {
+                            root.nothing(0);
+                        }
+                        everything => {
+                            root.everything(0);
+                        }
+                        grabbed(i) => {
+                            root.grabbed(0, i);
+                        }
+                        takes(folder) => {
+                            return root.takes(0, folder);
+                        }
+                        dropped(folder, copy) => {
+                            root.dropped(0, folder, copy);
+                        }
+                        menu(i, x, y) => {
+                            root.menu(0, i, x, y);
+                        }
+                    }
+                    if root.view == 1: FileList {
+                        private property <int> enters: root.enters;
+                        changed enters => {
+                            self.enter();
+                        }
+                        private property <int> holds: root.holds;
+                        changed holds => {
+                            // A question keeps it.
+                            if !Dialogs.open {
+                                self.focus();
+                            }
+                        }
+                        init => {
+                            self.focus();
+                        }
+                        columns: [
+                            { name: root.trash ? "Deleted" : "Changed", width: Tokens.file-date-width },
+                            { name: "Size", width: Tokens.file-size-width, end: true },
+                            { name: "Kind", width: Tokens.file-kind-width },
+                        ];
+                        files: root.files;
+                        chosen: root.chosen;
+                        start: root.start;
+                        current <=> root.current;
+                        sort-by <=> root.sort-by;
+                        down <=> root.down;
+                        sorted(column, down) => {
+                            root.sorted(column, down);
+                        }
+                        clicked(i, more, range) => {
+                            root.clicked(0, i, more, range);
+                        }
+                        opened(i) => {
+                            root.opened(0, i);
+                        }
+                        boxed(_, _, from, to, more) => {
+                            root.boxed(0, 1, 0, 0, from, to, more);
+                        }
+                        nothing => {
+                            root.nothing(0);
+                        }
+                        everything => {
+                            root.everything(0);
+                        }
+                        grabbed(i) => {
+                            root.grabbed(0, i);
+                        }
+                        takes(folder) => {
+                            return root.takes(0, folder);
+                        }
+                        dropped(folder, copy) => {
+                            root.dropped(0, folder, copy);
+                        }
+                        menu(i, x, y) => {
+                            root.menu(0, i, x, y);
+                        }
+                    }
+                    if root.view == 2: FileColumns {
+                        private property <int> holds: root.holds;
+                        changed holds => {
+                            // A question keeps it.
+                            if !Dialogs.open {
+                                self.focus();
+                            }
+                        }
+                        shelves: root.shelves;
+                        active <=> root.active;
+                        chosen: root.chosen;
+                        clicked(c, i, more, range) => {
+                            root.clicked(c, i, more, range);
+                        }
+                        opened(c, i) => {
+                            root.opened(c, i);
+                        }
+                        boxed(c, from, to, more) => {
+                            root.boxed(c, 1, 0, 0, from, to, more);
+                        }
+                        nothing(c) => {
+                            root.nothing(c);
+                        }
+                        everything(c) => {
+                            root.everything(c);
+                        }
+                        grabbed(c, i) => {
+                            root.grabbed(c, i);
+                        }
+                        takes(c, folder) => {
+                            return root.takes(c, folder);
+                        }
+                        dropped(c, folder, copy) => {
+                            root.dropped(c, folder, copy);
+                        }
+                        menu(c, i, x, y) => {
+                            root.menu(c, i, x, y);
+                        }
+                    }
+                    // Under the mouse is still the folder: it takes files and has a menu.
+                    if root.state-title != "" && root.view != 2: State {
+                        width: 100%;
+                        height: 100%;
+                        icon: root.state-icon;
+                        title: root.state-title;
+                    }
+                }
+                Line {
+                    inset: 0px;
+                }
+                if root.works.length > 0: VerticalLayout {
+                    vertical-stretch: 0;
+                    padding: Tokens.space-medium;
+                    padding-left: Tokens.space-large;
+                    spacing: Tokens.space-medium;
+                    for work[i] in root.works: Transfer {
+                        icon: work.icon;
+                        name: work.name;
+                        under: work.under;
+                        value: work.value;
+                        paused: work.paused;
+                        pause-changed(paused) => {
+                            root.pause-changed(i, paused);
+                        }
+                        stopped => {
+                            root.stopped(i);
+                        }
+                    }
+                }
+                if root.works.length == 0: StatusBar {
+                    text: root.count;
+                    note: root.room;
+                }
+            }
+        }
+    }
+}

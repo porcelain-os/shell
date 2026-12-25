@@ -1,0 +1,352 @@
+//! The window without a screen: real clicks and keys go in, and pictures can come out.
+#![allow(dead_code)]
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use porcelain_files::{Files, ui};
+use slint::platform::software_renderer::{
+    MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
+};
+use slint::platform::{
+    EventLoopProxy, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
+};
+use slint::{
+    ComponentHandle as _, LogicalPosition, Model as _, PhysicalSize, PlatformError, SharedString,
+};
+
+type Task = Box<dyn FnOnce() + Send>;
+type Tasks = Arc<Mutex<VecDeque<Task>>>;
+
+struct Still {
+    start: Instant,
+    last: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>,
+    tasks: Tasks,
+}
+
+struct Proxy(Tasks);
+
+impl EventLoopProxy for Proxy {
+    fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
+        Ok(())
+    }
+    fn invoke_from_event_loop(&self, task: Task) -> Result<(), slint::EventLoopError> {
+        self.0.lock().unwrap().push_back(task);
+        Ok(())
+    }
+}
+
+impl Platform for Still {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        self.last.replace(Some(window.clone()));
+        Ok(window)
+    }
+    fn duration_since_start(&self) -> Duration {
+        self.start.elapsed()
+    }
+    fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
+        Some(Box::new(Proxy(self.tasks.clone())))
+    }
+}
+
+/// All windows of a test, one after the other.
+pub struct Desk {
+    last: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>,
+    tasks: Tasks,
+    pub home: PathBuf,
+}
+
+impl Desk {
+    /// Makes a new home folder, too, and it's gone at the end.
+    pub fn new() -> Self {
+        let base = std::env::var_os("FILES_TEST_HOME").map(PathBuf::from);
+        let base = base.unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
+        let home = base.join(format!("window-{}/sim", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let home = fs::canonicalize(home).unwrap();
+        // SAFETY: there is no other thread yet.
+        unsafe {
+            std::env::set_var("HOME", &home);
+            for name in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME"] {
+                std::env::remove_var(name);
+            }
+        }
+        let (last, tasks) = (Rc::default(), Tasks::default());
+        slint::platform::set_platform(Box::new(Still {
+            start: Instant::now(),
+            last: Rc::clone(&last),
+            tasks: tasks.clone(),
+        }))
+        .expect("no other platform yet");
+        Self { last, tasks, home }
+    }
+
+    pub fn file(&self, path: &str, content: impl AsRef<[u8]>) -> PathBuf {
+        let path = self.home.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, content).unwrap();
+        path
+    }
+
+    pub fn folder(&self, path: &str) -> PathBuf {
+        let path = self.home.join(path);
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    pub fn open(&self, folder: &Path) -> Screen {
+        self.open_sized(folder, 1.)
+    }
+
+    pub fn open_sized(&self, folder: &Path, scale: f32) -> Screen {
+        let files = porcelain_files::open(Some(folder.to_path_buf())).unwrap();
+        let window = self.last.take().expect("it made a window");
+        let (wide, high) = ((971. * scale) as usize, (640. * scale) as usize);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged {
+            scale_factor: scale,
+        });
+        window.set_size(PhysicalSize::new(wide as u32, high as u32));
+        files.window.show().unwrap();
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        let mut screen = Screen {
+            files,
+            window,
+            tasks: self.tasks.clone(),
+            pixels: vec![PremultipliedRgbaColor::default(); wide * high],
+            wide,
+        };
+        screen.turn();
+        screen
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.home.parent().unwrap());
+    }
+}
+
+pub struct Screen {
+    pub files: Files,
+    window: Rc<MinimalSoftwareWindow>,
+    tasks: Tasks,
+    pixels: Vec<PremultipliedRgbaColor>,
+    wide: usize,
+}
+
+impl Screen {
+    pub fn ui(&self) -> &ui::FilesWindow {
+        &self.files.window
+    }
+
+    /// What an event loop does in one go. Says whether anything was drawn.
+    pub fn turn(&mut self) -> bool {
+        loop {
+            let task = self.tasks.lock().unwrap().pop_front();
+            let Some(task) = task else { break };
+            task();
+        }
+        slint::platform::update_timers_and_animations();
+        self.window.draw_if_needed(|renderer| {
+            renderer.render(&mut self.pixels, self.wide);
+        })
+    }
+
+    pub fn wait(&mut self, millis: u64) {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(millis) {
+            self.turn();
+            sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Goes on until this is so.
+    #[track_caller]
+    pub fn until(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        let start = Instant::now();
+        loop {
+            self.turn();
+            if so(self) {
+                return;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "never: {what}\n{:?} {:?} “{}” question: {:?}",
+                self.names(),
+                self.chosen(),
+                self.ui().get_count(),
+                self.question(),
+            );
+            sleep(Duration::from_millis(1));
+        }
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        names(self.ui().get_files().iter())
+    }
+
+    pub fn chosen(&self) -> Vec<String> {
+        names(self.ui().get_files().iter().filter(|file| file.chosen))
+    }
+
+    /// What is in each column, and what is chosen there.
+    pub fn columns(&self) -> Vec<(Vec<String>, Vec<String>)> {
+        let shelves = self.ui().get_shelves();
+        let columns = shelves.iter().map(|shelf| {
+            let chosen = shelf.files.iter().filter(|file| file.chosen);
+            (names(shelf.files.iter()), names(chosen))
+        });
+        columns.collect()
+    }
+
+    pub fn way(&self) -> Vec<String> {
+        let path = self.ui().get_path();
+        path.iter().map(Into::into).collect()
+    }
+
+    pub fn row(&self, name: &str) -> usize {
+        let names = self.names();
+        names
+            .iter()
+            .position(|one| one == name)
+            .unwrap_or_else(|| panic!("no “{name}” in {names:?}"))
+    }
+
+    pub fn question(&self) -> Option<(String, String, Vec<String>)> {
+        let dialogs = self.ui().global::<ui::Dialogs>();
+        let question = dialogs.get_question();
+        let buttons = question.buttons.iter().map(|one| one.text.into());
+        dialogs.get_open().then(|| {
+            (
+                question.title.into(),
+                question.text.into(),
+                buttons.collect(),
+            )
+        })
+    }
+
+    pub fn answer(&mut self, title: &str, button: &str) {
+        self.answer_with(title, button, None);
+    }
+
+    #[track_caller]
+    pub fn answer_with(&mut self, title: &str, button: &str, words: Option<&str>) {
+        self.until(&format!("the question “{title}”"), |screen| {
+            screen.question().is_some_and(|(now, ..)| now == title)
+        });
+        let (_, _, buttons) = self.question().unwrap();
+        let at = buttons.iter().position(|one| one == button);
+        let at = at.unwrap_or_else(|| panic!("no “{button}” in {buttons:?}"));
+        let dialogs = self.ui().global::<ui::Dialogs>();
+        if let Some(words) = words {
+            dialogs.set_words(words.into());
+        }
+        dialogs.invoke_reply(at as i32);
+        self.turn();
+    }
+
+    // ---- The mouse and the keys
+
+    fn at(x: f32, y: f32) -> LogicalPosition {
+        LogicalPosition::new(x, y)
+    }
+
+    pub fn move_to(&mut self, x: f32, y: f32) {
+        let position = Self::at(x, y);
+        self.window
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        self.turn();
+    }
+
+    pub fn press(&mut self, x: f32, y: f32, button: PointerEventButton) {
+        self.move_to(x, y);
+        let position = Self::at(x, y);
+        self.window
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        self.turn();
+    }
+
+    pub fn release(&mut self, x: f32, y: f32, button: PointerEventButton) {
+        let position = Self::at(x, y);
+        self.window
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.turn();
+    }
+
+    pub fn click(&mut self, (x, y): (f32, f32)) {
+        self.press(x, y, PointerEventButton::Left);
+        self.release(x, y, PointerEventButton::Left);
+    }
+
+    pub fn right_click(&mut self, (x, y): (f32, f32)) {
+        self.press(x, y, PointerEventButton::Right);
+        self.release(x, y, PointerEventButton::Right);
+    }
+
+    pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        self.press(from.0, from.1, PointerEventButton::Left);
+        for step in 1..=8 {
+            let part = step as f32 / 8.;
+            self.move_to(
+                from.0 + (to.0 - from.0) * part,
+                from.1 + (to.1 - from.1) * part,
+            );
+        }
+        self.release(to.0, to.1, PointerEventButton::Left);
+    }
+
+    pub fn hold(&mut self, key: Key) {
+        let text = SharedString::from(key);
+        self.window.dispatch_event(WindowEvent::KeyPressed { text });
+    }
+
+    pub fn let_go(&mut self, key: Key) {
+        let text = SharedString::from(key);
+        self.window
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        self.turn();
+    }
+
+    pub fn key(&mut self, key: Key) {
+        self.hold(key);
+        self.let_go(key);
+    }
+
+    pub fn ctrl(&mut self, letter: char) {
+        self.hold(Key::Control);
+        self.write(&letter.to_string());
+        self.let_go(Key::Control);
+    }
+
+    pub fn write(&mut self, text: &str) {
+        for letter in text.chars() {
+            let text = SharedString::from(letter);
+            self.window
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            self.window
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        self.turn();
+    }
+
+    pub fn save(&mut self, file: &Path) {
+        self.turn();
+        let high = self.pixels.len() / self.wide;
+        let mut out = tiny_skia::Pixmap::new(self.wide as u32, high as u32).unwrap();
+        for (to, p) in out.data_mut().chunks_exact_mut(4).zip(&self.pixels) {
+            to.copy_from_slice(&[p.red, p.green, p.blue, p.alpha]);
+        }
+        out.save_png(file).unwrap();
+    }
+}
+
+fn names(files: impl Iterator<Item = ui::File>) -> Vec<String> {
+    files.map(|file| file.name.into()).collect()
+}

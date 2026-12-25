@@ -1,0 +1,30 @@
+[package]
+name = "porcelain-files"
+description = "Files: Porcelain's file browser"
+build = "build.rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# Slint needs a newer Rust than the rest of the shell.
+rust-version = "1.95"
+
+[dependencies]
+porcelain-files-engine.workspace = true
+porcelain-kit.workspace = true
+porcelain-ui.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+env_logger.workspace = true
+log.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+slint.workspace = true
+
+[dev-dependencies]
+slint = { workspace = true, features = ["renderer-software"] }
+tiny-skia = { workspace = true, features = ["png-format"] }
+
+[build-dependencies]
+porcelain-kit-build.workspace = true

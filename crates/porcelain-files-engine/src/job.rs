@@ -46,8 +46,8 @@ impl Control {
         self.0.go_on.notify_all();
     }
 
-    /// Waits while paused.
-    pub(crate) fn check(&self) -> Result<(), Fault> {
+    /// Waits while paused, and fails once it was stopped.
+    pub fn check(&self) -> Result<(), Fault> {
         if self.0.fuse.load(Ordering::Relaxed) > 0
             && self.0.fuse.fetch_sub(1, Ordering::Relaxed) == 1
         {

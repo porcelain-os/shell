@@ -1,0 +1,1631 @@
+//! The Files window: what every click and key does.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::os::fd::AsFd as _;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::Context as _;
+use porcelain_files_engine::{
+    self as engine, Clash, Control, Done, Fault, History, OnClash, Order, Phase, Problem, Progress,
+    Report, Step, Talk, Trashed,
+};
+use porcelain_ui::config;
+use rustix::event::{PollFd, PollFlags, poll};
+use serde::{Deserialize, Serialize};
+use slint::{
+    CloseRequestResponse, ComponentHandle, Model as _, ModelRc, SharedString, Timer, VecModel, Weak,
+};
+
+use crate::model::Rows;
+use crate::pane::{self, Pane, Place};
+use crate::places::{self, Spot};
+use crate::work::{self, Deed, Talker, Told, Work};
+use crate::{ui, words};
+
+/// The app id, which the dock and niri's rules know the window by.
+const APP_ID: &str = "porcelain-files";
+/// A folder nearly always comes sooner; then the window never shows an empty one first.
+const SOON: Duration = Duration::from_millis(60); // not a design value
+/// Work that is done sooner isn't shown.
+const LONG: Duration = Duration::from_millis(400); // not a design value
+/// Letters typed within this time belong to one name.
+const TYPING: Duration = Duration::from_millis(900); // not a design value
+
+const COLUMNS: i32 = 2;
+
+/// How the user likes it, for the next window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Likes {
+    /// 0 icons, 1 list, 2 columns.
+    view: i32,
+    /// 0 the name, or one of the list's columns, counted from 1.
+    sort_by: i32,
+    down: bool,
+    hidden: bool,
+}
+
+impl Likes {
+    fn path() -> PathBuf {
+        let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
+        let state = state.filter(|path| path.is_absolute());
+        state
+            .unwrap_or_else(|| places::home().join(".local/state"))
+            .join("porcelain/files.json")
+    }
+
+    fn load() -> Self {
+        let text = fs::read_to_string(Self::path()).unwrap_or_default();
+        let likes: Self = serde_json::from_str(&text).unwrap_or_default();
+        Self {
+            view: likes.view.clamp(0, COLUMNS),
+            sort_by: likes.sort_by.clamp(0, 3),
+            ..likes
+        }
+    }
+
+    fn save(&self) {
+        let path = Self::path();
+        let write = || -> anyhow::Result<()> {
+            fs::create_dir_all(path.parent().context("a folder")?)?;
+            let new = path.with_extension("json.new");
+            fs::write(&new, serde_json::to_string(self)?)?;
+            Ok(fs::rename(&new, &path)?)
+        };
+        if let Err(err) = write() {
+            log::warn!("can't write {}: {err:#}", path.display());
+        }
+    }
+
+    fn order(&self) -> Order {
+        Order {
+            by: pane::by(self.sort_by),
+            down: self.down,
+        }
+    }
+}
+
+struct Open {
+    pane: Pane,
+    rows: Rc<Rows>,
+}
+
+impl Open {
+    fn folder(&self) -> Option<&Path> {
+        self.pane.place.folder()
+    }
+}
+
+/// What an entry in the menu does, or a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Open,
+    Cut,
+    Copy,
+    Paste,
+    Rename,
+    Trash,
+    NewFolder,
+    Hidden,
+    Undo,
+    Redo,
+    Up,
+    Back,
+    Forward,
+    Again,
+    PutBack,
+    Delete,
+    EmptyTrash,
+}
+
+impl Act {
+    fn from_key(what: &str) -> Option<Self> {
+        Some(match what {
+            "copy" => Act::Copy,
+            "cut" => Act::Cut,
+            "paste" => Act::Paste,
+            "rename" => Act::Rename,
+            "trash" => Act::Trash,
+            "new-folder" => Act::NewFolder,
+            "hidden" => Act::Hidden,
+            "undo" => Act::Undo,
+            "redo" => Act::Redo,
+            "up" => Act::Up,
+            "back" => Act::Back,
+            "forward" => Act::Forward,
+            "again" => Act::Again,
+            _ => return None,
+        })
+    }
+}
+
+type Then = Box<dyn FnOnce(&Rc<App>, i32, SharedString)>;
+
+/// A question that waits for its turn. There is room for one at a time.
+struct Ask {
+    question: ui::Question,
+    words: String,
+    then: Then,
+}
+
+struct State {
+    likes: Likes,
+    spots: Vec<Spot>,
+    /// One, or in columns one after the other.
+    open: Vec<Open>,
+    back: Vec<Place>,
+    forward: Vec<Place>,
+    /// What was cut or copied, and whether it was cut.
+    held: Option<(Vec<PathBuf>, bool)>,
+    /// Which column the dragged files are from.
+    dragged: usize,
+    works: Vec<Work>,
+    next: u64,
+    asks: VecDeque<Ask>,
+    asking: Option<(i32, Then)>,
+    /// These are chosen as soon as they are there.
+    wanted: Option<(PathBuf, Vec<OsString>)>,
+    menu: (i32, Vec<Option<Act>>),
+    typed: String,
+    closing: bool,
+}
+
+pub struct App {
+    window: Weak<ui::FilesWindow>,
+    /// For what goes on after a callback, like a question.
+    me: std::rc::Weak<App>,
+    state: RefCell<State>,
+    shelves: Rc<VecModel<ui::Shelf>>,
+    works: Rc<VecModel<ui::Work>>,
+    history: Arc<Mutex<History>>,
+    tell: Sender<Told>,
+    told: Receiver<Told>,
+    typing: Timer,
+    /// The message with "Undo" in it, and whether something else was done since.
+    toast: Cell<Option<i32>>,
+}
+
+/// An open window.
+pub struct Files {
+    pub window: ui::FilesWindow,
+    pub app: Rc<App>,
+}
+
+pub fn run(folder: Option<PathBuf>) -> anyhow::Result<()> {
+    let files = open(folder)?;
+    slint::set_xdg_app_id(APP_ID)?;
+    watch(&files.window)?;
+    // What a power cut left half copied.
+    thread::spawn(engine::clean_up);
+    files.window.run().context("the window stopped")
+}
+
+/// The window, not shown yet.
+pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
+    let window = ui::FilesWindow::new().context("can't open a window")?;
+    connect_kit(&window);
+    show_settings(&window);
+    let (tell, told) = channel();
+    let app = Rc::new_cyclic(|me| App {
+        me: me.clone(),
+        window: window.as_weak(),
+        state: RefCell::new(State {
+            likes: Likes::load(),
+            spots: Vec::new(),
+            open: Vec::new(),
+            back: Vec::new(),
+            forward: Vec::new(),
+            held: None,
+            dragged: 0,
+            works: Vec::new(),
+            next: 0,
+            asks: VecDeque::new(),
+            asking: None,
+            wanted: None,
+            menu: (0, Vec::new()),
+            typed: String::new(),
+            closing: false,
+        }),
+        shelves: Rc::default(),
+        works: Rc::default(),
+        history: Arc::default(),
+        tell,
+        told,
+        typing: Timer::default(),
+        toast: Cell::new(None),
+    });
+    window.set_shelves(app.shelves.clone().into());
+    window.set_works(app.works.clone().into());
+    connect(&window, &app);
+    app.show_places();
+    let likes = app.state.borrow().likes;
+    window.set_view(likes.view);
+    window.set_sort_by(likes.sort_by);
+    window.set_down(likes.down);
+    let folder = folder.and_then(|folder| fs::canonicalize(folder).ok());
+    let folder = folder.map(|path| match path.is_dir() {
+        true => (path, None),
+        // A file: the folder it is in, with it chosen.
+        false => (
+            path.parent().unwrap_or(Path::new("/")).to_path_buf(),
+            path.file_name().map(OsStr::to_owned),
+        ),
+    });
+    let (folder, file) = folder.unwrap_or_else(|| (places::home(), None));
+    app.open_at(Place::Folder(folder), file);
+    Ok(Files { window, app })
+}
+
+/// What the design kit draws by itself: icons, glows, edges, menus' glass.
+fn connect_kit(window: &ui::FilesWindow) {
+    use ui::{Art, Theme};
+    porcelain_kit::connect!(window);
+}
+
+fn show_settings(window: &ui::FilesWindow) {
+    // A broken file is probably halfway through an edit; the next save brings a new try.
+    let Some(appearance) = config::appearance() else {
+        return;
+    };
+    let theme = window.global::<ui::Theme>();
+    theme.set_reduce_motion(appearance.reduce_motion);
+    theme.set_dark(appearance.dark_mode);
+    theme.set_solid(appearance.reduce_transparency);
+}
+
+/// Follows the settings, and which disks are in. The thread sleeps until the system says that
+/// something changed; nothing polls.
+fn watch(window: &ui::FilesWindow) -> anyhow::Result<()> {
+    let settings = config::Watcher::new().context("can't watch the settings folder")?;
+    let disks = fs::File::open("/proc/self/mountinfo").context("can't watch the disks")?;
+    let weak = window.as_weak();
+    thread::Builder::new()
+        .name("files-watch".into())
+        .spawn(move || {
+            loop {
+                let mut changed = [
+                    PollFd::from_borrowed_fd(settings.as_fd(), PollFlags::IN),
+                    PollFd::from_borrowed_fd(disks.as_fd(), PollFlags::PRI),
+                ];
+                match poll(&mut changed, None) {
+                    Ok(_) => {}
+                    Err(rustix::io::Errno::INTR) => continue,
+                    Err(err) => return log::warn!("can't wait for changes: {err}"),
+                }
+                let [settings_changed, disks_changed] =
+                    changed.each_ref().map(|one| !one.revents().is_empty());
+                settings.drain();
+                if disks_changed {
+                    engine::clean_up();
+                }
+                let told = weak.upgrade_in_event_loop(move |window| {
+                    if settings_changed {
+                        window.invoke_settings_changed();
+                    }
+                    if disks_changed {
+                        window.invoke_disks_changed();
+                    }
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+        })?;
+    Ok(())
+}
+
+fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
+    /// Wraps what a callback does.
+    macro_rules! on {
+        ($callback:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {{
+            let weak = Rc::downgrade(app);
+            window.$callback(move |$($arg),*| {
+                let Some($app) = weak.upgrade() else { return Default::default() };
+                $body
+            });
+        }};
+    }
+    on!(on_went, |app, i| {
+        let place = app.state.borrow().spots.get(i as usize).map(|s| s.place.clone());
+        if let Some(place) = place {
+            app.go(place);
+        }
+    });
+    on!(on_stepped, |app, i| if let Some(place) = app.step(i) {
+        app.go(place);
+    });
+    on!(on_viewed, |app, view| app.view(view));
+    on!(on_sorted, |app, column, down| {
+        let mut state = app.state.borrow_mut();
+        state.likes.sort_by = column;
+        state.likes.down = down;
+        state.likes.save();
+        for open in &state.open {
+            open.pane.sort(state.likes.order());
+        }
+    });
+    on!(on_clicked, |app, c, i, more, range| {
+        app.clicked(c as usize, i as usize, more, range)
+    });
+    on!(on_opened, |app, c, i| app.opened(c as usize, i as usize));
+    on!(on_boxed, |app, c, across, from_x, to_x, from_y, to_y, more| {
+        let Some(rows) = app.rows(c as usize) else { return };
+        let count = rows.row_count() as i32;
+        let boxed = (from_y..=to_y.min(count / across.max(1)))
+            .flat_map(|y| (from_x..=to_x).map(move |x| (y * across + x) as usize));
+        rows.boxed(boxed, more);
+        app.choice_changed(c as usize);
+    });
+    on!(on_nothing, |app, c| {
+        if let Some(rows) = app.rows(c as usize) {
+            rows.choose([]);
+        }
+        app.choice_changed(c as usize);
+    });
+    on!(on_everything, |app, c| {
+        if let Some(rows) = app.rows(c as usize) {
+            rows.choose_all();
+        }
+        app.choice_changed(c as usize);
+    });
+    on!(on_grabbed, |app, c, _i| app.state.borrow_mut().dragged = c as usize);
+    on!(on_takes, |app, c, folder| {
+        let place = app.target(c as usize, folder);
+        place.is_some_and(|place| app.takes(&place))
+    });
+    on!(on_dropped, |app, c, folder, copy| {
+        if let Some(place) = app.target(c as usize, folder) {
+            app.dropped(place, copy);
+        }
+    });
+    on!(on_takes_place, |app, i| {
+        let place = app.state.borrow().spots.get(i as usize).map(|s| s.place.clone());
+        place.is_some_and(|place| app.takes(&place))
+    });
+    on!(on_dropped_place, |app, i, copy| {
+        let place = app.state.borrow().spots.get(i as usize).map(|s| s.place.clone());
+        if let Some(place) = place {
+            app.dropped(place, copy);
+        }
+    });
+    on!(on_takes_step, |app, i| {
+        app.step(i).is_some_and(|place| app.takes(&place))
+    });
+    on!(on_dropped_step, |app, i, copy| if let Some(place) = app.step(i) {
+        app.dropped(place, copy);
+    });
+    on!(on_menu, |app, c, i, x, y| app.menu(c as usize, i, x, y));
+    on!(on_menu_picked, |app, ticket, i| {
+        let act = {
+            let state = app.state.borrow();
+            let mine = state.menu.0 == ticket;
+            mine.then(|| state.menu.1.get(i as usize).copied().flatten())
+        };
+        if let Some(act) = act.flatten() {
+            app.act(act);
+        }
+    });
+    on!(on_act, |app, what| if let Some(act) = Act::from_key(&what) {
+        app.act(act);
+    });
+    on!(on_typed, |app, text| app.typed(&text));
+    on!(on_pause_changed, |app, i, paused| {
+        if let Some(work) = app.shown_work(i as usize) {
+            let mut state = app.state.borrow_mut();
+            state.works[work].paused = paused;
+            state.works[work].control.pause(paused);
+        }
+    });
+    on!(on_stopped, |app, i| if let Some(work) = app.shown_work(i as usize) {
+        app.state.borrow().works[work].control.stop();
+    });
+    on!(on_news, |app| app.news());
+    on!(on_disks_changed, |app| app.disks_changed());
+    let weak = window.as_weak();
+    window.on_settings_changed(move || {
+        if let Some(window) = weak.upgrade() {
+            show_settings(&window);
+        }
+    });
+    let weak = Rc::downgrade(app);
+    let dialogs = window.global::<ui::Dialogs>();
+    dialogs.on_answered(move |ticket, button, words| {
+        if let Some(app) = weak.upgrade() {
+            app.answered(ticket, button, words);
+        }
+    });
+    let weak = Rc::downgrade(app);
+    window.global::<ui::Toasts>().on_acted(move |ticket| {
+        if let Some(app) = weak.upgrade()
+            && app.toast.get() == Some(ticket)
+        {
+            app.act(Act::Undo);
+        }
+    });
+    let weak = Rc::downgrade(app);
+    window.window().on_close_requested(move || match weak.upgrade() {
+        Some(app) => app.close(),
+        None => CloseRequestResponse::HideWindow,
+    });
+}
+
+impl App {
+    fn window(&self) -> ui::FilesWindow {
+        self.window.unwrap()
+    }
+
+    /// Calls `news` in the window, from any thread.
+    fn teller(&self) -> impl Fn() + Send + Clone + 'static {
+        let weak = self.window.clone();
+        move || {
+            let _ = weak.upgrade_in_event_loop(|window| window.invoke_news());
+        }
+    }
+
+    fn rows(&self, column: usize) -> Option<Rc<Rows>> {
+        let state = self.state.borrow();
+        state.open.get(column).map(|open| open.rows.clone())
+    }
+
+    /// The column with the keyboard: what is chosen there is meant.
+    fn active(&self) -> usize {
+        let last = self.state.borrow().open.len().saturating_sub(1);
+        match self.window().get_view() {
+            COLUMNS => (self.window().get_active().max(0) as usize).min(last),
+            _ => 0,
+        }
+    }
+
+    /// The folder that is open: new things go there.
+    fn here(&self) -> Option<Place> {
+        let state = self.state.borrow();
+        state.open.last().map(|open| open.pane.place.clone())
+    }
+
+    // ---- Going around
+
+    fn go(&self, place: Place) {
+        let Some(here) = self.here() else { return };
+        if here == place {
+            // Columns may show more than that place.
+            if self.state.borrow().open.len() > 1 {
+                self.open_at(place, None);
+            }
+            return self.window().invoke_hold();
+        }
+        // Coming out of a folder, that one is where you are.
+        let from = match (&here, &place) {
+            (Place::Folder(here), Place::Folder(to)) => here
+                .strip_prefix(to)
+                .ok()
+                .and_then(|rest| Some(rest.components().next()?.as_os_str().to_owned())),
+            _ => None,
+        };
+        self.remember(here);
+        self.open_at(place, from);
+    }
+
+    fn remember(&self, here: Place) {
+        let mut state = self.state.borrow_mut();
+        state.back.push(here);
+        state.forward.clear();
+    }
+
+    /// Shows a place, with something in it chosen.
+    fn open_at(&self, place: Place, chosen: Option<OsString>) {
+        let window = self.window();
+        let columns = window.get_view() == COLUMNS;
+        // In columns also the folders on the way there.
+        let mut way = vec![(place.clone(), chosen.clone())];
+        if columns && place != Place::Trash {
+            let steps = places::way(&self.state.borrow().spots, &place);
+            let names = steps.iter().skip(1).map(|(_, step)| match step {
+                Place::Folder(path) => path.file_name().map(OsStr::to_owned),
+                Place::Trash => None,
+            });
+            let names: Vec<_> = names.chain([chosen.clone()]).collect();
+            way = steps.into_iter().map(|(_, step)| step).zip(names).collect();
+        }
+        let open: Vec<Open> = way.iter().map(|(place, _)| self.open_pane(place)).collect();
+        let mut starts = Vec::new();
+        for (open, (_, chosen)) in open.iter().zip(way) {
+            open.pane.wait(SOON);
+            if let Some(shown) = open.pane.take() {
+                open.rows.show(shown);
+            }
+            let start = chosen
+                .as_deref()
+                .and_then(|name| open.rows.shown().find(name));
+            open.rows.choose(chosen);
+            starts.push(start.map_or(-1, |start| start as i32));
+        }
+        let start = *starts.last().unwrap_or(&-1);
+        // In a big folder it can come later.
+        let late = place.folder().zip(chosen).filter(|_| start < 0);
+        self.state.borrow_mut().wanted =
+            late.map(|(folder, name)| (folder.to_path_buf(), vec![name]));
+        window.set_start(start);
+        window.set_current(start);
+        if columns {
+            let shelves = open.iter().zip(starts).map(|(open, start)| ui::Shelf {
+                files: ModelRc::from(open.rows.clone()),
+                start,
+            });
+            self.shelves.set_vec(shelves.collect::<Vec<_>>());
+            window.set_active(open.len() as i32 - 1);
+        } else {
+            self.shelves.set_vec(Vec::new());
+        }
+        if let Some(last) = open.last() {
+            window.set_files(ModelRc::from(last.rows.clone()));
+        }
+        self.state.borrow_mut().open = open;
+        self.show_where();
+        self.show_state();
+        window.invoke_hold();
+    }
+
+    fn open_pane(&self, place: &Place) -> Open {
+        let likes = self.state.borrow().likes;
+        Open {
+            pane: Pane::open(place.clone(), likes.order(), likes.hidden, self.teller()),
+            rows: Rc::new(Rows::new(place.clone(), self.teller())),
+        }
+    }
+
+    fn view(&self, view: i32) {
+        let window = self.window();
+        if window.get_view() == view {
+            return;
+        }
+        let active = self.active();
+        let chosen = self.rows(active).and_then(|rows| {
+            let first = *rows.chosen_rows().first()?;
+            let shown = rows.shown();
+            Some(shown.key(first).to_owned())
+        });
+        // A folder that is chosen in one column is open in the next.
+        let last = self.state.borrow().open.len().saturating_sub(1);
+        let chosen = chosen.filter(|_| active == last);
+        let here = self.here();
+        window.set_view(view);
+        {
+            let mut state = self.state.borrow_mut();
+            state.likes.view = view;
+            state.likes.save();
+        }
+        if let Some(here) = here {
+            self.open_at(here, chosen);
+        }
+    }
+
+    fn step(&self, index: i32) -> Option<Place> {
+        let here = self.here()?;
+        let way = places::way(&self.state.borrow().spots, &here);
+        way.into_iter().nth(index as usize).map(|(_, place)| place)
+    }
+
+    fn show_places(&self) {
+        let spots = places::all();
+        let mut rows = Vec::new();
+        // The heading over the disks takes a row, too: the rows and spots have the same places.
+        let mut with_heading: Vec<Spot> = Vec::new();
+        for spot in spots {
+            if spot.is_disk && !with_heading.iter().any(|spot| spot.is_disk) {
+                rows.push(ui::Choice {
+                    text: "Disks".into(),
+                    heading: true,
+                    ..Default::default()
+                });
+                // Never picked, and never around anything.
+                with_heading.push(Spot {
+                    icon: "",
+                    name: String::new(),
+                    place: Place::Folder(PathBuf::new()),
+                    is_disk: false,
+                });
+            }
+            rows.push(ui::Choice {
+                icon: spot.icon.into(),
+                text: spot.name.as_str().into(),
+                ..Default::default()
+            });
+            with_heading.push(spot);
+        }
+        self.state.borrow_mut().spots = with_heading;
+        self.window().set_places(ModelRc::new(VecModel::from(rows)));
+    }
+
+    fn disks_changed(&self) {
+        self.show_places();
+        self.show_where();
+    }
+
+    /// The title, the way there, and the place on the left.
+    fn show_where(&self) {
+        let Some(here) = self.here() else { return };
+        let window = self.window();
+        let state = self.state.borrow();
+        let way = places::way(&state.spots, &here);
+        window.set_name(way.last().map_or("Files", |(name, _)| name).into());
+        let names: Vec<SharedString> = way.iter().map(|(name, _)| name.into()).collect();
+        window.set_path(ModelRc::new(VecModel::from(names)));
+        window.set_place(places::around(&state.spots, &here).map_or(-1, |i| i as i32));
+        window.set_trash(here == Place::Trash);
+        window.set_can_back(!state.back.is_empty());
+        window.set_can_forward(!state.forward.is_empty());
+    }
+
+    // ---- What is there
+
+    /// Something came from another thread.
+    fn news(&self) {
+        while let Ok(told) = self.told.try_recv() {
+            self.hear(told);
+        }
+        let open: Vec<(Rc<Rows>, Option<pane::Shown>)> = {
+            let state = self.state.borrow();
+            let all = state.open.iter();
+            all.map(|open| (open.rows.clone(), open.pane.take())).collect()
+        };
+        let mut gone = None;
+        let active = self.active();
+        for (column, (rows, shown)) in open.into_iter().enumerate() {
+            rows.take_counts();
+            let Some(shown) = shown else { continue };
+            if matches!(shown.ended.as_deref(), Some(Fault::Gone)) {
+                gone = gone.or(Some(column));
+            }
+            // The one with the keyboard stays the same, wherever it is now.
+            let window = self.window();
+            if column == active && window.get_view() != COLUMNS {
+                let current = window.get_current();
+                let at = (current >= 0 && (current as usize) < rows.row_count())
+                    .then(|| rows.shown().key(current as usize).to_owned());
+                let at = at.and_then(|key| shown.find(&key));
+                window.set_current(at.map_or(-1, |at| at as i32));
+            }
+            rows.show(shown);
+            self.choose_wanted(column);
+        }
+        if let Some(column) = gone {
+            self.folder_gone(column);
+        }
+        self.show_state();
+    }
+
+    /// Goes to the closest folder that is still there.
+    fn folder_gone(&self, column: usize) {
+        let place = {
+            let state = self.state.borrow();
+            state.open.get(column).map(|open| open.pane.place.clone())
+        };
+        let Some(Place::Folder(path)) = place else {
+            return;
+        };
+        // The folders before it are still there.
+        if self.window().get_view() == COLUMNS && column > 0 {
+            return self.show_next(column - 1, None);
+        }
+        let left = path.ancestors().skip(1).find(|path| path.is_dir());
+        let left = left.unwrap_or(Path::new("/")).to_path_buf();
+        // Not to where a stick was: there is nothing.
+        let left = match left.starts_with("/run/media") {
+            true => places::home(),
+            false => left,
+        };
+        self.open_at(Place::Folder(left), None);
+    }
+
+    fn choose_wanted(&self, column: usize) {
+        let mut state = self.state.borrow_mut();
+        let Some((folder, names)) = &state.wanted else {
+            return;
+        };
+        let Some(open) = state.open.get(column) else {
+            return;
+        };
+        if open.folder() != Some(folder) {
+            return;
+        }
+        let shown = open.rows.shown();
+        let first = names.iter().filter_map(|name| shown.find(name)).min();
+        // All of them came at once, or the last one is still to come.
+        let all_there = names.iter().all(|name| shown.find(name).is_some());
+        drop(shown);
+        let Some(first) = first.filter(|_| all_there) else {
+            return;
+        };
+        let one = names.len() == 1;
+        let rows = open.rows.clone();
+        rows.choose(names.clone());
+        state.wanted = None;
+        drop(state);
+        let window = self.window();
+        if window.get_view() == COLUMNS {
+            window.set_active(column as i32);
+        } else {
+            window.set_current(first as i32);
+            if one {
+                window.invoke_enter();
+            }
+        }
+    }
+
+    /// How many there are, how many are chosen, and what to show instead of files.
+    fn show_state(&self) {
+        let window = self.window();
+        let active = self.active();
+        let state = self.state.borrow();
+        let (Some(open), Some(last)) = (state.open.get(active), state.open.last()) else {
+            return;
+        };
+        let chosen = open.rows.chosen_rows();
+        window.set_chosen(chosen.len() as i32);
+        let shown = open.rows.shown();
+        let count = if chosen.is_empty() || (active + 1 < state.open.len()) {
+            words::items(last.rows.row_count() as u64)
+        } else {
+            let sizes = chosen.iter().map(|&row| shown.entry(row).size);
+            let count = format!("{} of {} chosen", chosen.len(), shown.len());
+            match sizes.sum() {
+                0 => count,
+                size => format!("{count}, {}", words::size(size)),
+            }
+        };
+        window.set_count(count.into());
+        let shown = last.rows.shown();
+        let room = shown.free.map(|free| format!("{} free", words::size(free)));
+        window.set_room(room.unwrap_or_default().into());
+        let (icon, title) = match (&shown.ended, shown.len()) {
+            (Some(fault), _) => ("alert-circle", fault.to_string()),
+            (None, 0) if !shown.reading => match last.pane.place {
+                Place::Trash => ("trash-2", "Empty".into()),
+                Place::Folder(_) => ("folder", "Empty".into()),
+            },
+            _ => ("", String::new()),
+        };
+        window.set_state_icon(icon.into());
+        window.set_state_title(title.into());
+    }
+
+    // ---- Choosing and opening
+
+    fn clicked(&self, column: usize, row: usize, more: bool, range: bool) {
+        let Some(rows) = self.rows(column) else { return };
+        rows.click(row, more, range);
+        self.state.borrow_mut().wanted = None;
+        self.choice_changed(column);
+    }
+
+    /// In columns, the chosen folder opens in the next one.
+    fn choice_changed(&self, column: usize) {
+        let window = self.window();
+        if window.get_view() == COLUMNS {
+            window.set_active(column as i32);
+            let next = self.rows(column).and_then(|rows| {
+                let chosen = rows.chosen_rows();
+                let &[row] = &chosen[..] else { return None };
+                let folder = rows.shown().entry(row).kind.is_folder();
+                let path = rows.path(row).filter(|_| folder)?;
+                Some(Place::Folder(path))
+            });
+            self.show_next(column, next);
+        }
+        self.show_state();
+    }
+
+    fn show_next(&self, column: usize, next: Option<Place>) {
+        let (here, trash) = {
+            let state = self.state.borrow();
+            let place = |at: usize| state.open.get(at).map(|open| open.pane.place.clone());
+            if place(column + 1) == next && state.open.len() <= column + 2 {
+                return;
+            }
+            (place(state.open.len() - 1), place(column) == Some(Place::Trash))
+        };
+        // Nothing in the trash opens.
+        let next = next.filter(|_| !trash);
+        let open = next.map(|place| {
+            let open = self.open_pane(&place);
+            open.pane.wait(SOON);
+            if let Some(shown) = open.pane.take() {
+                open.rows.show(shown);
+            }
+            open
+        });
+        while self.shelves.row_count() > column + 1 {
+            self.shelves.remove(self.shelves.row_count() - 1);
+        }
+        let mut state = self.state.borrow_mut();
+        state.open.truncate(column + 1);
+        if let Some(open) = open {
+            self.shelves.push(ui::Shelf {
+                files: ModelRc::from(open.rows.clone()),
+                start: -1,
+            });
+            state.open.push(open);
+        }
+        drop(state);
+        if let (Some(here), Some(now)) = (here, self.here())
+            && here != now
+        {
+            self.remember(here);
+        }
+        self.show_where();
+    }
+
+    fn opened(&self, column: usize, row: usize) {
+        let Some(rows) = self.rows(column) else { return };
+        let trash = self.here() == Some(Place::Trash);
+        if trash || row >= rows.row_count() {
+            return;
+        }
+        let mut open = vec![row];
+        if rows.is_chosen(row) {
+            open = rows.chosen_rows();
+        }
+        if let &[row] = &open[..]
+            && rows.shown().entry(row).kind.is_folder()
+        {
+            // In columns it is open already.
+            if self.window().get_view() != COLUMNS
+                && let Some(path) = rows.path(row)
+            {
+                self.go(Place::Folder(path));
+            }
+            return;
+        }
+        for row in open {
+            let folder = rows.shown().entry(row).kind.is_folder();
+            if let Some(path) = rows.path(row).filter(|_| !folder) {
+                self.open_file(path);
+            }
+        }
+    }
+
+    /// With the app that is meant for it.
+    fn open_file(&self, path: PathBuf) {
+        let weak = self.window.clone();
+        let name = path.file_name().unwrap_or_default();
+        let name = name.to_string_lossy().into_owned();
+        let run = move || {
+            let mut open = Command::new("gio");
+            open.arg("open").arg(&path).stdin(Stdio::null());
+            let opened = open.stdout(Stdio::null()).stderr(Stdio::null()).status();
+            if !opened.is_ok_and(|status| status.success()) {
+                let _ = weak.upgrade_in_event_loop(move |window| {
+                    let toasts = window.global::<ui::Toasts>();
+                    toasts.invoke_say(format!("No app opens “{name}”").into(), "".into());
+                });
+            }
+        };
+        thread::spawn(run);
+    }
+
+    /// Goes to the file whose name starts like this.
+    fn typed(self: &Rc<Self>, text: &str) {
+        if text.chars().any(char::is_control) {
+            return;
+        }
+        let text = {
+            let mut state = self.state.borrow_mut();
+            state.typed.push_str(text);
+            state.typed.clone()
+        };
+        let weak = Rc::downgrade(self);
+        self.typing
+            .start(slint::TimerMode::SingleShot, TYPING, move || {
+                if let Some(app) = weak.upgrade() {
+                    app.state.borrow_mut().typed.clear();
+                }
+            });
+        let column = self.active();
+        let Some(rows) = self.rows(column) else { return };
+        let Some(row) = rows.starting_with(&text) else {
+            return;
+        };
+        let window = self.window();
+        if window.get_view() == COLUMNS {
+            self.clicked(column, row, false, false);
+        } else {
+            window.set_current(row as i32);
+            window.invoke_enter();
+        }
+    }
+
+    // ---- Dragging
+
+    /// Where something goes that is dropped there: into a folder in the list, or the list's own.
+    fn target(&self, column: usize, folder: i32) -> Option<Place> {
+        let state = self.state.borrow();
+        let open = state.open.get(column)?;
+        match folder {
+            ..0 => Some(open.pane.place.clone()),
+            _ if open.pane.place == Place::Trash => None,
+            row => open.rows.path(row as usize).map(Place::Folder),
+        }
+    }
+
+    fn takes(&self, to: &Place) -> bool {
+        let state = self.state.borrow();
+        let Some(from) = state.open.get(state.dragged) else {
+            return false;
+        };
+        // Things in the trash are put back, not moved.
+        let Some(folder) = from.folder() else {
+            return false;
+        };
+        match to {
+            Place::Trash => true,
+            Place::Folder(to) if to.as_os_str().is_empty() || to == folder => false,
+            Place::Folder(to) => {
+                let inside = to.strip_prefix(folder).ok();
+                let into = inside.and_then(|rest| rest.components().next());
+                let into = into.and_then(|first| from.rows.shown().find(first.as_os_str()));
+                !into.is_some_and(|row| from.rows.is_chosen(row))
+            }
+        }
+    }
+
+    fn dropped(self: &Rc<Self>, to: Place, copy: bool) {
+        let from = self.state.borrow().dragged;
+        let Some(rows) = self.rows(from) else { return };
+        let paths = rows.chosen_paths();
+        match to {
+            Place::Trash => self.trash(paths),
+            Place::Folder(folder) => {
+                // To another disk it is a copy, as nobody expects a stick's files to leave it.
+                let disk = |path: &Path| fs::symlink_metadata(path).map(|meta| meta.dev()).ok();
+                let other = paths.first().and_then(|path| disk(path)) != disk(&folder);
+                self.put(paths, folder, copy || other);
+            }
+        }
+    }
+
+    // ---- The menu and the keys
+
+    fn menu(&self, column: usize, row: i32, x: f32, y: f32) {
+        let item = |act, text: &str, icon: &str, key: &str| {
+            let item = ui::MenuItem {
+                text: text.into(),
+                icon: icon.into(),
+                key: key.into(),
+                ..Default::default()
+            };
+            (Some(act), item)
+        };
+        let line = || {
+            let item = ui::MenuItem {
+                line: true,
+                ..Default::default()
+            };
+            (None, item)
+        };
+        let trash = self.here() == Some(Place::Trash);
+        let one = self.rows(column).is_some_and(|rows| rows.chosen_count() == 1);
+        let mut items = Vec::new();
+        if trash && row >= 0 {
+            items.push(item(Act::PutBack, "Put back", "rotate-ccw", ""));
+            items.push(line());
+            items.push(item(Act::Delete, "Delete for good", "trash-2", "Delete"));
+        } else if trash {
+            if self.rows(0).is_some_and(|rows| rows.row_count() > 0) {
+                items.push(item(Act::EmptyTrash, "Empty Trash", "trash-2", ""));
+            }
+        } else if row >= 0 {
+            items.push(item(Act::Open, "Open", "external-link", "Enter"));
+            items.push(line());
+            items.push(item(Act::Cut, "Cut", "scissors", "Ctrl X"));
+            items.push(item(Act::Copy, "Copy", "copy", "Ctrl C"));
+            if one {
+                items.push(item(Act::Rename, "Rename", "edit-2", "F2"));
+            }
+            items.push(line());
+            items.push(item(Act::Trash, "Move to Trash", "trash-2", "Delete"));
+        } else {
+            items.push(item(Act::NewFolder, "New folder", "folder-plus", "Ctrl N"));
+            if self.state.borrow().held.is_some() {
+                items.push(item(Act::Paste, "Paste", "clipboard", "Ctrl V"));
+            }
+            items.push(line());
+            let mut hidden = item(Act::Hidden, "Hidden files", "eye", "Ctrl H");
+            hidden.1.tick = self.state.borrow().likes.hidden;
+            items.push(hidden);
+        }
+        if items.is_empty() {
+            return;
+        }
+        let (acts, items): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+        let items = ModelRc::new(VecModel::from(items));
+        let ticket = self.window().invoke_show_menu(items, x, y);
+        self.state.borrow_mut().menu = (ticket, acts);
+    }
+
+    fn act(self: &Rc<Self>, act: Act) {
+        let column = self.active();
+        let Some(rows) = self.rows(column) else { return };
+        let trash = self.here() == Some(Place::Trash);
+        let chosen = rows.chosen_paths();
+        match act {
+            Act::Open => {
+                if let Some(&row) = rows.chosen_rows().first() {
+                    self.opened(column, row);
+                }
+            }
+            Act::Copy | Act::Cut if !trash && !chosen.is_empty() => {
+                self.state.borrow_mut().held = Some((chosen, act == Act::Cut));
+            }
+            Act::Paste => self.paste(),
+            Act::Rename if !trash => {
+                if let [path] = &chosen[..] {
+                    let name = path.file_name().unwrap_or_default();
+                    self.ask_name(path.clone(), name.to_string_lossy().into(), "");
+                }
+            }
+            Act::Trash if trash => self.act(Act::Delete),
+            Act::Trash if !chosen.is_empty() => self.trash(chosen),
+            Act::NewFolder => self.ask_folder("New folder".into(), ""),
+            Act::Hidden => {
+                let mut state = self.state.borrow_mut();
+                state.likes.hidden = !state.likes.hidden;
+                state.likes.save();
+                for open in &state.open {
+                    open.pane.show_hidden(state.likes.hidden);
+                }
+            }
+            Act::Undo | Act::Redo => self.undo(act == Act::Redo),
+            Act::Up => {
+                let Some(Place::Folder(here)) = self.here() else {
+                    return;
+                };
+                let spots = &self.state.borrow().spots.clone();
+                // Over a stick there is nothing of interest.
+                let top = |spot: &Spot| spot.is_disk && spot.place.folder() == Some(&here);
+                if let Some(up) = here.parent().filter(|_| !spots.iter().any(top)) {
+                    self.go(Place::Folder(up.to_path_buf()));
+                }
+            }
+            Act::Back | Act::Forward => self.travel(act == Act::Back),
+            Act::Again => {
+                for open in &mut self.state.borrow_mut().open {
+                    open.pane.again();
+                }
+            }
+            Act::PutBack => {
+                let trashed = self.chosen_trashed();
+                if !trashed.is_empty() {
+                    self.put_back(trashed);
+                }
+            }
+            Act::Delete => {
+                let trashed = self.chosen_trashed();
+                if !trashed.is_empty() {
+                    self.ask_delete(trashed, false);
+                }
+            }
+            Act::EmptyTrash => {
+                let all = rows.shown().trashed.to_vec();
+                self.ask_delete(all, true);
+            }
+            Act::Copy | Act::Cut | Act::Rename | Act::Trash => {}
+        }
+    }
+
+    fn travel(&self, back: bool) {
+        let Some(here) = self.here() else { return };
+        let place = {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let (from, to) = match back {
+                true => (&mut state.back, &mut state.forward),
+                false => (&mut state.forward, &mut state.back),
+            };
+            // Folders that are gone by now are left out.
+            let there = |place: &Place| place.folder().is_none_or(Path::is_dir);
+            let place = loop {
+                match from.pop() {
+                    Some(place) if place != here && there(&place) => break Some(place),
+                    Some(_) => {}
+                    None => break None,
+                }
+            };
+            if place.is_some() {
+                to.push(here.clone());
+            }
+            place
+        };
+        match place {
+            Some(place) => {
+                let from = match (&here, &place) {
+                    (Place::Folder(here), Place::Folder(to)) if here.parent() == Some(to) => {
+                        here.file_name().map(OsStr::to_owned)
+                    }
+                    _ => None,
+                };
+                self.open_at(place, from);
+            }
+            None => self.show_where(),
+        }
+    }
+
+    // ---- Questions
+
+    fn ask(self: &Rc<Self>, ask: Ask) {
+        self.state.borrow_mut().asks.push_back(ask);
+        self.ask_next();
+    }
+
+    fn ask_next(&self) {
+        let ask = {
+            let mut state = self.state.borrow_mut();
+            if state.asking.is_some() {
+                return;
+            }
+            let Some(ask) = state.asks.pop_front() else {
+                return;
+            };
+            ask
+        };
+        let dialogs = self.window().global::<ui::Dialogs>().invoke_ask(ask.question, ask.words.into());
+        self.state.borrow_mut().asking = Some((dialogs, ask.then));
+    }
+
+    fn answered(self: &Rc<Self>, ticket: i32, button: i32, words: SharedString) {
+        let asking = self.state.borrow_mut().asking.take();
+        let Some((_, then)) = asking.filter(|(mine, _)| *mine == ticket) else {
+            return;
+        };
+        self.window().invoke_hold();
+        // The question closes first, so that the next one gets the keyboard.
+        let app = self.clone();
+        Timer::single_shot(Duration::ZERO, move || {
+            then(&app, button, words);
+            app.ask_next();
+        });
+    }
+
+    /// Tells something that can't be missed.
+    fn tell(self: &Rc<Self>, title: String, text: String) {
+        self.ask(Ask {
+            question: question(title, text, "", &["OK"]),
+            words: String::new(),
+            then: Box::new(|_, _, _| {}),
+        });
+    }
+
+    fn ask_name(self: &Rc<Self>, path: PathBuf, name: String, trouble: &str) {
+        self.ask(Ask {
+            question: question("Rename".into(), trouble.into(), "Name", &["Cancel", "Rename"]),
+            words: name.clone(),
+            then: Box::new(move |app, button, words| {
+                if button != 1 || *words == *name {
+                    return;
+                }
+                match engine::rename(&path, words.as_str().as_ref()) {
+                    Ok(done) => {
+                        app.did(done);
+                        app.want(path.parent(), [words.as_str().into()]);
+                    }
+                    Err(fault) => app.ask_name(path, words.into(), &fault.to_string()),
+                }
+            }),
+        });
+    }
+
+    fn ask_folder(self: &Rc<Self>, name: String, trouble: &str) {
+        let Some(Place::Folder(folder)) = self.here() else {
+            return;
+        };
+        self.ask(Ask {
+            question: question("New folder".into(), trouble.into(), "Name", &["Cancel", "Create"]),
+            words: name,
+            then: Box::new(move |app, button, words| {
+                if button != 1 {
+                    return;
+                }
+                match engine::new_folder(&folder, words.as_str().as_ref()) {
+                    Ok((path, done)) => {
+                        app.did(done);
+                        app.want(Some(&folder), path.file_name().map(OsStr::to_owned));
+                    }
+                    Err(fault) => app.ask_folder(words.into(), &fault.to_string()),
+                }
+            }),
+        });
+    }
+
+    fn ask_delete(self: &Rc<Self>, trashed: Vec<Trashed>, all: bool) {
+        let title = match &trashed[..] {
+            _ if all => "Empty the Trash?".into(),
+            [one] => {
+                let name = one.from.as_deref().unwrap_or(&one.item).file_name();
+                let name = name.unwrap_or_default().to_string_lossy();
+                format!("Delete “{name}” for good?")
+            }
+            many => format!("Delete {} for good?", words::items(many.len() as u64)),
+        };
+        let mut question = question(title, "This can't be undone.".into(), "", &["Cancel", "Delete"]);
+        question.buttons = buttons(&["Cancel", "Delete"], true);
+        self.ask(Ask {
+            question,
+            words: String::new(),
+            then: Box::new(move |app, button, _| {
+                if button == 1 {
+                    app.each(Deed::Delete, trashed, |one| {
+                        engine::delete_for_good(one).map(|()| None)
+                    });
+                }
+            }),
+        });
+    }
+
+    fn ask_clash(self: &Rc<Self>, clash: &Clash, again: bool, reply: Sender<(OnClash, bool)>) {
+        let name = clash.to.file_name().unwrap_or_default().to_string_lossy();
+        let (last, does) = match clash.both_folders {
+            true => ("Merge", OnClash::Merge),
+            false => ("Replace", OnClash::Replace),
+        };
+        let words: Vec<String> = ["Skip", "Keep both", last]
+            .iter()
+            .map(|word| match again {
+                true => format!("{word}, all"),
+                false => (*word).into(),
+            })
+            .collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        self.ask(Ask {
+            question: question(format!("“{name}” is already there"), String::new(), "", &words),
+            words: String::new(),
+            then: Box::new(move |_, button, _| {
+                let answer = match button {
+                    0 => OnClash::Skip,
+                    1 => OnClash::KeepBoth,
+                    2 => does,
+                    _ => OnClash::Stop,
+                };
+                let _ = reply.send((answer, again));
+            }),
+        });
+    }
+
+    // ---- Work
+
+    /// Something was done that can be undone.
+    fn did(&self, done: Done) {
+        self.toast.set(None);
+        self.history.lock().unwrap().add(done);
+    }
+
+    /// Chooses these when they show up.
+    fn want(&self, folder: Option<&Path>, names: impl IntoIterator<Item = OsString>) {
+        let names: Vec<_> = names.into_iter().collect();
+        if let (Some(folder), false) = (folder, names.is_empty()) {
+            self.state.borrow_mut().wanted = Some((folder.to_path_buf(), names));
+            let columns = 0..self.state.borrow().open.len();
+            columns.for_each(|column| self.choose_wanted(column));
+        }
+    }
+
+    /// Starts something on a thread of its own.
+    fn work(
+        &self,
+        deed: Deed,
+        to: Option<String>,
+        run: impl FnOnce(&Control, &mut dyn Talk) -> Report + Send + 'static,
+    ) {
+        let (id, control) = {
+            let mut state = self.state.borrow_mut();
+            state.next += 1;
+            let work = Work::new(state.next, deed, to);
+            let made = (work.id, work.control.clone());
+            state.works.push(work);
+            made
+        };
+        let (say, tell) = (self.tell.clone(), self.teller());
+        let send = move |told| {
+            let _ = say.send(told);
+            tell();
+        };
+        let mut talker = Talker {
+            id,
+            tell: send,
+            always: [None; 2],
+            asked: false,
+        };
+        thread::Builder::new()
+            .name("files-work".into())
+            .spawn(move || {
+                let report = run(&control, &mut talker);
+                (talker.tell)(Told::Ended(id, report));
+            })
+            .expect("there is room for a thread");
+        // It shows itself even if it says nothing until then.
+        let weak = self.window.clone();
+        Timer::single_shot(LONG, move || {
+            if let Some(window) = weak.upgrade() {
+                window.invoke_news();
+            }
+        });
+    }
+
+    /// The same for each of several things.
+    fn each<T: Send + 'static>(
+        &self,
+        deed: Deed,
+        all: Vec<T>,
+        one: impl Fn(&T) -> Result<Option<Step>, Fault> + Send + 'static,
+    ) where
+        T: Named,
+    {
+        self.work(deed, None, move |control, talk| {
+            let mut report = Report::default();
+            let mut now = Progress {
+                phase: Phase::Working,
+                all_items: all.len() as u64,
+                ..Default::default()
+            };
+            for thing in &all {
+                if control.check().is_err() {
+                    report.ended = Some(Fault::Stopped);
+                    break;
+                }
+                match one(thing) {
+                    Ok(step) => report.done.steps.extend(step),
+                    Err(fault) => report.problems.push(Problem {
+                        path: thing.path().to_path_buf(),
+                        fault,
+                    }),
+                }
+                now.items += 1;
+                if now.items % 64 == 0 {
+                    talk.progress(&now);
+                }
+            }
+            report
+        });
+    }
+
+    fn trash(&self, paths: Vec<PathBuf>) {
+        self.each(Deed::Trash, paths, |path| {
+            engine::trash(path).map(|trashed| Some(Step::Trashed(trashed)))
+        });
+    }
+
+    fn chosen_trashed(&self) -> Vec<Trashed> {
+        let Some(rows) = self.rows(0) else {
+            return Vec::new();
+        };
+        let chosen = rows.chosen_rows();
+        let shown = rows.shown();
+        let trashed = chosen.into_iter().filter_map(|row| shown.trashed(row));
+        trashed.cloned().collect()
+    }
+
+    fn put_back(&self, trashed: Vec<Trashed>) {
+        self.each(Deed::PutBack, trashed, |one| {
+            engine::restore(one).map(|_| None)
+        });
+    }
+
+    fn paste(&self) {
+        let Some(Place::Folder(folder)) = self.here() else {
+            return;
+        };
+        let held = {
+            let mut state = self.state.borrow_mut();
+            match &state.held {
+                // Cut things are moved once.
+                Some((_, true)) => state.held.take(),
+                held => held.clone(),
+            }
+        };
+        if let Some((paths, cut)) = held {
+            self.put(paths, folder, !cut);
+        }
+    }
+
+    fn put(&self, paths: Vec<PathBuf>, folder: PathBuf, copy: bool) {
+        // Cut and pasted where they are: nothing to do.
+        if !copy && paths.iter().all(|path| path.parent() == Some(&folder)) {
+            return;
+        }
+        let way = places::way(&self.state.borrow().spots, &Place::Folder(folder.clone()));
+        let to = way.into_iter().next_back().map(|(name, _)| name);
+        let deed = if copy { Deed::Copy } else { Deed::Move };
+        self.work(deed, to, move |control, talk| match copy {
+            true => engine::copy(&paths, &folder, control, talk),
+            false => engine::move_to(&paths, &folder, control, talk),
+        });
+    }
+
+    fn undo(&self, redo: bool) {
+        self.toast.set(None);
+        let history = self.history.clone();
+        let deed = if redo { Deed::Redo } else { Deed::Undo };
+        self.work(deed, None, move |control, talk| {
+            let mut history = history.lock().unwrap();
+            let report = match redo {
+                true => history.redo(control, talk),
+                false => history.undo(control, talk),
+            };
+            report.unwrap_or_default()
+        });
+    }
+
+    fn hear(&self, told: Told) {
+        match told {
+            Told::Progress(id, now) => {
+                let mut state = self.state.borrow_mut();
+                if let Some(work) = state.works.iter_mut().find(|work| work.id == id) {
+                    work.progress(now);
+                }
+            }
+            Told::Clash(clash, again, reply) => {
+                if let Some(app) = self.me.upgrade() {
+                    app.ask_clash(&clash, again, reply);
+                }
+            }
+            Told::Ended(id, report) => self.ended(id, report),
+        }
+        self.show_works();
+    }
+
+    fn ended(&self, id: u64, report: Report) {
+        let work = {
+            let mut state = self.state.borrow_mut();
+            let at = state.works.iter().position(|work| work.id == id);
+            at.map(|at| state.works.remove(at))
+        };
+        let Some(work) = work else { return };
+        let trouble = work::trouble(work.deed, &report);
+        let count = report.done.steps.len();
+        match work.deed {
+            Deed::Copy | Deed::Move => {
+                let folder = report.placed.first().and_then(|path| path.parent());
+                let names = report.placed.iter().filter_map(|path| path.file_name());
+                self.want(folder, names.map(OsStr::to_owned));
+                self.did(report.done);
+            }
+            Deed::Trash => {
+                let text = match &report.done.steps[..] {
+                    [Step::Trashed(one)] => {
+                        let name = one.from.as_deref().and_then(Path::file_name);
+                        let name = name.unwrap_or_default().to_string_lossy();
+                        format!("“{name}” is in the Trash")
+                    }
+                    _ => format!("{} are in the Trash", words::items(count as u64)),
+                };
+                self.did(report.done);
+                if count > 0 {
+                    let window = self.window();
+                    let toasts = window.global::<ui::Toasts>();
+                    self.toast
+                        .set(Some(toasts.invoke_say(text.into(), "Undo".into())));
+                }
+            }
+            Deed::PutBack | Deed::Delete | Deed::Undo | Deed::Redo => {}
+        }
+        // A trash on another disk isn't followed.
+        for open in &mut self.state.borrow_mut().open {
+            if open.pane.place == Place::Trash {
+                open.pane.again();
+            }
+        }
+        let state = self.state.borrow();
+        if state.closing && state.works.is_empty() {
+            let _ = self.window().hide();
+            return;
+        }
+        drop(state);
+        if let (Some((title, text)), Some(app)) = (trouble, self.me.upgrade()) {
+            app.tell(title, text);
+        }
+    }
+
+    /// What takes a little longer shows at the bottom.
+    fn show_works(&self) {
+        let state = self.state.borrow();
+        let long = state.works.iter().filter(|work| work.start.elapsed() >= LONG);
+        let rows: Vec<ui::Work> = long
+            .map(|work| ui::Work {
+                icon: work.deed.icon().into(),
+                name: work.title().into(),
+                under: work.under().into(),
+                value: work.value(),
+                paused: work.paused,
+            })
+            .collect();
+        if rows.len() != self.works.row_count() {
+            self.works.set_vec(rows);
+            return;
+        }
+        for (i, row) in rows.into_iter().enumerate() {
+            if self.works.row_data(i).as_ref() != Some(&row) {
+                self.works.set_row_data(i, row);
+            }
+        }
+    }
+
+    /// Which work the row at the bottom is.
+    fn shown_work(&self, row: usize) -> Option<usize> {
+        let state = self.state.borrow();
+        let long = state.works.iter().enumerate();
+        let mut long = long.filter(|(_, work)| work.start.elapsed() >= LONG);
+        long.nth(row).map(|(i, _)| i)
+    }
+
+    /// Closing the window would end a copy in the middle.
+    fn close(self: &Rc<Self>) -> CloseRequestResponse {
+        let deed = match self.state.borrow().works.first() {
+            Some(work) => work.title(),
+            None => return CloseRequestResponse::HideWindow,
+        };
+        self.ask(Ask {
+            question: question("Stop and close?".into(), deed, "", &["Stop", "Go on"]),
+            words: String::new(),
+            then: Box::new(|app, button, _| {
+                if button != 0 {
+                    return;
+                }
+                let mut state = app.state.borrow_mut();
+                state.closing = true;
+                state.works.iter().for_each(|work| work.control.stop());
+                let done = state.works.is_empty();
+                drop(state);
+                if done {
+                    let _ = app.window().hide();
+                }
+            }),
+        });
+        CloseRequestResponse::KeepWindowShown
+    }
+}
+
+/// Something that has a place on a disk.
+trait Named {
+    fn path(&self) -> &Path;
+}
+
+impl Named for PathBuf {
+    fn path(&self) -> &Path {
+        self
+    }
+}
+
+impl Named for Trashed {
+    fn path(&self) -> &Path {
+        self.from.as_deref().unwrap_or(&self.item)
+    }
+}
+
+/// The last button is the main one.
+fn question(title: String, text: String, hint: &str, words: &[&str]) -> ui::Question {
+    ui::Question {
+        icon: "".into(),
+        title: title.into(),
+        text: text.into(),
+        hint: hint.into(),
+        buttons: buttons(words, false),
+    }
+}
+
+fn buttons(words: &[&str], red: bool) -> ModelRc<ui::DialogButton> {
+    let last = words.len() - 1;
+    let buttons = words.iter().enumerate().map(|(i, word)| ui::DialogButton {
+        text: (*word).into(),
+        main: i == last && !red,
+        red: i == last && red,
+    });
+    ModelRc::new(VecModel::from(buttons.collect::<Vec<_>>()))
+}

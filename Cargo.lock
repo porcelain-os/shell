@@ -3633,6 +3633,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "porcelain-files"
+version = "0.13.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "env_logger",
+ "log",
+ "porcelain-files-engine",
+ "porcelain-kit",
+ "porcelain-kit-build",
+ "porcelain-ui",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "slint",
+ "tiny-skia 0.12.0",
+]
+
+[[package]]
 name = "porcelain-files-engine"
 version = "0.13.0"
 dependencies = [
