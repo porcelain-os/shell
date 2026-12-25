@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.13.0
+Version:        0.14.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -162,6 +162,16 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.14.0-1
+- Files, the file browser: icons, a list or columns, with a preview; copying,
+  moving, renaming, the Trash and undo. A copy that is stopped or breaks off
+  never leaves half a file under a real name, and a move only removes the
+  original once its copy is safe on the disk
+- USB sticks and SD cards open by themselves and are ejected from Files. The
+  settings daemon opens them, through UDisks2
+- Files is glass with a niri that has a rule for porcelain-files
+- open shows a folder in Files
+
 * Thu Dec 24 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.13.0-1
 - A small glass pill at the bottom of the screen shows what a key changed: the
   volume, the sound or the microphone off or on, the brightness, the keyboard
