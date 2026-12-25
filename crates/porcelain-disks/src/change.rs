@@ -26,6 +26,8 @@ const ENCRYPTED: &str = "org.freedesktop.UDisks2.Encrypted";
 const LOOK: Duration = Duration::from_millis(250); // not a design value
 /// What was just changed shows up a moment later.
 const SHOWS_UP: Duration = Duration::from_secs(10); // not a design value
+/// UDisks2 hears of what is opened a moment after Linux.
+const HEARS: Duration = Duration::from_secs(1); // not a design value
 
 /// An MBR has no room for larger numbers.
 pub const DOS_MOST: u64 = 2 << 40;
@@ -235,6 +237,16 @@ enum Touches<'a> {
     Room,
 }
 
+impl Touches<'_> {
+    fn touch(self, part: &Part) -> bool {
+        match self {
+            Self::All => true,
+            Self::One(which) => part.volume.object == *which,
+            Self::Room => false,
+        }
+    }
+}
+
 /// How far something is, and the way to stop it.
 #[derive(Debug, Default)]
 pub struct Watch {
@@ -336,12 +348,9 @@ impl Disks {
         possible(&now, change)?;
         match change {
             Change::FormatAll(new, table) => {
-                for part in &now.parts {
-                    self.close(&part.volume)?;
-                }
                 let end = now.size.saturating_sub(2 * STEP);
                 let word = if *table == Table::Gpt { "gpt" } else { "dos" };
-                self.ready(&now, Touches::All)?;
+                self.close_for(&now, Touches::All)?;
                 self.format(
                     &now,
                     &now.object,
@@ -364,10 +373,9 @@ impl Disks {
             }
             Change::Format(which, new) => {
                 let part = part(&now, which)?;
-                self.close(&part.volume)?;
                 let options = self.how(new, erase(quiet(), new.overwrite))?;
                 let options = with(options, "update-partition-type", true);
-                self.ready(&now, Touches::One(which))?;
+                self.close_for(&now, Touches::One(which))?;
                 self.format(&now, which, new.format.kind(), options, watch)?;
                 self.open_made(&now, part.offset);
                 Ok(())
@@ -380,21 +388,35 @@ impl Disks {
                 let part = part(&now, which)?;
                 let kind = part.volume.kind.as_str();
                 let name = named(name, kind).map_err(Trouble::Name)?;
-                let was_open = self.close(&part.volume)?;
-                self.ready(&now, Touches::One(which))?;
+                let was_open = self.close_for(&now, Touches::One(which))?;
                 let result = self.ask(which, FILESYSTEM, "SetLabel", (name, quiet()));
                 self.open_again(which, was_open)?;
                 result
             }
             Change::Resize(which, size) => self.resize(&now, part(&now, which)?, *size),
             Change::Delete(which) => {
-                let part = part(&now, which)?;
-                self.close(&part.volume)?;
                 // UDisks2 would delete one that is open without a word.
-                self.ready(&now, Touches::One(which))?;
+                self.close_for(&now, Touches::One(which))?;
                 self.ask::<_, ()>(which, volumes::PARTITION, "Delete", (quiet(),))?;
                 self.settle(&now, |now| now.part(which).is_none())?;
                 Ok(())
+            }
+        }
+    }
+
+    /// Closes what is about to be changed, and looks once more. Says whether something was open.
+    /// It can open again in between, or UDisks2 still shows it as open for a moment.
+    fn close_for(&self, disk: &Disk, touches: Touches) -> Result<bool, Trouble> {
+        let mut was_open = false;
+        let mut tries = 3;
+        loop {
+            for part in disk.parts.iter().filter(|part| touches.touch(part)) {
+                was_open |= self.close(&part.volume)?;
+            }
+            tries -= 1;
+            match self.ready(disk, touches) {
+                Err(Trouble::InUse(_)) if tries > 0 => thread::sleep(LOOK),
+                result => return result.map(|()| was_open),
             }
         }
     }
@@ -406,13 +428,17 @@ impl Disks {
         // Linux itself knows it first.
         let system = system()?;
         let open = now.parts.iter().any(|part| {
-            let touched = match touches {
-                Touches::All => true,
-                Touches::One(which) => part.volume.object == *which,
-                Touches::Room => false,
-            };
+            let touched = touches.touch(part);
             let volume = &part.volume;
-            touched && (matches!(volume.state, State::Open(_)) || system.is_open(&volume.device))
+            let shows = matches!(volume.state, State::Open(_));
+            let is = system.is_open(&volume.device);
+            if touched && (shows || is) {
+                log::info!(
+                    "{}: open for UDisks2: {shows}, for Linux: {is}",
+                    volume.device
+                );
+            }
+            touched && (shows || is)
         });
         if open {
             Err(Trouble::InUse(Vec::new()))
@@ -465,11 +491,17 @@ impl Disks {
                 self.unmount(volume, at)?;
             } else if !system()?.is_open(&volume.device) {
                 return Ok(was_open);
-            } else {
-                // UDisks2 hears of it in a moment.
+            } else if start.elapsed() < HEARS {
                 thread::sleep(Duration::from_millis(20)); // not a design value
+            } else {
+                // It didn't hear of it, but closes it all the same when it is asked.
+                log::info!("{} is open, and UDisks2 doesn't show it", volume.device);
+                let at = system()?.place(&volume.device);
+                self.unmount(volume, &at.unwrap_or_else(|| volume.device.clone().into()))?;
+                thread::sleep(LOOK);
             }
             if start.elapsed() > SHOWS_UP {
+                log::info!("{} doesn't close", volume.device);
                 return Err(Trouble::InUse(Vec::new()));
             }
         }
@@ -627,8 +659,7 @@ impl Disks {
         let closed = part.volume.kind == "ext4";
         let mut was_open = matches!(part.volume.state, State::Open(_));
         if closed {
-            was_open = self.close(&part.volume)?;
-            self.ready(disk, Touches::One(which))?;
+            was_open = self.close_for(disk, Touches::One(which))?;
             let (fine,): (bool,) = self.ask(which, FILESYSTEM, "Check", (quiet(),))?;
             if !fine {
                 self.open_again(which, was_open)?;
@@ -820,7 +851,10 @@ impl Lock {
             match flock(&file, FlockOperation::NonBlockingLockExclusive) {
                 Ok(()) => return Ok(file),
                 Err(Errno::WOULDBLOCK) if start.elapsed() < SHOWS_UP => thread::sleep(LOOK),
-                Err(Errno::WOULDBLOCK) => return Err(Trouble::InUse(Vec::new())),
+                Err(Errno::WOULDBLOCK) => {
+                    log::info!("another program of ours is at work on it");
+                    return Err(Trouble::InUse(Vec::new()));
+                }
                 Err(err) => return Err(Trouble::Other(err.to_string())),
             }
         }

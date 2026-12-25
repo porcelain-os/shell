@@ -1,10 +1,10 @@
 //! A whole disk with its partitions, as it is right now, and whether it may be changed.
 
 use std::collections::HashMap;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::ffi::OsStrExt as _;
-use std::path::Path;
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::path::{Path, PathBuf};
 
 use dbus::arg::{PropMap, prop_cast};
 
@@ -413,6 +413,13 @@ impl System {
         })
     }
 
+    /// One place where it is open.
+    pub fn place(&self, device: &str) -> Option<PathBuf> {
+        let names = self.names(Path::new(device).file_name()?)?;
+        let at = self.places(&names).next()?;
+        Some(OsString::from_vec(unescaped(at)).into())
+    }
+
     /// Where it is open.
     fn places<'a>(&'a self, names: &'a Names) -> impl Iterator<Item = &'a [u8]> {
         self.mounts.split(|&byte| byte == b'\n').filter_map(|line| {
@@ -425,6 +432,20 @@ impl System {
             is_it.then_some(*at)
         })
     }
+}
+
+/// Spaces and the like are written there as `\040`.
+fn unescaped(word: &[u8]) -> Vec<u8> {
+    let mut all = Vec::new();
+    let mut left = word;
+    while let [first, rest @ ..] = left {
+        let number = rest.get(..3).filter(|_| *first == b'\\');
+        let number = number.and_then(|number| std::str::from_utf8(number).ok());
+        let byte = number.and_then(|number| u8::from_str_radix(number, 8).ok());
+        all.push(byte.unwrap_or(*first));
+        left = if byte.is_some() { &rest[3..] } else { rest };
+    }
+    all
 }
 
 /// All that Linux calls one disk.
@@ -445,6 +466,14 @@ impl Names {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_with_spaces() {
+        let is = |word: &str, path: &str| assert_eq!(unescaped(word.as_bytes()), path.as_bytes());
+        is(r"/run/media/u/My\040Stick", "/run/media/u/My Stick");
+        is(r"/a\134b\04", r"/a\b\04");
+        is("/plain", "/plain");
+    }
 
     #[test]
     fn what_the_system_runs_from() {

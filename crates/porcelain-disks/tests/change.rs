@@ -149,17 +149,51 @@ impl Made {
         ));
     }
 
+    /// Until all of it is closed: some of it may only just be opening.
     #[track_caller]
     fn close_all(&self) {
-        for part in self.now().parts {
-            if let State::Open(at) = part.volume.state {
-                let _ = Command::new("umount").arg(at).status();
-            }
-        }
         self.settled(|disk| {
-            let mut parts = disk.parts.iter();
-            parts.all(|part| !matches!(part.volume.state, State::Open(_)))
+            let open = disk
+                .parts
+                .iter()
+                .filter_map(|part| match &part.volume.state {
+                    State::Open(at) => Some(at),
+                    _ => None,
+                });
+            let closed: Vec<_> = open
+                .map(|at| Command::new("umount").arg(at).output())
+                .collect();
+            closed.is_empty()
         });
+    }
+
+    /// Without UDisks2, on one that may just open by itself.
+    #[track_caller]
+    fn makes(&self, command: &str) {
+        let done = || {
+            self.close_all();
+            let done = Command::new("bash").args(["-c", command]).output();
+            done.unwrap().status.success()
+        };
+        until(command, done);
+    }
+
+    /// Partitions come again with a new table, and then they open: that writes on them, too. Waits
+    /// until nobody does.
+    #[track_caller]
+    fn rests(&self) {
+        let start = Instant::now();
+        loop {
+            self.close_all();
+            let before = self.sum();
+            thread::sleep(Duration::from_secs(1));
+            let mut parts = self.now().parts.into_iter();
+            let closed = parts.all(|part| !matches!(part.volume.state, State::Open(_)));
+            if closed && self.sum() == before {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "it never rests");
+        }
     }
 
     fn sum(&self) -> String {
@@ -358,14 +392,13 @@ fn touches_nothing_when_it_refuses() {
         disk.device
     ));
     disk.settled(|disk| disk.parts.len() == 3);
+    disk.rests();
     for change in all("A") {
         disk.refuses(&was, &change, Trouble::Changed);
     }
     disk.does(&Change::Delete(disk.which(2))).unwrap();
     disk.settled(|disk| disk.parts.len() == 2);
-    // The others came again with the new table, and opened.
-    thread::sleep(Duration::from_secs(1));
-    disk.close_all();
+    disk.rests();
     sh(&format!("exfatlabel {} OTHER", was.parts[0].volume.device));
     sh(&format!(
         "echo change > /sys/class/block/{}p1/uevent",
@@ -458,7 +491,7 @@ fn sizes_change() {
             disk.close_all();
             // Behind the second one there is room.
             let device = disk.now().parts[1].volume.device.clone();
-            sh(&format!("wipefs -aq {device}"));
+            disk.makes(&format!("wipefs -aq {device}"));
             disk.settled(|disk| disk.parts[1].volume.kind.is_empty());
             // XFS isn't made any smaller than that.
             disk.does(&Change::Delete(disk.which(1))).unwrap();
@@ -469,8 +502,7 @@ fn sizes_change() {
                 new: new("A", Format::ExFat),
             })
             .unwrap();
-            disk.close_all();
-            sh(&format!("{make} -L SECOND {device}"));
+            disk.makes(&format!("{make} -L SECOND {device}"));
             disk.settled(|disk| disk.parts[1].volume.kind == kind);
             let volume = disk.now().parts[1].volume.clone();
             if volume.state == State::Closed {
@@ -560,7 +592,7 @@ fn sizes_break_off() {
             .unwrap();
             disk.close_all();
             let device = disk.now().parts[0].volume.device.clone();
-            sh(&format!("{make} -L HALF {device}"));
+            disk.makes(&format!("{make} -L HALF {device}"));
             disk.settled(|disk| disk.parts[0].volume.kind == kind);
             if disk.now().parts[0].volume.state == State::Closed {
                 disk.disks.mount(&disk.now().parts[0].volume).unwrap();
@@ -691,15 +723,29 @@ fn writes_over_everything() {
 #[test]
 #[ignore = "porcelain/test-disks.sh runs it"]
 fn nothing_opens_meanwhile() {
-    let disk = Made::new("meanwhile", 300);
-    for turn in 0..25 {
-        disk.does(&Change::FormatAll(new("A", Format::ExFat), Table::Dos))
-            .unwrap();
-        thread::sleep(Duration::from_millis(turn * 10));
-        disk.does(&Change::Delete(disk.which(0))).unwrap();
-        assert!(disk.now().parts.is_empty(), "{turn}");
-        let mounts = fs::read_to_string("/proc/self/mounts").unwrap();
-        let device = format!("{}p1 ", disk.device);
-        assert!(!mounts.contains(&device), "{turn}: it is still open");
-    }
+    let number = |name| std::env::var(name).ok().and_then(|n| n.parse().ok());
+    let turns: u64 = number("DISKS_TEST_TURNS").unwrap_or(25);
+    let disks: u64 = number("DISKS_TEST_DISKS").unwrap_or(1);
+    let one = |which: u64| {
+        let disk = Made::new(&format!("meanwhile-{which}"), 300);
+        for turn in 0..turns {
+            let all = Change::FormatAll(new("A", Format::ExFat), Table::Dos);
+            let does = |change: &Change| {
+                let done = disk.does(change);
+                assert_eq!(done, Ok(()), "{} in turn {turn}: {change:?}", disk.device);
+            };
+            does(&all);
+            thread::sleep(Duration::from_millis(turn % 25 * 10));
+            does(&Change::Delete(disk.which(0)));
+            assert!(disk.now().parts.is_empty(), "{turn}");
+            let mounts = fs::read_to_string("/proc/self/mounts").unwrap();
+            let device = format!("{}p1 ", disk.device);
+            assert!(!mounts.contains(&device), "{turn}: it is still open");
+        }
+    };
+    thread::scope(|all| {
+        for which in 0..disks {
+            all.spawn(move || one(which));
+        }
+    });
 }
