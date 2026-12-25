@@ -1470,13 +1470,20 @@ pub mod split {
 pub mod file {
     //! Files in a window.
 
-    /// A file in a grid, its picture, a photo in a row of photos.
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
     pub const WIDTH: f64 = 96.0;
-    /// A file in a grid, its picture, a photo in a row of photos.
-    pub const HEIGHT: f64 = 90.0;
-    /// A file in a grid, its picture, a photo in a row of photos.
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
+    pub const HEIGHT: f64 = 102.0;
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
+    pub const NAME_HEIGHT: f64 = 32.0;
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
     pub const PICTURE: f64 = 36.0;
-    /// A file in a grid, its picture, a photo in a row of photos.
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
     pub const PHOTO: f64 = 66.0;
     /// The small picture of a photo in the grid.
     pub const THUMB_WIDTH: f64 = 54.0;

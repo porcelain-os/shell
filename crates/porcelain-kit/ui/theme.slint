@@ -94,6 +94,8 @@ export global Art {
     pure callback weekday(year: int, month: int, day: int) -> int;
     pure callback days-in(year: int, month: int) -> int;
     pure callback clock(seconds: float) -> string;
+    // A file's name in one or two lines, cut in the middle if it is still too long.
+    pure callback fit-name(name: string, size: length, room: length, lines: int) -> string;
     // What dragged files carry inside their own window, where the app knows which they are.
     pure callback carry() -> data-transfer;
     // How far a glow reaches past its shape.

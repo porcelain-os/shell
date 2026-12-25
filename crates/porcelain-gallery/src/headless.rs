@@ -706,7 +706,7 @@ mod tests {
         fn row_data(&self, row: usize) -> Option<crate::File> {
             self.asked.set(self.asked.get() + 1);
             (row < self.count).then(|| crate::File {
-                name: format!("{row}.txt").into(),
+                name: format!("One of very many files, number {row}.txt").into(),
                 facts: slint::ModelRc::from(["1 KB".into(), "Text".into()]),
                 ..Default::default()
             })
@@ -914,6 +914,112 @@ mod tests {
         let full = rows(&draw(600));
         assert!(full[short + 18..].iter().any(|there| *there), "the tree");
         assert_eq!(known.get_at(), 0.);
+    }
+
+    /// The same under icons, where names take two lines: only what can be seen is asked for and
+    /// measured.
+    #[test]
+    fn a_hundred_thousand_icons() {
+        const COUNT: usize = 100_000;
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: Rc::new(Cell::new(Duration::ZERO)),
+        }))
+        .expect("no other platform yet");
+        let shelf = crate::IconShelf::new().unwrap();
+        porcelain_kit::connect!(&shelf);
+        let many = Rc::new(Many {
+            count: COUNT,
+            asked: Cell::new(0),
+            news: slint::ModelNotify::default(),
+        });
+        shelf.set_files(many.clone().into());
+        shelf.show().unwrap();
+        window.set_size(PhysicalSize::new(960, 600));
+        let settle = || {
+            let mut pixels = vec![PremultipliedRgbaColor::default(); 960 * 600];
+            slint::platform::update_timers_and_animations();
+            window.request_redraw();
+            window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 960);
+            });
+            many.asked.take()
+        };
+        let first = settle();
+        assert!(first < 1000, "opening: {first}");
+        for at in [-1000., -1040., -1_100_000., 0.] {
+            shelf.set_at(at);
+            let asked = settle();
+            assert!(asked < 1000, "{at}: {asked}");
+        }
+    }
+
+    /// Names with the fonts they are drawn in: every line fits, so Slint never cuts the ending off,
+    /// and what is left are whole letters from the start and the end.
+    #[test]
+    fn long_names_keep_their_ending() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: Rc::new(Cell::new(Duration::ZERO)),
+        }))
+        .expect("no other platform yet");
+        let named = crate::Named::new().unwrap();
+        porcelain_kit::connect!(&named);
+        let family = "👨‍👩‍👧‍👦";
+        let families = family.repeat(12) + ".jpg";
+        let names = [
+            ("Norway", ""),
+            ("Holiday in Norway with the whole family 2026", "26"),
+            ("Screenshot 2026-12-24 at 18.05.12.png", ".png"),
+            (
+                "Soundtrack_final_version_2_really_the_last_one.flac",
+                ".flac",
+            ),
+            ("Donaudampfschifffahrtsgesellschaftskapitän.odt", ".odt"),
+            ("backup-of-everything-2026-12-24.tar.gz", ".tar.gz"),
+            ("WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.WWWW", ".WWWW"),
+            (
+                "日本の写真とても長い名前のファイルです二〇二六年.png",
+                ".png",
+            ),
+            ("صورة من رحلتنا الطويلة إلى النرويج.jpg", ".jpg"),
+            ("รูปถ่ายวันหยุดของครอบครัวที่นอร์เวย์.jpg", ".jpg"),
+            // An accent that is a character of its own.
+            (
+                "Re\u{301}sume\u{301} re\u{301}sume\u{301} re\u{301}sume\u{301} re\u{301}.pdf",
+                ".pdf",
+            ),
+            (families.as_str(), ".jpg"),
+            ("two\nlines\tin the name of a file.txt", ".txt"),
+        ];
+        for size in [12., 14.] {
+            named.set_size(size);
+            for lines in [1, 2] {
+                named.set_lines(lines);
+                for (name, ending) in names {
+                    named.set_name(name.into());
+                    for room in (72..300).step_by(7) {
+                        named.set_room(room as f32);
+                        let fitted = named.get_fitted();
+                        let what = format!("{size} px, {room} wide: {fitted:?}");
+                        assert!(named.get_drawn() <= room as f32 + 0.01, "{what}");
+                        assert!(fitted.lines().count() <= lines as usize, "{what}");
+                        assert!(fitted.ends_with(ending), "{what}");
+                        assert!(size > 12. || named.get_flat(), "too tall: {what}");
+                        // An accent never comes first in a line.
+                        for line in fitted.split(['\n', '…']) {
+                            assert!(!line.starts_with(['\u{301}', '\u{200d}']), "{what}");
+                        }
+                        if name == families {
+                            let left = fitted.replace(family, "").replace(['\n', '…'], "");
+                            assert_eq!(left, ".jpg", "{what}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The button at the end of a sidebar's row works by itself, by mouse and by keyboard, and

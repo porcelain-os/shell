@@ -192,10 +192,31 @@ fn files(window: &Gallery) {
         ("Recipes.txt", "file-text", "12 KB", "2 Dec 2026", "Text"),
         ("Morning.mp3", "music", "8 MB", "21 Nov 2026", "MP3 music"),
         ("Birthday.mp4", "film", "412 MB", "9 Oct 2026", "MP4 video"),
+        (
+            "Screenshot 2026-12-24 at 18.05.12.png",
+            "image",
+            "2 MB",
+            "24 Dec 2026",
+            "PNG picture",
+        ),
+        (
+            "Soundtrack_final_version_2.flac",
+            "music",
+            "31 MB",
+            "5 Dec 2026",
+            "FLAC music",
+        ),
+        (
+            "Tax return December 2026.pdf",
+            "file-text",
+            "1 MB",
+            "22 Dec 2026",
+            "PDF document",
+        ),
     ];
     // Days and kilobytes in the order above, to sort by.
-    const DAYS: [i32; 7] = [1212, 1218, 1203, 712, 1202, 1121, 1009];
-    const SIZES: [i32; 7] = [12, 240, 86, 3_000, 12, 8_000, 412_000];
+    const DAYS: [i32; 10] = [1212, 1218, 1203, 712, 1202, 1121, 1009, 1224, 1205, 1222];
+    const SIZES: [i32; 10] = [12, 240, 86, 3_000, 12, 8_000, 412_000, 2_000, 31_000, 1_000];
     let place = move |file: &File| all.iter().position(|f| f.0 == file.name.as_str()).unwrap();
     let shelf = Rc::new(Chosen {
         files: list(all.map(file)),
@@ -456,6 +477,7 @@ fn shelves(window: &Gallery) {
                 ("Night.jpg", "image"),
                 ("Contact sheet.pdf", "file-text"),
                 ("Notes.txt", "file-text"),
+                ("Sunset over the old harbour.jpg", "image"),
             ]),
         ),
         (
