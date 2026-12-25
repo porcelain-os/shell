@@ -380,7 +380,7 @@ export component FilesWindow inherits PorcelainWindow {
                         }
                         private property <int> holds: root.holds;
                         changed holds => {
-                            self.focus();
+                            self.hold();
                         }
                         shelves: root.shelves;
                         active <=> root.active;
