@@ -724,7 +724,8 @@ export component Shortcut inherits Press {
         spacing: Tokens.space-small;
         for key in root.keys: Middle {
             KeyCap {
-                text: key;
+                // People know it as the Engine key; apps and the desktop call it Super.
+                text: key == "Super" ? "Engine" : key;
                 lit: root.lit;
             }
         }
