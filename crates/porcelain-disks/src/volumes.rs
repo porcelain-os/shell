@@ -220,8 +220,9 @@ impl Drive {
         })
     }
 
-    /// What to ask for once nothing on it is open. A reader stays on: without power it wouldn't
-    /// see the next card, nor the one in its other slot.
+    /// What to ask for once nothing on it is open. Nobody can tell a stick from a reader with a card
+    /// in it: UDisks2 only knows a few readers by name. Without power a reader wouldn't see the next
+    /// card, so only disks that are one piece, like hard disks, are turned off.
     pub fn lets_go_with(&self, objects: &Objects) -> Option<&'static str> {
         let shared = !self.siblings.is_empty()
             && objects.iter().any(|(object, interfaces)| {
@@ -229,10 +230,10 @@ impl Drive {
                 *object != self.object
                     && drive.is_some_and(|drive| text(drive, "SiblingId") == self.siblings)
             });
-        if self.can_power_off && !self.is_card && !shared {
-            return Some("PowerOff");
+        if self.ejectable {
+            return Some("Eject");
         }
-        (self.ejectable && !shared).then_some("Eject")
+        (self.can_power_off && !self.is_card && !shared).then_some("PowerOff")
     }
 }
 
@@ -251,5 +252,64 @@ mod tests {
         assert!(!only("/run/media/u/ERO"));
         assert!(only("/run/media/u/HURT"));
         assert!(!only("/run/media/u/Other"));
+    }
+
+    #[test]
+    fn how_it_is_let_go() {
+        type Word = (&'static str, Box<dyn RefArg>);
+        let drive = |words: Vec<Word>| {
+            let words = words.into_iter();
+            let words: PropMap = words
+                .map(|(name, value)| (name.to_owned(), dbus::arg::Variant(value)))
+                .collect();
+            HashMap::from([(crate::DRIVE.to_owned(), words)])
+        };
+        let yes = || Box::new(true) as Box<dyn RefArg>;
+        let text = |text: &str| Box::new(text.to_owned()) as Box<dyn RefArg>;
+        let one = || text("/usb1/1-1");
+        let objects = Objects::from([
+            // A stick, or a reader that UDisks2 doesn't know: they look the same.
+            (
+                "/stick".into(),
+                drive(vec![
+                    ("Ejectable", yes()),
+                    ("CanPowerOff", yes()),
+                    ("SiblingId", text("/usb1/1-2")),
+                ]),
+            ),
+            (
+                "/hard".into(),
+                drive(vec![
+                    ("CanPowerOff", yes()),
+                    ("SiblingId", text("/usb1/1-3")),
+                ]),
+            ),
+            // Two disks in one box.
+            (
+                "/box1".into(),
+                drive(vec![("CanPowerOff", yes()), ("SiblingId", one())]),
+            ),
+            (
+                "/box2".into(),
+                drive(vec![("CanPowerOff", yes()), ("SiblingId", one())]),
+            ),
+            // In the slot of a laptop.
+            (
+                "/slot".into(),
+                drive(vec![
+                    ("CanPowerOff", yes()),
+                    ("ConnectionBus", text("sdio")),
+                ]),
+            ),
+        ]);
+        let how = |object: &'static str| {
+            let drive = Drive::read(&objects, &object.into()).unwrap();
+            drive.lets_go_with(&objects)
+        };
+        assert_eq!(how("/stick"), Some("Eject"));
+        assert_eq!(how("/hard"), Some("PowerOff"));
+        assert_eq!(how("/box1"), None);
+        assert_eq!(how("/slot"), None);
+        assert!(Drive::read(&objects, &"/".into()).is_none());
     }
 }

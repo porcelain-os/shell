@@ -188,7 +188,7 @@ wait_for "it is gone" unlisted WINDOWS
 
 # ---- A card in a reader
 
-plug "USB SD Reader" a.img --card; one=$stick
+plug "USB SD Reader" a.img; one=$stick
 wait_for "a card opens" is_open HOLIDAY
 which=$(device HOLIDAY)
 echo 500 > "/sys/block/${which#/dev/}/events_poll_msecs"
@@ -203,6 +203,27 @@ kill -USR1 $one
 wait_for "a card that is taken out is gone" unlisted HOLIDAY
 ok "a card that is just taken out is gone"
 pull $one
+
+# ---- A hard disk, and a stick that doesn't listen
+
+plug "Hard Disk" a.img --fixed; one=$stick
+wait_for "a hard disk opens" is_open HOLIDAY
+which=$(device HOLIDAY)
+"$sticks" eject "$which" > /dev/null || fail "a hard disk can't be let go"
+off() { [ ! -e "/sys/block/${which#/dev/}" ]; }
+wait_for "a hard disk is turned off" off
+ok "a hard disk is turned off"
+pull $one
+wait_for "it is gone" unlisted HOLIDAY
+
+plug "Stubborn" a.img --stays; one=$stick
+wait_for "it opens" is_open HOLIDAY
+"$sticks" eject "$(device HOLIDAY)" > /dev/null || fail "it can't be let go"
+sleep 3
+! is_open HOLIDAY || fail "one that was let go opened by itself"
+ok "one that doesn't listen stays closed"
+pull $one
+wait_for "it is gone" unlisted HOLIDAY
 
 # ---- Those that can't be opened
 

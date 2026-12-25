@@ -12,12 +12,21 @@ use common::{Desk, Screen};
 use porcelain_disks::{State, Trouble, Volume};
 use porcelain_files::sticks::Keeper;
 use porcelain_files::ui;
+use porcelain_theme::{file, list, settings};
 use slint::platform::Key;
 use slint::{ComponentHandle as _, Model as _};
 
 /// The middle of a row in the list.
 fn in_list(row: usize) -> (f32, f32) {
     (400., 44. + 1. + 32. + 4. + 32. * row as f32 + 16.)
+}
+
+/// The first row of the last column, when there are more than fit.
+fn in_last_column(screen: &Screen) -> (f32, f32) {
+    let line = 1.;
+    let end = settings::SIDEBAR_WIDTH as f32 + line + screen.ui().get_columns_width();
+    let row = file::TOOLBAR_HEIGHT + list::ROW_HEIGHT / 2.;
+    (end - file::COLUMN_WIDTH as f32 / 2., row as f32 + line)
 }
 
 fn there(path: impl AsRef<Path>) -> bool {
@@ -510,7 +519,7 @@ fn preview(desk: &Desk) {
     assert_eq!(screen.columns().len(), 4);
     screen.ui().invoke_preview_changed(true);
     screen.wait(400);
-    screen.click((560., 65.));
+    screen.click(in_last_column(&screen));
     assert_eq!(screen.columns()[3].1, ["d.txt"]);
     screen.ui().invoke_preview_changed(false);
     screen.ui().invoke_viewed(0);

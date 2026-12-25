@@ -162,7 +162,7 @@ jobs:
         run: |
           options=(-o Acquire::Retries=5 -o Acquire::http::Timeout=20)
           sudo apt-get "${options[@]}" update -qq
-          packages=(dosfstools fdisk libdbus-1-dev ntfs-3g pkg-config udisks2)
+          packages=(dosfstools eject fdisk libdbus-1-dev ntfs-3g pkg-config udisks2)
           extra="linux-modules-extra-$(uname -r)"
           if apt-cache madison "$extra" | grep -q .; then packages+=("$extra"); fi
           sudo apt-get "${options[@]}" install -y -qq --no-install-recommends "${packages[@]}"

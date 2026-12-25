@@ -30,14 +30,16 @@ trap 'clean 2>/dev/null' EXIT
 trap 'exit 130' INT TERM
 
 format() { # kind disk
+  local how said
   case $1 in
-    ext4) mkfs.ext4 -qF "$2" ;;
-    xfs) mkfs.xfs -qf "$2" ;;
-    btrfs) mkfs.btrfs -qf "$2" ;;
-    vfat) mkfs.vfat -I -F 32 "$2" >/dev/null 2>&1 ;;
-    exfat) mkfs.exfat -q "$2" >/dev/null ;;
-    ntfs3) mkfs.ntfs -qF "$2" >/dev/null 2>&1 ;;
+    ext4) how=(mkfs.ext4 -qF) ;;
+    xfs) how=(mkfs.xfs -qf) ;;
+    btrfs) how=(mkfs.btrfs -qf) ;;
+    vfat) how=(mkfs.vfat -I -F 32) ;;
+    exfat) how=(mkfs.exfat) ;;
+    ntfs3) how=(mkfs.ntfs -qF) ;;
   esac
+  said=$("${how[@]}" "$2" 2>&1) || { echo "${how[*]} failed: $said"; return 1; }
 }
 
 make() { # kind size-in-MB file
@@ -135,6 +137,9 @@ case \$1 in
   back) mount -t $kind -o "$(options "$kind")" /dev/mapper/$name "$at/disk" ;;
   fresh)
     umount "$at/disk"
+    # Linux keeps the last write error of a disk for the next one who asks, which would be the
+    # formatting: it would fail over the break of the round before.
+    sync /dev/mapper/$name 2>/dev/null || true
     format $kind /dev/mapper/$name
     mount -t $kind -o "$(options "$kind")$(flush "$kind")" /dev/mapper/$name "$at/disk"
     ;;

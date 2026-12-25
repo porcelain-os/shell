@@ -54,6 +54,8 @@ Requires(postun): fontconfig
 Requires:       upower
 # USB sticks: finds, opens and ejects them.
 Requires:       udisks2
+# UDisks2 calls its eject.
+Requires:       util-linux
 # The names of the keyboard layouts.
 Requires:       xkeyboard-config
 # The names of the graphics chips, for About.

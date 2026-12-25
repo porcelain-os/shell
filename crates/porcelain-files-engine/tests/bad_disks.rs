@@ -192,6 +192,7 @@ fn a_disk_that_breaks_off() {
         here.file("big.bin", vec![3; 24 << 20]);
         let before = here.look();
         let round = format!("at the end {at_end}, moves {moves}");
+        println!("{round}");
         // No round has to live with what the one before broke.
         disk("fresh");
         let stick = path("FILES_TEST_DISK");

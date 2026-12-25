@@ -2,10 +2,11 @@
 """A USB stick that is only a file, plugged into this computer's kernel (usbip's vhci_hcd) like a
 real one. It is in for as long as this runs; ending it is pulling the stick out.
 
-    fake-stick.py IMAGE [--name NAME] [--read-only] [--slow] [--card]
+    fake-stick.py IMAGE [--name NAME] [--read-only] [--slow] [--fixed] [--stays]
 
---slow writes 4 MB a second. --card is a reader with a card in it: SIGUSR1 takes the card out or
-puts it back. Needs root, and a throwaway computer: see test-sticks.sh."""
+--slow writes 4 MB a second. --fixed is a hard disk, in one piece. --stays doesn't
+listen when it is ejected. SIGUSR1 takes the card out or puts it back, as in a reader, which looks
+the same as a stick. Needs root, and a throwaway computer: see test-sticks.sh."""
 
 import argparse
 import os
@@ -94,13 +95,13 @@ class Stick:
         code = words[0]
         if code == 0x12:
             name = self.options.name.encode()[:16].ljust(16)
-            self.reply = bytes([0, 0x80, 4, 2, 31, 0, 0, 0]) + b"Test    " + name + b"1.00"
+            self.reply = bytes([0, 0 if self.options.fixed else 0x80, 4, 2, 31, 0, 0, 0]) + b"Test    " + name + b"1.00"
         elif code == 0x03:
             key, extra = self.sense
             self.reply = bytes([0x70, 0, key, 0, 0, 0, 0, 10, 0, 0, 0, 0, extra, 0, 0, 0, 0, 0])
             self.sense = (0, 0)
         elif code == 0x1B:
-            if words[4] & 3 == 2 and self.options.card:
+            if words[4] & 3 == 2 and not (self.options.fixed or self.options.stays):
                 self.has_card = False
         elif not self.has_card:
             self.fail(2, 0x3A)
@@ -151,7 +152,8 @@ def main():
     parser.add_argument("--name", default="Test Stick")
     parser.add_argument("--read-only", action="store_true")
     parser.add_argument("--slow", action="store_true")
-    parser.add_argument("--card", action="store_true")
+    parser.add_argument("--fixed", action="store_true")
+    parser.add_argument("--stays", action="store_true")
     stick = Stick(parser.parse_args())
     signal.signal(signal.SIGUSR1, stick.swap)
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
