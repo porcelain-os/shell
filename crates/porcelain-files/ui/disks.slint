@@ -9,8 +9,8 @@ export struct Working {
     name: string,
     under: string,
     value: float,
-    // It takes long, and can be stopped.
-    long: bool,
+    // It takes long, and can be stopped right now.
+    stops: bool,
 }
 
 // The one question that is open, and which controls are in it.
@@ -37,6 +37,7 @@ export component DisksWindow inherits PorcelainWindow {
     // Nothing on this disk can be changed: it is only shown.
     in property <bool> shown-only;
     in property <string> why-not;
+    in property <bool> wrong-name;
     in property <bool> renames;
     in property <bool> resizes;
     // The chosen one is a partition, and not the whole disk.
@@ -207,7 +208,7 @@ export component DisksWindow inherits PorcelainWindow {
                             }
                         }
                     }
-                    if root.works && !root.work.long: HorizontalLayout {
+                    if root.works && !root.work.stops: HorizontalLayout {
                         alignment: start;
                         spacing: Tokens.space-medium;
                         Middle {
@@ -218,7 +219,7 @@ export component DisksWindow inherits PorcelainWindow {
                             vertical-alignment: center;
                         }
                     }
-                    if root.works && root.work.long: Transfer {
+                    if root.works && root.work.stops: Transfer {
                         icon: "hard-drive";
                         name: root.work.name;
                         under: root.work.under;
@@ -249,6 +250,7 @@ export component DisksWindow inherits PorcelainWindow {
         }
         if root.asking.name: Field {
             hint: "Name";
+            wrong: root.wrong-name;
             text <=> root.name;
             private property <int> opened: root.opened;
             changed opened => {

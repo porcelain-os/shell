@@ -215,8 +215,13 @@ impl Watch {
         *self.far.lock().unwrap()
     }
 
+    /// Only while it writes over everything. Before and after that, stopping does nothing.
     pub fn can_stop(&self) -> bool {
         self.stops.load(Ordering::Relaxed)
+    }
+
+    pub fn set_can_stop(&self, can: bool) {
+        self.stops.store(can, Ordering::Relaxed);
     }
 
     pub fn stop(&self) {
@@ -625,7 +630,7 @@ impl Disks {
                     disks.look(watch, which);
                 }
                 *watch.far.lock().unwrap() = None;
-                watch.stops.store(false, Ordering::Relaxed);
+                watch.set_can_stop(false);
             });
             let result = run();
             drop(done);
@@ -665,7 +670,7 @@ impl Disks {
         if !erases {
             *watch.far.lock().unwrap() = None;
         }
-        watch.stops.store(erases, Ordering::Relaxed);
+        watch.set_can_stop(erases);
     }
 
     /// Waits until UDisks2 knows about what was changed.

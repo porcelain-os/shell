@@ -33,6 +33,8 @@ impl Worker for Slow {
             .send((disk.device.clone(), change.clone()))
             .unwrap();
         if self.stops {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            watch.set_can_stop(true);
             while !watch.is_stopped() {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
@@ -294,7 +296,7 @@ fn shows(desk: &Desk) {
     // The disk that was shown is gone, and this one is left.
     assert_eq!(places(&screen), ["Plugged in", "Kingston"]);
     let bars: Vec<_> = ui(&screen).get_bars().iter().map(|bar| bar.name).collect();
-    assert_eq!(bars, ["P", "P", "P", "Others"]);
+    assert_eq!(bars, ["P", "P", "P", "Other"]);
     screen.files.disks_are(ends.worker, Vec::new());
     screen.turn();
     assert_eq!(ui(&screen).get_state_title(), "No disks");
@@ -392,10 +394,12 @@ fn names_and_sizes(desk: &Desk) {
     assert_eq!(name(&mut screen, "Dovolená", 0), (String::new(), true));
     let long = name(&mut screen, "Dovolená v horách", 0);
     assert_eq!(long, ("At most 11 letters".into(), false));
+    assert!(ui(&screen).get_wrong_name());
     assert_eq!(
         name(&mut screen, "Dovolená v horách", 2),
         (String::new(), true)
     );
+    assert!(!ui(&screen).get_wrong_name());
     let accents = name(&mut screen, "Dovolená", 1);
     assert_eq!(
         accents,
@@ -646,11 +650,14 @@ fn overwriting(desk: &Desk) {
             }
         )
     ));
-    let work = ui(&screen).get_work();
-    assert_eq!(
-        (work.name.as_str(), work.long),
-        ("Overwriting “HOLIDAY”", true)
-    );
+    // It can be stopped once it writes, not a moment earlier.
+    let work = |screen: &Window| {
+        let work = ui(screen).get_work();
+        (String::from(work.name), work.stops)
+    };
+    let name = || "Overwriting “HOLIDAY”".to_owned();
+    assert_eq!(work(&screen), (name(), false));
+    screen.until("it can be stopped", |screen| work(screen) == (name(), true));
     // Closing asks first, and going on goes on.
     close(&screen);
     screen.wait(30);
@@ -658,6 +665,7 @@ fn overwriting(desk: &Desk) {
     press(&mut screen, 1);
     assert!(ui(&screen).get_works() && ui(&screen).window().is_visible());
     ui(&screen).invoke_stopped();
+    assert_eq!(work(&screen), ("Stopping".into(), false));
     screen.until("it stopped", |screen| !ui(screen).get_works());
     // That was wanted: nothing to say about it.
     assert_eq!(title(&screen), None);

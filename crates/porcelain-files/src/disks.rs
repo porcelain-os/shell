@@ -267,6 +267,8 @@ fn connect(window: &ui::DisksWindow, app: &Rc<App>) {
         if let Some(job) = job {
             job.watch.stop();
         }
+        drop(state);
+        app.show_work();
     });
     on!(on_news, |app| while let Ok(told) = app.told.try_recv() {
         app.hear(told);
@@ -394,7 +396,7 @@ fn bars(disk: &Disk) -> Vec<ui::Bar> {
     let mut bars: Vec<_> = parts.map(|part| bar(row_name(part), part.size)).collect();
     if disk.parts.len() > 4 {
         let others = disk.parts.iter().filter(|part| !shown(part));
-        bars.push(bar("Others".into(), others.map(|part| part.size).sum()));
+        bars.push(bar("Other".into(), others.map(|part| part.size).sum()));
     }
     bars
 }
@@ -893,6 +895,16 @@ impl App {
             left if left < WORTH => String::new(),
             left => format!("{} stays free", words::size(left)),
         };
+        let wrong = match &change {
+            Change::FormatAll(new) | Change::Format(_, new) | Change::Create { new, .. } => {
+                bad_name(&new.name, new.for_whom.kind())
+            }
+            Change::Rename(which, name) => disk
+                .part(which)
+                .and_then(|part| bad_name(name, &part.volume.kind)),
+            _ => None,
+        };
+        window.set_wrong_name(wrong.is_some());
         let mut same = false;
         let (bad, mut note, yes, red) = match (&change, about) {
             (Change::FormatAll(new), _) => (bad_new(new, disk.size), String::new(), "Format", true),
@@ -1151,6 +1163,12 @@ impl App {
 }
 
 fn working(job: &Job) -> ui::Working {
+    if job.watch.is_stopped() {
+        return ui::Working {
+            name: "Stopping".into(),
+            ..Default::default()
+        };
+    }
     let far = job.watch.far();
     let took = job.start.elapsed();
     let under = far.map(|far| {
@@ -1167,7 +1185,7 @@ fn working(job: &Job) -> ui::Working {
         name: job.title.as_str().into(),
         under: under.unwrap_or_default().into(),
         value: far.map_or(-1., |far| far as f32),
-        long: job.long,
+        stops: job.long && job.watch.can_stop(),
     }
 }
 
