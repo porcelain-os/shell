@@ -3,6 +3,7 @@
 
     press-keys.py CODE...
 
+Several with a + between them are held together, like 29+47 for Ctrl+V.
 Needs $WAYLAND_DISPLAY to be a compositor with zwp_virtual_keyboard_manager_v1, like sway. A niri
 inside it then takes them for real ones."""
 
@@ -65,9 +66,15 @@ with tempfile.TemporaryFile() as keymap:
     keymap.flush()
     send(KEYBOARD, 0, struct.pack("II", 1, len(KEYMAP)), keymap.fileno())
 time.sleep(0.15)
-for code in sys.argv[1:]:
-    for down in (1, 0):
+CONTROL, held = 29, 0
+for keys in sys.argv[1:]:
+    codes = [int(code) for code in keys.split("+")]
+    for code, down in [(code, 1) for code in codes] + [(code, 0) for code in reversed(codes)]:
         now = int(time.monotonic() * 1000) & 0xFFFFFFFF
-        send(KEYBOARD, 1, struct.pack("III", now, int(code), down))
+        send(KEYBOARD, 1, struct.pack("III", now, code, down))
+        if code == CONTROL:
+            # A keyboard like this one has to say itself which modifiers are held.
+            held = 4 if down else 0
+            send(KEYBOARD, 2, struct.pack("IIII", held, 0, 0, 0))
         time.sleep(0.03)
 time.sleep(0.05)

@@ -31,12 +31,16 @@ const LOCKDOWN_OFF: &str = "to stop 'porcelain-lockdown.service'";
 /// other program can bring its own. `details` are polkit's, about who asks.
 pub fn words(action: &str, message: &str, details: &HashMap<String, String>) -> Words {
     let detail = |name: &str| details.get(name).map(String::as_str);
+    let asker = detail("polkit.subject-pid")
+        .and_then(|number| number.parse().ok())
+        .map(|number| short_and_plain(&asker(number)))
+        .unwrap_or_default();
     let theirs = short_and_plain(message);
     let (title, button, text) = match action {
         SUDO_MODE => {
             return Words {
                 title: "Turn on sudo mode in Files".into(),
-                asker: String::new(),
+                asker: unless_files(asker),
                 text: "Other programs you run could then change the system, too.".into(),
                 button: "Turn on".into(),
             };
@@ -48,10 +52,7 @@ pub fn words(action: &str, message: &str, details: &HashMap<String, String>) -> 
     };
     Words {
         title: title.into(),
-        asker: detail("polkit.subject-pid")
-            .and_then(|number| number.parse().ok())
-            .map(|number| short_and_plain(&asker(number)))
-            .unwrap_or_default(),
+        asker,
         text: text.into(),
         button: button.into(),
     }
@@ -73,6 +74,16 @@ fn short_and_plain(text: &str) -> String {
     }
     let (start, end) = (&letters[..MOST / 2], &letters[letters.len() - MOST / 2..]);
     start.iter().chain(&['…']).chain(end).collect()
+}
+
+/// The title already says Files. But any program can ask for its sudo mode, and then it matters most
+/// which one it is.
+fn unless_files(asker: String) -> String {
+    match &*asker {
+        FILES => String::new(),
+        "" => UNKNOWN.into(),
+        _ => asker,
+    }
 }
 
 /// What the program with this number is called.
@@ -100,6 +111,7 @@ fn asker(number: u32) -> String {
 }
 
 const UNKNOWN: &str = "Unknown program";
+const FILES: &str = "Files";
 
 /// Whether all of a process's four users are root.
 fn is_systems(status: &str) -> bool {
@@ -113,7 +125,7 @@ fn is_systems(status: &str) -> bool {
 /// shown with its place.
 fn name(program: &Path) -> String {
     let known = match program.to_str() {
-        Some("/usr/bin/porcelain-files") => "Files",
+        Some("/usr/bin/porcelain-files") => FILES,
         Some("/usr/bin/porcelain-settings") => "Settings",
         Some("/usr/bin/foot") => "Terminal",
         _ => "",
@@ -171,6 +183,19 @@ mod tests {
             assert_eq!(other.text, "");
         }
         assert_ne!(ask(SUDO_MODE, "Anything").text, "");
+    }
+
+    #[test]
+    fn says_who_wants_sudo_mode_unless_its_files() {
+        let me = std::process::id().to_string();
+        let details = HashMap::from([("polkit.subject-pid".to_owned(), me)]);
+        let asked = words(SUDO_MODE, "", &details);
+        assert!(asked.asker.contains("porcelain_password"), "{asked:?}");
+        assert_eq!(ask(SUDO_MODE, "").asker, UNKNOWN);
+        let by = |program: &str| unless_files(name(Path::new(program)));
+        assert_eq!(by("/usr/bin/porcelain-files"), "");
+        assert_eq!(by("/tmp/Files"), "/tmp/Files");
+        assert_eq!(by("/usr/bin/foot"), "Terminal");
     }
 
     #[test]

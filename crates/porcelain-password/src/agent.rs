@@ -30,11 +30,15 @@ const PATH: &str = "/org/porcelain/Password";
 const SYSTEM_BUS: &str = "unix:path=/run/dbus/system_bus_socket";
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
+const FAILED: &str = "org.freedesktop.PolicyKit1.Error.Failed";
 /// How long polkit and the bus get to answer.
 const PATIENCE: Duration = Duration::from_secs(25); // not a design value
 
 /// How long a window gets to fade out.
 const LAST_MOMENT: Duration = Duration::from_secs(3); // not a design value
+
+/// So many questions may wait behind the open one. More is a program gone wrong, or worse.
+const WAITING_MOST: usize = 10; // not a design value
 
 struct Asked {
     /// Answered when the question is over.
@@ -123,12 +127,24 @@ impl Agent {
     /// Takes questions until the bus is gone.
     pub fn run(mut self) -> anyhow::Result<()> {
         loop {
+            while let Some(message) = self.bus.pop_message() {
+                self.handle(message)?;
+            }
+            while self.open.is_none()
+                && let Some(asked) = self.waiting.pop_front()
+            {
+                self.open(asked);
+            }
+            self.bus.flush();
+            // Sending and waiting for an answer read as well. Nothing would wake us for a question
+            // that came then, so there is never a wait while one is here.
+            if let Some(message) = self.bus.pop_message() {
+                self.handle(message)?;
+                continue;
+            }
             self.wait()?;
             if self.bus.read_write(Some(Duration::ZERO)).is_err() {
                 bail!("the system bus is gone");
-            }
-            while let Some(message) = self.bus.pop_message() {
-                self.handle(message)?;
             }
             if readable(self.windows.as_raw_fd(), Duration::ZERO) {
                 self.end_a_stopped_window();
@@ -138,12 +154,6 @@ impl Agent {
             {
                 self.finish();
             }
-            while self.open.is_none()
-                && let Some(asked) = self.waiting.pop_front()
-            {
-                self.open(asked);
-            }
-            self.bus.flush();
         }
     }
 
@@ -206,6 +216,12 @@ impl Agent {
             return Ok(());
         }
         match message.member().as_deref() {
+            Some("BeginAuthentication")
+                if self.waiting.len() + usize::from(self.open.is_some()) > WAITING_MOST =>
+            {
+                eprintln!("too many questions");
+                self.refuse(&message, FAILED);
+            }
             Some("BeginAuthentication") => match read(&message) {
                 Some(question) => self.waiting.push_back(Asked {
                     call: message,
@@ -333,7 +349,7 @@ impl Agent {
             End::Cancelled => {
                 self.refuse(&asked.call, "org.freedesktop.PolicyKit1.Error.Cancelled")
             }
-            End::Lost => self.refuse(&asked.call, "org.freedesktop.PolicyKit1.Error.Failed"),
+            End::Lost => self.refuse(&asked.call, FAILED),
         }
     }
 }
@@ -410,6 +426,8 @@ fn read(message: &Message) -> Option<Question> {
 
 fn start(question: &Question) -> anyhow::Result<(Child, UnixStream)> {
     let (mut here, there) = UnixStream::pair()?;
+    // Before there is a window, so that none has to be ended if it can't be sent.
+    question.send(&mut here)?;
     // It doesn't even learn where the person's home is: fonts from there could make it show other
     // words.
     let kept = seal::KEPT.iter();
@@ -419,7 +437,6 @@ fn start(question: &Question) -> anyhow::Result<(Child, UnixStream)> {
         .stdin(Stdio::from(OwnedFd::from(there)))
         .stdout(Stdio::null())
         .spawn()?;
-    question.send(&mut here)?;
     Ok((window, here))
 }
 

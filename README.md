@@ -439,7 +439,7 @@ all four.
 
 `porcelain/test-password.sh target/release` answers, cancels and attacks the password window with a
 real polkit and a made-up person. It changes the system it runs on, so it needs a container with
-systemd that is thrown away.
+systemd that is thrown away. CI runs it with the package.
 
 ## Releases
 

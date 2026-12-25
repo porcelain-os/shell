@@ -165,6 +165,8 @@ struct App {
     languages: Vec<String>,
     repeat: RepeatInfo,
     repeating: Option<RegistrationToken>,
+    /// A paste that isn't here yet, and the end of our patience with it.
+    pasting: Option<[RegistrationToken; 2]>,
 
     question: Question,
     people: Vec<Person>,
@@ -302,6 +304,7 @@ pub fn run(question: Question, listener: UnixStream) -> anyhow::Result<()> {
         languages: Vec::new(),
         repeat: RepeatInfo::Disable,
         repeating: None,
+        pasting: None,
         question,
         people,
         listener,
@@ -380,6 +383,7 @@ impl App {
                         app.ui.invoke_type();
                     }
                     Click::Person => {
+                        app.stop_pasting();
                         drop(app.typed.take());
                         app.show_typed();
                         app.ui.set_wrong(false);
@@ -410,6 +414,7 @@ impl App {
         if self.checking || self.closing || self.typed.is_empty() {
             return;
         }
+        self.stop_pasting();
         self.checking = true;
         self.ui.set_checking(true);
         self.ui.set_wrong(false);
@@ -512,6 +517,7 @@ impl App {
         drop(self.typed.take());
         self.check = None;
         self.stop_repeating();
+        self.stop_pasting();
         if let Some(viewport) = self.viewport.take() {
             viewport.destroy();
         }
@@ -535,6 +541,7 @@ impl App {
 impl App {
     fn key(&mut self, mut event: KeyEvent) {
         self.stop_repeating();
+        self.stop_pasting();
         self.press(&event);
         if let Some(text) = event.utf8.take() {
             wipe_text(text);
@@ -645,7 +652,8 @@ impl App {
         }
     }
 
-    /// For passwords from a password manager.
+    /// For passwords from a password manager. The program that has it can take its time, so a late
+    /// answer doesn't count: it would land in the middle of what is typed by then.
     fn paste(&mut self) {
         let Some(offer) = self
             .clipboard
@@ -662,33 +670,56 @@ impl App {
         let Some(pipe) = kind.and_then(|kind| offer.receive(kind.to_owned()).ok()) else {
             return;
         };
-        let mut text = Vec::with_capacity(PASTED_MOST);
+        let mut text = Pasting(Vec::with_capacity(PASTED_MOST));
         let source = self
             .handle
             .insert_source(pipe, move |_, pipe, app: &mut App| {
-                match read_pasted(pipe, &mut text) {
+                match read_pasted(pipe, &mut text.0) {
                     Pasted::More => return PostAction::Continue,
                     Pasted::All => {
-                        if let Ok(words) = std::str::from_utf8(&text)
-                            && !app.checking
-                            && !app.closing
-                        {
+                        if let Ok(words) = std::str::from_utf8(&text.0) {
                             app.insert(words.trim_end_matches(['\r', '\n']));
                         }
                     }
                     Pasted::TooMuch => {}
                 }
-                wipe(&mut text);
-                PostAction::Remove
+                app.stop_pasting();
+                PostAction::Continue
             });
-        if source.is_err() {
-            eprintln!("can't paste");
+        let Ok(source) = source else {
+            return eprintln!("can't paste");
+        };
+        let timer = Timer::from_duration(PASTE_PATIENCE);
+        let end = self.handle.insert_source(timer, |_, _, app: &mut App| {
+            app.stop_pasting();
+            TimeoutAction::Drop
+        });
+        match end {
+            Ok(end) => self.pasting = Some([source, end]),
+            Err(_) => self.handle.remove(source),
+        }
+    }
+
+    fn stop_pasting(&mut self) {
+        for source in self.pasting.take().into_iter().flatten() {
+            self.handle.remove(source);
         }
     }
 }
 
 /// Longer than any password.
 const PASTED_MOST: usize = 4096;
+/// How long a paste may take.
+const PASTE_PATIENCE: Duration = Duration::from_secs(2); // not a design value
+
+/// What came of a paste so far. Wiped however it ends.
+struct Pasting(Vec<u8>);
+
+impl Drop for Pasting {
+    fn drop(&mut self) {
+        wipe(&mut self.0);
+    }
+}
 
 enum Pasted {
     More,
