@@ -330,6 +330,7 @@ fn read_controls(window: &ui::SettingsWindow) -> Controls {
         reversed: p.direction == 1,
         left_handed: p.left_handed,
         tap: p.tap,
+        two_fingers: p.right_click == 1,
         ignore_while_typing: p.ignore_while_typing,
     };
     let time = |hours: i32, minutes: i32| TimeOfDay::new(hours as u16, minutes as u16);
@@ -355,6 +356,7 @@ fn show_controls(window: &ui::SettingsWindow, controls: &Controls) {
         direction: p.reversed.into(),
         left_handed: p.left_handed,
         tap: p.tap,
+        right_click: p.two_fingers.into(),
         ignore_while_typing: p.ignore_while_typing,
     };
     page.set_mouse(pointer(&controls.mouse));
@@ -667,6 +669,8 @@ fn show_settings(window: &ui::SettingsWindow, state: &mut State) {
     let can = state.status.clone().unwrap_or_default();
     page.set_has_battery(can.battery);
     page.set_can_sleep(can.sleep);
+    page.set_has_right_click(can.right_click);
+    page.set_has_touchpad_buttons(can.touchpad_buttons);
     let power = &state.settings.power;
     let power =
         [power.battery, power.charger].map(|idle| [Times::screen(idle), Times::sleep(idle)]);

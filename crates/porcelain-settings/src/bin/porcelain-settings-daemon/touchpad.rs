@@ -1,13 +1,20 @@
 //! Whether the computer has a touchpad now: built in, or on a keyboard or a trackpad that was
 //! plugged in. The kernel describes its input devices in files anyone may read, and devices that
 //! come and go change a folder, so this needs neither udev's library nor access to the devices.
+//!
+//! What a touchpad can do is for niri to say: libinput knows many whose description is wrong.
 
 use std::fs;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::PathBuf;
+use std::time::Duration;
 
-use porcelain_ui::config::Watcher;
+use anyhow::Context as _;
+use porcelain_ui::config::{RightClick, Watcher};
+use porcelain_ui::niri;
+use serde::Deserialize;
+use serde_json::json;
 
 /// Tests put a folder here, with a `dev/input` and a `sys/class/input` of their own.
 const ROOT: &str = "PORCELAIN_DEVICES";
@@ -19,6 +26,39 @@ const ABS_Y: usize = 0x01;
 const TOOL_PEN: usize = 0x140;
 const TOOL_FINGER: usize = 0x145;
 const STYLUS: usize = 0x14b;
+
+/// niri only learns of a new device once udev is done with it, a moment after its file is there.
+pub const SETTLING: Duration = Duration::from_secs(1); // not a design value
+
+/// A touchpad as niri knows it.
+#[derive(Deserialize)]
+struct Known {
+    /// The right clicks it can be set to. None on one with real buttons.
+    right_click: Vec<RightClick>,
+}
+
+/// What the touchpads can do, all of them together.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Clicks {
+    /// One can have its right click in a corner or with two fingers.
+    pub both: bool,
+    /// One can't have it with two fingers.
+    pub buttons: bool,
+}
+
+/// Asks niri. An older one doesn't know the question.
+pub fn clicks() -> anyhow::Result<Clicks> {
+    let reply = niri::request(&json!("Touchpads"))?;
+    let known =
+        Vec::<Known>::deserialize(&reply["Touchpads"]).context("not a list of touchpads")?;
+    let can = |touchpad: &Known, click| touchpad.right_click.contains(&click);
+    Ok(Clicks {
+        both: known
+            .iter()
+            .any(|t| can(t, RightClick::Corner) && can(t, RightClick::TwoFingers)),
+        buttons: known.iter().any(|t| !can(t, RightClick::TwoFingers)),
+    })
+}
 
 pub struct Touchpads {
     root: PathBuf,

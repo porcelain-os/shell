@@ -21,6 +21,11 @@ pub struct Status {
     pub battery: bool,
     /// Whether there is a touchpad now. It changes when one is plugged in or out.
     pub touchpad: bool,
+    /// Whether a touchpad can take a right click both in a corner and with two fingers.
+    pub right_click: bool,
+    /// Whether a touchpad has something that left-handed swaps even when a right click is two
+    /// fingers, such as real buttons.
+    pub touchpad_buttons: bool,
     /// Whether the computer can sleep.
     pub sleep: bool,
 }

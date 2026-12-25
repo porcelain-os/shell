@@ -268,6 +268,8 @@ mod tests {
             input: true,
             battery: true,
             touchpad: true,
+            right_click: true,
+            touchpad_buttons: false,
             sleep: true,
         };
         assert_eq!(

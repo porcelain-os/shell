@@ -66,7 +66,7 @@ can() { # jq changes
   jq "$1" <<< "$real" > "$status.new"
   mv "$status.new" "$status"
 }
-all=".night_light[\"$display\"] = true | .input = true | .touchpad = true"
+all=".night_light[\"$display\"] = true | .input = true | .touchpad = true | .right_click = true | .touchpad_buttons = false"
 can "$all"
 
 pid=
@@ -142,10 +142,26 @@ page 5
 pointer touchpad true
 press Tab space
 say "touchpad: no tapping" .input.touchpad.tap_to_click false
+press Tab Right
+say "touchpad: right click with two fingers" .input.touchpad.right_click '"two_fingers"'
+# Two fingers have no left and right to swap, so the last row is gone: the keyboard goes round to
+# the list of pages.
+picture touchpad-two-fingers
 press Tab space
 say "touchpad: also while typing" .input.touchpad.ignore_while_typing false
 press Tab space
+sleep 0.3
+say "two fingers: nothing is left-handed" .input.touchpad.left_handed false
+# Unless another touchpad has real buttons.
+can "$all | .touchpad_buttons = true"
+sleep 0.6
+page 5
+press Tab Tab Tab Tab Tab Tab Tab space
 say "touchpad: left-handed" .input.touchpad.left_handed true
+can "$all"
+page 5
+press Tab Tab Tab Tab Tab Left
+say "touchpad: right click in the corner" .input.touchpad.right_click '"corner"'
 say "the mouse stays as it was" .input.mouse.speed "$(jq -n -- -1.0)"
 picture touchpad
 
@@ -225,6 +241,11 @@ picture power
 
 # Pages that would do nothing aren't there. The open one goes when its touchpad does, and the
 # mouse's opens.
+page 5
+can "$all | .right_click = false"
+sleep 0.6
+press Tab Tab Tab Tab Tab space
+say "real buttons: no right click to choose" .input.touchpad.ignore_while_typing true
 page 5
 can "$all | .touchpad = false"
 sleep 0.6

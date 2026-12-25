@@ -33,7 +33,7 @@ use serde_json::json;
 
 use clock::Alarm;
 use system::System;
-use touchpad::Touchpads;
+use touchpad::{Clicks, Touchpads};
 use wayland::{Wait, Wayland};
 
 /// Editors save in a few steps (write a copy, rename it): let them finish.
@@ -69,6 +69,8 @@ struct Daemon {
     preview: Option<Instant>,
     /// When to read the settings file, which was just saved.
     reload: Option<Instant>,
+    /// When to ask niri about the touchpads again, after something was plugged in or out.
+    ask: Option<Instant>,
     /// What is due since nobody uses the computer, but held off by an app.
     held: Vec<Wait>,
     status: Status,
@@ -96,6 +98,7 @@ impl Daemon {
             step: None,
             preview: None,
             reload: None,
+            ask: None,
             held: Vec::new(),
             status: Status::default(),
             saved_status: None,
@@ -137,6 +140,7 @@ impl Daemon {
             Ok(touchpads) => {
                 self.status.touchpad = touchpads.any();
                 self.touchpads = Some(touchpads);
+                self.ask_about_touchpads();
             }
             Err(err) => log::warn!("can't look for touchpads: {err}"),
         }
@@ -170,6 +174,10 @@ impl Daemon {
                 self.reload = None;
                 self.reload();
             }
+            if self.ask.is_some_and(|at| at <= Instant::now()) {
+                self.ask = None;
+                self.ask_about_touchpads();
+            }
             self.set_night_light();
             self.save_status();
 
@@ -191,7 +199,9 @@ impl Daemon {
             let touchpads = fds.len();
             fds.extend(self.touchpads.as_ref().map(|pads| readable(pads.as_fd())));
             // At rest there is none of these, and it waits for something to happen.
-            let next = [self.step, self.preview, self.reload].into_iter().flatten();
+            let next = [self.step, self.preview, self.reload, self.ask]
+                .into_iter()
+                .flatten();
             let timeout = next
                 .min()
                 .map(|at| Timespec::try_from(at.saturating_duration_since(Instant::now())))
@@ -220,6 +230,7 @@ impl Daemon {
             if plugged && let Some(touchpads) = &self.touchpads {
                 touchpads.drain();
                 self.status.touchpad = touchpads.any();
+                self.ask = Some(Instant::now() + touchpad::SETTLING);
             }
         }
     }
@@ -390,6 +401,20 @@ impl Daemon {
         if let Err(err) = reply {
             log::warn!("can't set the mouse, touchpad and keyboard: {err:#}");
         }
+    }
+
+    /// Finds out which right clicks the touchpads can do.
+    fn ask_about_touchpads(&mut self) {
+        let clicks = if self.status.touchpad {
+            touchpad::clicks().unwrap_or_else(|err| {
+                log::warn!("can't ask how a right click can work: {err:#}");
+                Clicks::default()
+            })
+        } else {
+            Clicks::default()
+        };
+        self.status.right_click = clicks.both;
+        self.status.touchpad_buttons = clicks.buttons;
     }
 
     /// Applies the display settings where they differ from what niri shows now.

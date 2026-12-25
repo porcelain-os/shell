@@ -214,8 +214,8 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
   next, and which displays can't do it.
 - Dock: the pinned apps. Drag them into order (or Alt with the arrow keys), remove them (the x,
   or Delete), and add others.
-- Mouse and Touchpad, a page each: speed, scrolling, left-handed, and for a touchpad tapping and
-  a rest while typing.
+- Mouse and Touchpad, a page each: speed, scrolling, left-handed, and for a touchpad tapping, a
+  right click in the corner or with two fingers, and a rest while typing.
 - Keyboard: up to four languages, in order, from a list with a search; the shortcut that switches
   between them; how long a key is held before it repeats, and how fast then. People see the Super
   key as the Engine key; an info icon explains it the first three times (counted in
@@ -227,7 +227,7 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
 
 Nothing is there only for show. A page or a row that would do nothing on this computer isn't
 there (`src/pages.rs`), going by the daemon's status below: no Touchpad page without a touchpad,
-no battery times without a battery.
+no "Right click" on one with real buttons, no battery times without a battery.
 
 No text explains what a setting does: its name does. Small text only says how things are now, why
 something doesn't work, or what went wrong.
@@ -253,7 +253,7 @@ displays in it, with the resolutions they offer.
     "mouse": { "natural_scroll": false, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false },
     "touchpad": {
       "natural_scroll": true, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false,
-      "tap_to_click": true, "ignore_while_typing": true
+      "tap_to_click": true, "right_click": "corner", "ignore_while_typing": true
     },
     "keyboard": {
       "layouts": [{ "layout": "us", "variant": "" }, { "layout": "cz", "variant": "qwerty" }],
@@ -311,7 +311,7 @@ something happens; nothing polls.
   line in the log). Without `layouts`, the keyboard layout chosen in the installer stays. There
   can be four, which `switch_shortcut` goes through: `super_space`, `alt_shift`, `caps_lock` or
   `none`. Until one is picked, the installer's shortcut stays too, or it's Super+Space for layouts
-  set here.
+  set here. `right_click` is `corner` or `two_fingers`, for a touchpad that is one big button.
 - Night light: the displays get warmer between `start` and `end` (the same time is all day), up
   to 2500 K at strength 100. It fades in and out over five minutes, and within a second when it's
   changed by hand. It follows the clock and the time zone, and a display that is plugged in
@@ -327,8 +327,9 @@ something happens; nothing polls.
 What the settings can't do on this computer is in `$XDG_RUNTIME_DIR/porcelain/status.json`
 (`porcelain_settings::status`): `night_light` tells for each display whether it can be tinted,
 `input` whether niri takes the settings, `battery` whether there is one, `touchpad` whether there
-is one now, and `sleep` whether the computer can. `porcelain_settings::layouts` lists the keyboard
-layouts with their names.
+is one now, `right_click` whether one can do both right clicks (niri's `Touchpads` request says so;
+an older niri doesn't), `touchpad_buttons` whether one has real buttons, and `sleep` whether the
+computer can. `porcelain_settings::layouts` lists the keyboard layouts with their names.
 
 ## The Terminal commands
 

@@ -73,6 +73,7 @@ export component MousePage inherits Page {
 }
 
 export component TouchpadPage inherits Page {
+    private property <bool> two-fingers: Settings.has-right-click && Settings.touchpad.right-click == 1;
     Group {
         Speeds {
             pointer <=> Settings.touchpad;
@@ -91,6 +92,25 @@ export component TouchpadPage inherits Page {
             }
         }
         Line { }
+        if Settings.has-right-click: VerticalLayout {
+            ListRow {
+                text: "Right click";
+                Segments {
+                    name: "Right click";
+                    // Left-handed swaps the two corners.
+                    choices: [
+                        { text: Settings.touchpad.left-handed ? "Bottom left corner" : "Bottom right corner" },
+                        { text: "Two fingers" }
+                    ];
+                    each: 3 * Tokens.settings-segment-width;
+                    current <=> Settings.touchpad.right-click;
+                    picked => {
+                        Settings.changed();
+                    }
+                }
+            }
+            Line { }
+        }
         ListRow {
             text: "Ignore touches while typing";
             Toggle {
@@ -101,11 +121,14 @@ export component TouchpadPage inherits Page {
                 }
             }
         }
-        Line { }
-        LeftHanded {
-            on <=> Settings.touchpad.left-handed;
-            edited => {
-                Settings.changed();
+        // It swaps the corners or the buttons. Two fingers have neither.
+        if !root.two-fingers || Settings.has-touchpad-buttons: VerticalLayout {
+            Line { }
+            LeftHanded {
+                on <=> Settings.touchpad.left-handed;
+                edited => {
+                    Settings.changed();
+                }
             }
         }
     }
