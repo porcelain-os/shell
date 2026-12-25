@@ -62,10 +62,13 @@ No text explains what a control does: its name does. Small text is only for how 
 | A number | `Stepper`; an amount: `Slider` |
 | Words | `Field`; longer `Area`; with help `Suggest`; labels `TagsField`; find and replace `Finder` |
 | A day, a time | `DateField` or `Calendar`, `TimeField` |
-| Rows | `ListRow` in a `Card`, with a `Line` between; a sidebar: `Picks`; to put in order: `Sortable`, with `removes` to take them out |
+| Rows | `ListRow` in a `Card`, with a `Line` between; a sidebar: `Picks`, with an `action` for a button at a row's end; to put in order: `Sortable`, with `removes` to take them out |
 | Another app for a list | `AddApp`; an app's picture: `AppIcon` (give `Art.app` the pictures) |
-| Hundreds of things or more | `LongList`; several facts each: `Table`; inside each other: `Tree`; files: `Files` |
-| Something that scrolls | `Scroller` |
+| Hundreds of things or more | `LongList`; several facts each: `Table`; inside each other: `Tree` |
+| Files | `Files` as icons, `FileList` with facts under headings, `FileColumns` with folders side by side; give them whole names, they cut the middle out themselves |
+| What is known about the chosen files | `Preview`; only names and values: `Facts` |
+| Files to drop somewhere | `takes` and `dropped` of the file parts, `Picks`, `PathBar` and `Tabs`; anywhere else a `Landing` over it |
+| Something that scrolls | `Scroller`; sideways: `SideScroller` |
 | A menu where the mouse is | `Menus.show(...)`; with a slider or switches in it: `Popover` |
 | It just happened | `Toasts.say("…", "Undo")` |
 | It can't wait | `Dialogs.ask(...)`, only when there is no way back |
@@ -88,11 +91,14 @@ plain `:` it stops following yours after the first click.
 - **One main button** on a screen or in a question. Its words say what happens: "Save", not "OK".
 - **Everything works with the keyboard.** The elements do; give `name` to those without words, for
   screen readers. A `Scroller` moves to what the keyboard reaches.
+  What opens over a window takes the keyboard and gives it back when it closes; don't do it yourself.
 - **Leave 12px of room** around what glows when hovered.
 - **Nothing runs while nothing changes.** No timers that look for news: let the news come.
 - **Never put thousands of rows in a layout.** `LongList` makes only those you can see.
 - **Icons by name,** from `icons/icons.txt`: Feather's, or Lucide's where Feather has none, never
   our own. How to add one is in the repo's `icons/README.md`; a test compares each with its original.
+- **Never place an `Icon` with `x` and `y`.** It finds the middle of what it is in, on whole pixels.
+  In a box, give it the box's width (`width: 100%`); in a row it needs nothing.
 
 Nothing fits? Ask before making something new, then add it to the kit, the gallery and the design
 page.

@@ -1,5 +1,5 @@
 // What the demos need from Rust: lists that change.
-import { File, SortItem, TableRow, TreeItem, Day } from "@porcelain";
+import { File, Shelf, SortItem, TableRow, TreeItem, Day } from "@porcelain";
 
 export struct News {
     id: int,
@@ -44,11 +44,20 @@ export global Demo {
     in property <[File]> files;
     in property <int> chosen-files;
     callback choose(index: int, more: bool, range: bool);
-    callback box(from-x: int, to-x: int, from-y: int, to-y: int, across: int);
+    callback box(from-x: int, to-x: int, from-y: int, to-y: int, across: int, more: bool);
+    callback sort-files(column: int, down: bool);
     callback choose-none;
     callback choose-all;
     callback drop(folder: int);
-    callback undo-drop;
+
+    in property <[Shelf]> shelves;
+    in property <int> shelf-chosen;
+    callback shelf-choose(column: int, index: int, more: bool, range: bool);
+    callback shelf-box(column: int, from: int, to: int, more: bool);
+    callback shelf-all(column: int, on: bool);
+    callback shelf-grab(column: int);
+    callback shelf-takes(column: int, folder: int) -> bool;
+    callback shelf-drop(column: int, folder: int, copy: bool);
 
     in property <[string]> cities;
     callback look-up(text: string);

@@ -14,15 +14,13 @@ component Face inherits HorizontalLayout {
     in property <bool> lit;
     in property <bool> pressed;
     in property <length> side: Tokens.button-padding;
-    padding-left: root.icon != "" ? root.side - Tokens.button-icon-side : root.side;
+    padding-left: root.icon != "" && root.text != "" ? root.side - Tokens.button-icon-side : root.side;
     padding-right: root.arrow != "" ? root.side - Tokens.button-arrow-side : root.side;
     spacing: Tokens.button-gap;
-    if root.icon != "": Middle {
-        Icon {
-            name: root.icon;
-            size: Tokens.button-icon;
-            ink: root.ink;
-        }
+    if root.icon != "": Icon {
+        name: root.icon;
+        size: Tokens.button-icon;
+        ink: root.ink;
     }
     if root.text != "": Words {
         text: root.text;
@@ -30,12 +28,10 @@ component Face inherits HorizontalLayout {
         color: root.ink;
         overflow: clip;
     }
-    if root.arrow != "": Middle {
-        Icon {
-            name: root.arrow;
-            size: Tokens.button-arrow;
-            ink: root.ink;
-        }
+    if root.arrow != "": Icon {
+        name: root.arrow;
+        size: Tokens.button-arrow;
+        ink: root.ink;
     }
 }
 
@@ -120,8 +116,7 @@ export component WorkButton inherits Button {
         ink: root.main ? Colors.main-text : Colors.text;
     }
     if root.done: Icon {
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
+        width: 100%;
         name: "check";
         size: Tokens.button-icon;
         ink: root.main ? Colors.main-text : Colors.text;
@@ -145,8 +140,7 @@ export component IconButton inherits Press {
         root.clicked();
     }
     Icon {
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
+        width: 100%;
         name: root.icon;
         size: root.size;
         ink: root.ink;
@@ -207,8 +201,7 @@ export component Info inherits Press {
         shown: root.focused;
     }
     Icon {
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
+        width: 100%;
         name: "info";
         size: root.size;
         ink: root.lit ? Colors.text : Colors.secondary-text;
@@ -282,8 +275,7 @@ export component Joined inherits Rectangle {
             shown: part.focused;
         }
         Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            width: 100%;
             name: item.icon;
             size: Tokens.button-icon;
             ink: root.stay && item.on ? Colors.accent : Colors.text;
@@ -342,8 +334,7 @@ export component Stepper inherits Rectangle {
             shown: less.focused;
         }
         Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            width: 100%;
             name: "minus";
             size: Tokens.button-icon;
             lit: less.lit;
@@ -384,8 +375,7 @@ export component Stepper inherits Rectangle {
             shown: more.focused;
         }
         Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            width: 100%;
             name: "plus";
             size: Tokens.button-icon;
             lit: more.lit;
@@ -479,7 +469,6 @@ export component Split inherits Rectangle {
         }
         Icon {
             x: Tokens.button-split-side;
-            y: (parent.height - self.height) / 2;
             name: "chevron-down";
             size: Tokens.button-icon;
             ink: root.ink;
@@ -553,8 +542,7 @@ export component Bud inherits Rectangle {
             shown: more.focused;
         }
         Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            width: 100%;
             name: item.icon;
             ink: Colors.main-text;
             lit: more.lit;
@@ -592,8 +580,7 @@ export component Bud inherits Rectangle {
             shown: first.focused;
         }
         Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            width: 100%;
             name: root.icon;
             ink: Colors.main-text;
             lit: first.lit;
@@ -604,8 +591,7 @@ export component Bud inherits Rectangle {
             }
         }
         Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            width: 100%;
             name: "x";
             ink: Colors.main-text;
             lit: first.lit;
@@ -670,8 +656,7 @@ export component Tile inherits Press {
                 opacity: root.full;
             }
             Icon {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+                width: 100%;
                 name: root.icon;
                 ink: Colors.ink-text.mix(Colors.text, root.full);
                 lit: root.lit;

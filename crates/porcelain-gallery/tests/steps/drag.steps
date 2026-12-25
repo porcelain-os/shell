@@ -18,6 +18,51 @@ wait 100
 shot box
 release
 wait 200
+click 1076 139
+wait 300
+click 1010 178
+wait 300
+press 400 330
+move 400 300
+wait 50
+move 420 215
+wait 200
+shot list-drag
+key Escape
+release
+wait 300
+click 1109 139
+wait 300
+click 520 180
+wait 400
+key Right
+key Down
+wait 300
+press 520 280
+move 500 270
+wait 50
+move 330 247
+wait 200
+shot columns-drag
+release
+wait 400
+shot columns
+press 427 300
+move 540 300
+release
+click 520 180
+wait 400
+key Right
+wait 400
+key Left
+wait 400
+scroll 700 260 0 200
+wait 300
+scroll 700 800 3000
+wait 300
+click 960 700
+wait 300
+shot preview
 page 6
 wait 200
 press 566 383

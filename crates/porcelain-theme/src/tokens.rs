@@ -1470,18 +1470,45 @@ pub mod split {
 pub mod file {
     //! Files in a window.
 
-    /// A file in a grid, its picture, a photo in a row of photos.
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
     pub const WIDTH: f64 = 96.0;
-    /// A file in a grid, its picture, a photo in a row of photos.
-    pub const HEIGHT: f64 = 90.0;
-    /// A file in a grid, its picture, a photo in a row of photos.
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
+    pub const HEIGHT: f64 = 102.0;
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
+    pub const NAME_HEIGHT: f64 = 32.0;
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
     pub const PICTURE: f64 = 36.0;
-    /// A file in a grid, its picture, a photo in a row of photos.
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
     pub const PHOTO: f64 = 66.0;
     /// The small picture of a photo in the grid.
     pub const THUMB_WIDTH: f64 = 54.0;
     /// The small picture of a photo in the grid.
     pub const THUMB_HEIGHT: f64 = 42.0;
+    /// Folders next to each other: how wide a new column is. Its line can be dragged as far as `split` says.
+    pub const COLUMN_WIDTH: f64 = 192.0;
+    /// In a list, what stands after the name: the day it changed, its size, what kind of file it is.
+    pub const DATE_WIDTH: f64 = 126.0;
+    /// In a list, what stands after the name: the day it changed, its size, what kind of file it is.
+    pub const SIZE_WIDTH: f64 = 66.0;
+    /// In a list, what stands after the name: the day it changed, its size, what kind of file it is.
+    pub const KIND_WIDTH: f64 = 96.0;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_WIDTH: f64 = 240.0;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_ICON: f64 = 72.0;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_PICTURE: f64 = 0.72;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_PICTURE_TALLEST: f64 = 234.0;
     /// A bar of buttons above the files.
     pub const TOOLBAR_HEIGHT: f64 = 42.0;
     /// The drop area.

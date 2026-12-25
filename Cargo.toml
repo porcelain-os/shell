@@ -27,6 +27,8 @@ glow = "0.18"
 khronos-egl = { version = "6", features = ["static"] }
 # Icons' lines, as written in SVG files.
 kurbo = "0.13"
+# The text engine inside Slint: the same version, or names are measured differently than drawn.
+parley = { version = "0.12", default-features = false, features = ["std"] }
 libpulse-binding = { version = "2.30", default-features = false }
 libpulse-sys = { version = "1.23", default-features = false }
 libc = "0.2"

@@ -2,7 +2,7 @@
 // draws them, so they are never cut off by what opened them.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme } from "theme.slint";
-import { OverGlass, Icon, AppIcon, Words, Small, Middle, Heading, Line, Tips } from "base.slint";
+import { OverGlass, Icon, AppIcon, Words, Small, Middle, Heading, Line, Tips, Touch } from "base.slint";
 
 // An entry in a menu inside a menu.
 export struct SubItem {
@@ -75,10 +75,19 @@ export global Menus {
         root.ticket += 1;
         Tips.open = false;
         Theme.look();
+        if !root.open {
+            Theme.borrow-keyboard();
+        }
         root.open = true;
     }
+    public function close() {
+        if root.open {
+            root.open = false;
+            Theme.return-keyboard();
+        }
+    }
     public function pick(index: int, inside: int) {
-        root.open = false;
+        root.close();
         root.answer = { ticket: root.ticket, count: root.answer.count + 1, index: index, inside: inside };
     }
 }
@@ -112,7 +121,8 @@ export component Opening inherits Rectangle {
     }
     out property <length> away: Theme.reduce-motion || !root.open ? 0px : (1 - root.shown) * root.from;
     opacity: root.shown;
-    visible: root.shown > 0;
+    // There from the start, because what can't be seen can't have the keyboard.
+    visible: root.open || root.shown > 0;
 }
 
 component MenuRow inherits Rectangle {
@@ -138,12 +148,10 @@ component MenuRow inherits Rectangle {
         padding-left: Tokens.menu-inset;
         padding-right: Tokens.menu-inset;
         spacing: Tokens.menu-row-icon-gap;
-        if root.item.icon != "": Middle {
-            Icon {
-                name: root.item.icon;
-                lit: root.lit;
-                pressed: root.pressed;
-            }
+        if root.item.icon != "": Icon {
+            name: root.item.icon;
+            lit: root.lit;
+            pressed: root.pressed;
         }
         Words {
             text: root.item.text;
@@ -156,19 +164,15 @@ component MenuRow inherits Rectangle {
             color: Colors.menu-secondary-text;
             overflow: clip;
         }
-        if root.item.items.length > 0: Middle {
-            Icon {
-                name: "chevron-right";
-                size: Tokens.button-icon;
-                ink: Colors.menu-secondary-text;
-            }
+        if root.item.items.length > 0: Icon {
+            name: "chevron-right";
+            size: Tokens.button-icon;
+            ink: Colors.menu-secondary-text;
         }
-        if root.ticks: Middle {
-            Icon {
-                name: "check";
-                ink: Colors.accent;
-                opacity: root.item.tick ? 1 : 0;
-            }
+        if root.ticks: Icon {
+            name: "check";
+            ink: Colors.accent;
+            opacity: root.item.tick ? 1 : 0;
         }
     }
 }
@@ -186,7 +190,7 @@ export component MenuLayer inherits Rectangle {
     private property <int> soon: -1;
 
     function close() {
-        Menus.open = false;
+        Menus.close();
     }
     // The next row that can be chosen.
     pure function can(index: int) -> bool {
@@ -228,7 +232,6 @@ export component MenuLayer inherits Rectangle {
             keys.focus();
         } else {
             root.inner = -1;
-            keys.clear-focus();
         }
     }
 
@@ -332,7 +335,7 @@ export component MenuLayer inherits Rectangle {
                 accessible-action-default => {
                     root.run(i);
                 }
-                touch := TouchArea {
+                touch := Touch {
                     enabled: !item.off && !item.line && !item.heading;
                     clicked => {
                         root.run(i);
@@ -390,7 +393,7 @@ export component MenuLayer inherits Rectangle {
                 accessible-action-default => {
                     Menus.pick(root.inner, i);
                 }
-                inner-touch := TouchArea {
+                inner-touch := Touch {
                     enabled: !item.off;
                     clicked => {
                         Menus.pick(root.inner, i);
@@ -424,7 +427,7 @@ export component MenuLayer inherits Rectangle {
             y: Tokens.menu-padding;
             height: parent.height - 2 * self.y;
             content-height: Menus.choices.length * Tokens.list-row-height;
-            for choice[i] in Menus.choices: TouchArea {
+            for choice[i] in Menus.choices: Touch {
                 y: i * Tokens.list-row-height;
                 width: 100%;
                 height: Tokens.list-row-height;
@@ -448,22 +451,18 @@ export component MenuLayer inherits Rectangle {
                     padding-left: Tokens.settings-dropdown-inset;
                     padding-right: Tokens.settings-dropdown-inset;
                     spacing: Tokens.menu-row-icon-gap;
-                    if Menus.apps.length > 0: Middle {
-                        AppIcon {
-                            app: Menus.apps[i];
-                            size: Tokens.bar-icon-size;
-                        }
+                    if Menus.apps.length > 0: AppIcon {
+                        app: Menus.apps[i];
+                        size: Tokens.bar-icon-size;
                     }
                     Words {
                         text: choice;
                         lit: i == root.at;
                         horizontal-stretch: 1;
                     }
-                    if i == Menus.current: Middle {
-                        Icon {
-                            name: "check";
-                            ink: Colors.accent;
-                        }
+                    if i == Menus.current: Icon {
+                        name: "check";
+                        ink: Colors.accent;
                     }
                 }
             }
@@ -545,11 +544,17 @@ export component Popover inherits Rectangle {
         root.up = up - root.absolute-position.y;
         Tips.open = false;
         Theme.look();
+        if !root.open {
+            Theme.borrow-keyboard();
+        }
         root.open = true;
         keys.focus();
     }
     public function close() {
-        root.open = false;
+        if root.open {
+            root.open = false;
+            Theme.return-keyboard();
+        }
         root.closed();
     }
     x: 0px;

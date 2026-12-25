@@ -39,9 +39,12 @@ export component Loader inherits Crisp {
     // Once it is done, nothing moves any more.
     source: Art.loader(root.way, root.pulled >= 1 ? 0 : animation-tick() / 1ms * Theme.pace, root.pulled, root.size, 1px / 1phx);
     tint: Colors.ink;
+    // As large as the drops' picture.
     Icon {
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
+        x: 0px;
+        y: 0px;
+        width: round(root.size / 1phx) * 1phx;
+        height: self.width;
         name: "check";
         ink: Colors.ink-text;
         opacity: clamp((root.pulled - 0.75) * 4, 0, 1);

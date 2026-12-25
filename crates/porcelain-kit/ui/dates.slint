@@ -1,7 +1,7 @@
 // Days and times.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
-import { Ring, Icon, Words, Press, Tips } from "base.slint";
+import { Ring, Icon, Words, Press, Tips, Touch } from "base.slint";
 import { IconButton } from "buttons.slint";
 
 export struct Day {
@@ -131,7 +131,7 @@ export component Calendar inherits Rectangle {
             return accept;
         }
     }
-    for i in 42: touch := TouchArea {
+    for i in 42: touch := Touch {
         // Counted from the first of this month.
         private property <int> day: i - root.before + 1;
         private property <bool> other: self.day < 1 || self.day > root.long;
@@ -200,8 +200,17 @@ export global Dates {
         root.ticket += 1;
         root.picks = 0;
         Tips.open = false;
+        if !root.open {
+            Theme.borrow-keyboard();
+        }
         root.open = true;
         return root.ticket;
+    }
+    public function close() {
+        if root.open {
+            root.open = false;
+            Theme.return-keyboard();
+        }
     }
 }
 
@@ -240,7 +249,6 @@ export component DateField inherits Press {
     }
     Icon {
         x: Tokens.field-padding;
-        y: (root.height - self.height) / 2;
         name: "calendar";
         size: Tokens.button-icon;
         ink: Colors.secondary-text;
@@ -337,7 +345,6 @@ export component TimeField inherits Rectangle {
     }
     Icon {
         x: Tokens.field-padding;
-        y: (root.height - self.height) / 2;
         name: "clock";
         size: Tokens.button-icon;
         ink: Colors.secondary-text;

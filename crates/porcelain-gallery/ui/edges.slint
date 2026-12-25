@@ -1,6 +1,9 @@
 // Only for tests (headless.rs). First, the edges of slabs at all kinds of places between pixels.
 import {
-    PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow, Info, Tips } from "@porcelain";
+    PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow, Info, Tips,
+    File, FileList, FileColumns, Shelf, Choice, Picks, PathBar, Carried, Divider, Theme, Preview, TreeItem, Art, Tokens,
+    Field, Words, Popover, Menus, Dialogs, Dates, Day,
+    Slab, IconButton, Button, Tile, Bud, Files, Tree } from "@porcelain";
 
 export component Edges inherits Window {
     background: white;
@@ -48,6 +51,39 @@ export component Insides inherits Window {
     }
 }
 
+// Icons in everything that has a shape around them, or behind them once it is chosen.
+export component Centers inherits Window {
+    background: white;
+    in property <int> kind;
+    in property <string> shows;
+    in property <bool> on;
+    in property <int> count;
+    in property <int> across;
+    in property <length> apart;
+    for i in root.count: Rectangle {
+        x: (mod(i, root.across) + 0.1) * root.apart;
+        y: (floor(i / root.across) + 0.1) * root.apart;
+        width: 0px;
+        height: 0px;
+        if root.kind == 0: Joined { x: 0px; y: 0px; stay: true; items: [{ icon: root.shows, on: root.on }]; }
+        if root.kind >= 1 && root.kind <= 3: Joined {
+            x: 0px;
+            y: 0px;
+            stay: true;
+            items: [{ icon: root.shows, on: root.on && root.kind == 1 }, { icon: root.shows, on: root.on && root.kind == 2 }, { icon: root.shows, on: root.on && root.kind == 3 }];
+        }
+        if root.kind == 4: Segments { x: 0px; y: 0px; choices: [{ icon: root.shows }, { icon: root.shows }]; current: root.on ? 1 : -1; }
+        if root.kind == 5: Picks { x: 0px; y: 0px; width: 200px; height: 60px; items: [{ icon: root.shows }]; current: root.on ? 0 : -1; }
+        if root.kind == 6: Files { x: 0px; y: 0px; width: 200px; height: 60px; as-list: true; files: [{ icon: root.shows, chosen: root.on }]; }
+        if root.kind == 7: Tree { x: 0px; y: 0px; width: 200px; height: 60px; items: [{ icon: root.shows }]; current: root.on ? 0 : -1; }
+        if root.kind == 8: Rectangle { x: 0px; y: 0px; width: 27px; height: 27px; Slab { width: 100%; height: 100%; } IconButton { width: 100%; height: 100%; icon: root.shows; } }
+        if root.kind == 9: Button { x: 0px; y: 0px; icon: root.shows; }
+        if root.kind == 10: Tile { x: 0px; y: 0px; icon: root.shows; on: root.on; }
+        if root.kind == 11: Bud { x: 0px; y: 0px; icon: root.shows; }
+        if root.kind == 12: Rectangle { x: 0px; y: 0px; width: 200px; height: 42px; Slab { width: 100%; height: 100%; } ListRow { width: 100%; height: 100%; icon: root.shows; } }
+    }
+}
+
 // Things the keyboard goes through, in a window too low for all of them.
 export component Keys inherits PorcelainWindow {
     in-out property <int> value;
@@ -68,6 +104,146 @@ export component Keys inherits PorcelainWindow {
             AddApp { names: ["A", "B", "C"]; apps: ["a", "b", "c"]; picked(i) => { root.added(i); } }
             ListRow { text: "Last"; presses: true; clicked => { root.last(); } }
             Info { name: "What is it?"; text: "One line.\nAnd another."; }
+        }
+    }
+}
+
+// Things that open over a window, and the keyboard before, in and after them.
+export component Asks inherits PorcelainWindow {
+    in-out property <string> text;
+    in-out property <string> other;
+    in-out property <Day> day: { year: 2026, month: 12, day: 12 };
+    in property <bool> there: true;
+    out property <string> words: Dialogs.words;
+    out property <bool> asking: Dialogs.open;
+    out property <bool> menu-open: Menus.open;
+    out property <bool> over-open: over.open;
+    out property <bool> date-open: Dates.open;
+    out property <Day> shown-day: Dates.day;
+    public function begin() {
+        first.take-focus();
+    }
+    public function move-on() {
+        second.take-focus();
+    }
+    public function ask(hint: string) {
+        Dialogs.ask({ title: "Name?", hint: hint, buttons: [{ text: "Cancel" }, { text: "Create", main: true }] }, "");
+    }
+    public function open-menu() {
+        Menus.show([{ text: "Rename" }], 0px, 0px, 0px, false);
+    }
+    public function open-popover() {
+        over.show(0px, 0px, 0px);
+    }
+    public function open-date() {
+        Dates.show(root.day, root.day, 0px, 0px, 0px);
+    }
+    VerticalLayout {
+        alignment: start;
+        first := Field { text <=> root.text; visible: root.there; }
+        second := Field { text <=> root.other; }
+    }
+    over := Popover { Words { text: "Here"; } }
+}
+
+// What is known about a file, whose size comes later. It counts the presses on its button.
+export component Known inherits PorcelainWindow {
+    in property <bool> knows;
+    in property <string> of: "A name that is far too long for one line, and has_a_part_without_any_spaces.txt";
+    in property <[TreeItem]> inside;
+    in-out property <int> acted;
+    out property <length> at: preview.at;
+    preview := Preview {
+        icon: "folder";
+        name: root.of;
+        kind: "Folder";
+        facts: [{ name: "Items", value: "42" }, { name: "Size", value: root.knows ? "212 MB" : "", waits: !root.knows }];
+        inside: root.inside;
+        acted => { root.acted += 1; }
+    }
+}
+
+// Files in a list and in columns, and everything they can be dropped on. `say` tells what happened.
+// Very many files as icons.
+export component IconShelf inherits PorcelainWindow {
+    in property <[File]> files;
+    in-out property <length> at <=> shelf.at;
+    shelf := Files { files: root.files; }
+}
+
+// A name as `Files` fits it, and how wide Slint draws it.
+export component Named inherits PorcelainWindow {
+    in property <string> name;
+    in property <length> room;
+    in property <int> lines;
+    in property <length> size;
+    out property <string> fitted: Art.fit-name(root.name, root.size, root.room, root.lines);
+    out property <length> drawn: words.preferred-width;
+    out property <bool> flat: words.preferred-height <= Tokens.file-name-height;
+    words := Words { x: 0px; y: 0px; text: root.fitted; font-size: root.size; overflow: clip; }
+}
+
+// A sidebar with sticks that can be let go.
+export component Sticks inherits PorcelainWindow {
+    in property <[Choice]> places;
+    out property <int> current: side.current;
+    callback say(what: string);
+    public function enter() { side.focus(); }
+    side := Picks {
+        x: 0px;
+        y: 0px;
+        width: 180px;
+        items: root.places;
+        picked(i) => { root.say("pick " + i); }
+        acted(i) => { root.say("act " + i); }
+        menu(i, x, y) => { root.say("menu " + i + " " + round(x / 1px) + " " + round(y / 1px)); }
+    }
+}
+
+export component Folders inherits PorcelainWindow {
+    in property <[File]> many;
+    in property <[Shelf]> shelves;
+    in property <int> start: -1;
+    out property <length> scrolled: list.at;
+    out property <int> active: columns.active;
+    out property <int> current: list.current;
+    out property <string> carried: Carried.on ? Carried.text : "";
+    out property <bool> rings: Theme.keyboard;
+    out property <length> columns-width: columns.preferred-width;
+    out property <length> panel: panel-line.at;
+    in property <bool> refuses;
+    callback say(what: string);
+    public function enter-list() { list.enter(); }
+    public function enter-columns() { columns.enter(); }
+    public function hold-columns() { columns.hold(); }
+    public function go-to(column: int) { columns.active = column; }
+    in property <length> beside;
+    out property <length> columns-at: columns.at;
+    VerticalLayout {
+        path := PathBar { height: 30px; names: ["Home", "Here"]; takes(i) => { return i == 0; } dropped(i, copy) => { root.say("path " + i + (copy ? " copy" : "")); } }
+        Tabs { height: 30px; tabs: ["One", "Two"]; takes(i) => { return true; } dropped(i, copy) => { root.say("tab " + i); } }
+        HorizontalLayout {
+            height: 240px;
+            Picks { width: 120px; items: [{ text: "A" }, { text: "B", action: "eject" }]; takes(i) => { return i == 1; } dropped(i, copy) => { root.say("side " + i); } }
+            columns := FileColumns {
+                horizontal-stretch: 1;
+                shelves: root.shelves;
+                clicked(c, i, more, range) => { root.say("click " + c + " " + i); }
+                opened(c, i) => { root.say("open " + c + " " + i); }
+                boxed(c, from, to, more) => { root.say("box " + c + " " + from + " " + to + (more ? " more" : "")); }
+                grabbed(c, i) => { root.say("grab " + c + " " + i); }
+                takes(c, folder) => { return !root.refuses; }
+                dropped(c, folder, copy) => { root.say("drop " + c + " " + folder + (copy ? " copy" : "")); }
+            }
+            panel-line := Divider { right: true; }
+            Rectangle { width: panel-line.at + root.beside; }
+        }
+        list := FileList {
+            vertical-stretch: 1;
+            columns: [{ name: "Size", width: 66px, end: true }, { name: "Kind", width: 96px }];
+            files: root.many;
+            start: root.start;
+            sorted(column, down) => { root.say("sort " + column + (down ? " down" : "")); }
         }
     }
 }

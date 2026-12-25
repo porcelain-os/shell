@@ -10,7 +10,9 @@
 
 pub mod art;
 pub mod glass;
+pub mod keyboard;
 pub mod liquid;
+pub mod names;
 pub mod text;
 
 /// Gives a window everything the kit draws. Call it once, right after creating the window. The
@@ -22,6 +24,7 @@ macro_rules! connect {
         let art = Art::get($window);
         art.on_icon(|name, size, scale| $crate::art::icon(&name, size, scale));
         art.on_icon_glow(|name, size, scale| $crate::art::icon_glow(&name, size, scale));
+        art.on_icon_middle(|size, scale| $crate::art::icon_middle(size, scale));
         art.on_around(|w, h, radius, scale| $crate::art::around(w, h, radius, scale));
         art.on_edge(
             |strip, w, h, radius, outside, line, start, middle, end, scale| {
@@ -48,6 +51,9 @@ macro_rules! connect {
         art.on_weekday(|year, month, day| $crate::text::weekday(year, month, day));
         art.on_days_in(|year, month| $crate::text::days_in(year, month));
         art.on_clock(|seconds| $crate::text::clock(seconds));
+        $crate::names::ready();
+        art.on_fit_name(|name, size, room, lines| $crate::names::fit(&name, size, room, lines));
+        art.on_carry(|| $crate::slint::SharedString::from("files").into());
 
         // Menus are glass over the window's own content: it is looked at when one opens.
         let behind = ::std::rc::Rc::new(::std::cell::RefCell::new(None::<$crate::glass::Behind>));
@@ -59,6 +65,23 @@ macro_rules! connect {
             }
         });
         let theme = Theme::get($window);
+        let keyboard = ::std::rc::Rc::new($crate::keyboard::Keyboard::default());
+        theme.on_borrow_keyboard({
+            let (window, keyboard) = ($window.as_weak(), keyboard.clone());
+            move || {
+                if let Some(window) = window.upgrade() {
+                    keyboard.borrow(window.window());
+                }
+            }
+        });
+        theme.on_return_keyboard({
+            let window = $window.as_weak();
+            move || {
+                if let Some(window) = window.upgrade() {
+                    keyboard.give_back(window.window());
+                }
+            }
+        });
         theme.on_look_behind({
             let window = $window.as_weak();
             move || {

@@ -1,9 +1,10 @@
 // Files and media.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme, Art } from "theme.slint";
-import { Glow, Ring, Groove, OverGlass, Crisp, Icon, Words, Small, Press, Middle } from "base.slint";
+import { Glow, Ring, Groove, Crisp, Icon, Words, Small, Press, Middle, Line, Carried, Landing, Touch } from "base.slint";
 import { IconButton, Button } from "buttons.slint";
-import { LongList } from "lists.slint";
+import { LongList, Scroller, SideScroller, Head, Fact, Facts, TreeItem, Tree } from "lists.slint";
+import { Divider } from "windows.slint";
 import { Incoming } from "loading.slint";
 import { Slider } from "sliders.slint";
 import { TickDot } from "choices.slint";
@@ -15,17 +16,67 @@ export struct File {
     folder: bool,
     // Its size, or how many are in it.
     note: string,
+    // What is under the headings of a `FileList`, in their order. Only asked for what can be seen.
+    facts: [string],
     chosen: bool,
     // A small picture of what is in it, if there is one.
     picture: image,
     has-picture: bool,
 }
 
+// A heading after "Name". Usual widths are `Tokens.file-date-width`, `file-size-width` and
+// `file-kind-width`.
+export struct FileColumn {
+    name: string,
+    width: length,
+    // Numbers sit at the end.
+    end: bool,
+}
+
+// Between two facts. One that starts right after one that ends there gets a little more.
+component FactPlace inherits HorizontalLayout {
+    in property <[FileColumn]> columns;
+    in property <int> index;
+    padding-left: root.index > 0 && root.columns[root.index - 1].end && !root.columns[root.index].end ? Tokens.space-medium + Tokens.space-tight : 0px;
+}
+
+// A file's name. If it is too long, the middle is cut out, so its ending can always be read. With
+// two `lines` it goes on in the second one first.
+component FileName inherits Rectangle {
+    in property <string> name;
+    in property <int> lines: 1;
+    in property <bool> lit;
+    words := Words {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        text: Art.fit-name(root.name, self.font-size, self.width, root.lines);
+        lit: root.lit;
+        font-size: root.lines > 1 ? Tokens.font-small : Tokens.font-interface;
+        horizontal-alignment: root.lines > 1 ? center : left;
+        vertical-alignment: root.lines > 1 ? top : center;
+    }
+}
+
 // Files as pictures or as a list. The app keeps the list and which are chosen: it answers
-// `clicked`, `boxed` (a box was drawn around some) and `dropped` (the chosen ones onto a folder).
+// `clicked` and `boxed` (a box was drawn around some). Dragged ones are its chosen ones, in the
+// list that said `grabbed` last. `takes` is asked where they may go, and `dropped` says where they
+// went: a folder's place in the list, or -1 for the folder that this list shows.
 export component Files inherits LongList {
     in property <[File]> files;
     in property <bool> as-list;
+    // With a `FileList`'s headings, or as one of `FileColumns`.
+    in property <[FileColumn]> columns;
+    in property <bool> in-columns;
+    // The chosen ones are only the way to the next column.
+    in property <bool> passed;
+    // Where the keyboard starts when other files come in, like the folder you just came out of.
+    in property <int> start: -1;
+    out property <bool> has-keyboard: keys.has-focus;
+    // The same, said at once. Another window in front takes nothing away.
+    callback got-keyboard;
+    callback lost-keyboard;
     // How many are chosen, for the label while dragging.
     in property <int> chosen;
     in-out property <int> current: -1;
@@ -34,29 +85,75 @@ export component Files inherits LongList {
     callback boxed(from-x: int, to-x: int, from-y: int, to-y: int, more: bool);
     callback nothing;
     callback everything;
-    callback dropped(folder: int);
+    callback grabbed(index: int);
+    callback takes(folder: int) -> bool;
+    callback dropped(folder: int, copy: bool);
     callback menu(index: int, x: length, y: length);
+    takes(folder) => {
+        return folder >= 0;
+    }
     total: root.files.length;
-    pad: Tokens.space-medium;
+    pad: root.as-list ? Tokens.space-small : Tokens.space-medium;
     each-width: root.as-list ? 0px : Tokens.file-width + Tokens.space-small;
     each-height: root.as-list ? Tokens.list-row-height : Tokens.file-height + Tokens.space-small;
     accessible-role: AccessibleRole.list;
     accessible-label: "Files";
     forward-focus: keys;
 
-    // While one is dragged: where the mouse is, and the folder under it.
-    private property <int> dragged: -1;
-    private property <length> drag-x;
-    private property <length> drag-y;
+    // While some are dragged over: the folder under the mouse, or -1 for the one shown here.
     private property <int> target: -1;
+    // They come from this list.
+    private property <bool> from-here;
+    private property <bool> carried: Carried.on;
+    changed carried => {
+        root.from-here = root.from-here && root.carried;
+    }
     pure function under(x: length, y: length) -> int {
         return x < root.pad || x >= root.width - root.pad || y < root.pad ? -1
             : floor((y - root.pad) / root.each-height) * root.across + floor((x - root.pad) / root.cell-width);
     }
-    function go(way: int, range: bool) {
-        root.current = clamp(root.current < 0 ? 0 : root.current + way, 0, root.total - 1);
-        root.reveal(root.current);
-        root.clicked(root.current, false, range);
+    function go(to: int, range: bool) {
+        if root.total > 0 {
+            root.current = clamp(to, 0, root.total - 1);
+            root.reveal(root.current);
+            root.clicked(root.current, false, range);
+        }
+    }
+    // As many as fit, less one to know where you were.
+    private property <int> page: max(1, floor(root.seen / root.each-height) - 1) * root.across;
+    // Takes the keyboard, and goes on from where it was here.
+    public function enter() {
+        keys.focus();
+        root.go(root.current, false);
+    }
+
+    private property <bool> placed;
+    function place() {
+        root.current = root.start;
+        root.at = 0px;
+        if root.start >= 0 && root.seen > 0px {
+            root.reveal(root.start);
+            root.at = clamp(root.at, min(root.seen - root.content-height, 0px), 0px);
+        }
+        root.placed = root.seen > 0px;
+    }
+    init => {
+        root.place();
+    }
+    changed files => {
+        root.place();
+    }
+    changed seen => {
+        if !root.placed {
+            root.place();
+        }
+    }
+    // Fewer files, or more room: nothing stays scrolled past the end.
+    private property <length> farthest: min(root.seen - root.content-height, 0px);
+    changed farthest => {
+        if root.at < root.farthest {
+            root.at = root.farthest;
+        }
     }
 
     keys := FocusScope {
@@ -64,15 +161,31 @@ export component Files inherits LongList {
         width: 100%;
         height: root.seen;
         focus-on-click: false;
+        focus-gained(_) => {
+            root.got-keyboard();
+        }
+        focus-lost(reason) => {
+            if reason != FocusReason.window-activation {
+                root.lost-keyboard();
+            }
+        }
         key-pressed(event) => {
             if event.text == Key.UpArrow {
-                root.go(-1 * root.across, event.modifiers.shift);
+                root.go(root.current - root.across, event.modifiers.shift);
             } else if event.text == Key.DownArrow {
-                root.go(root.across, event.modifiers.shift);
+                root.go(root.current < 0 ? 0 : root.current + root.across, event.modifiers.shift);
             } else if event.text == Key.LeftArrow && !root.as-list {
-                root.go(-1, event.modifiers.shift);
+                root.go(root.current - 1, event.modifiers.shift);
             } else if event.text == Key.RightArrow && !root.as-list {
-                root.go(1, event.modifiers.shift);
+                root.go(root.current + 1, event.modifiers.shift);
+            } else if event.text == Key.PageUp {
+                root.go(root.current - root.page, event.modifiers.shift);
+            } else if event.text == Key.PageDown {
+                root.go(root.current + root.page, event.modifiers.shift);
+            } else if event.text == Key.Home {
+                root.go(0, event.modifiers.shift);
+            } else if event.text == Key.End {
+                root.go(root.total - 1, event.modifiers.shift);
             } else if event.text == Key.Return && root.current >= 0 {
                 root.opened(root.current);
             } else if event.text == Key.Escape {
@@ -86,17 +199,23 @@ export component Files inherits LongList {
         }
     }
     // Behind the files: a press here lets go of all, and a drag draws a box.
-    ground := TouchArea {
+    // Between columns it leaves room to take hold of the line.
+    ground := Touch {
+        x: root.in-columns ? root.pad : 0px;
         y: 0px;
-        width: root.width;
+        width: root.width - self.x;
         height: max(root.content-height, root.seen);
         private property <bool> boxing;
+        // With Ctrl, those in the box join the chosen ones.
+        private property <bool> more;
         private property <length> left: min(self.pressed-x, self.mouse-x);
         private property <length> top: min(self.pressed-y, self.mouse-y);
         pointer-event(event) => {
+            self.noticed(event);
             if event.kind == PointerEventKind.down {
                 keys.focus();
-                if !event.modifiers.control && !event.modifiers.meta {
+                self.more = event.modifiers.control || event.modifiers.meta;
+                if !self.more {
                     root.nothing();
                 }
                 if event.button == PointerEventButton.right {
@@ -114,162 +233,566 @@ export component Files inherits LongList {
                 min(root.across - 1, floor((max(self.pressed-x, self.mouse-x) - root.pad) / root.cell-width)),
                 max(0, floor((self.top - root.pad) / root.each-height)),
                 floor((max(self.pressed-y, self.mouse-y) - root.pad) / root.each-height),
-                false);
+                self.more);
         }
     }
-    for slot in root.slots: touch := TouchArea {
+    landing := DropArea {
+        y: 0px;
+        width: root.width;
+        height: ground.height;
+        can-drop(event) => {
+            Carried.x = self.absolute-position.x + event.position.x;
+            Carried.y = self.absolute-position.y + event.position.y;
+            root.target = root.under(event.position.x, event.position.y);
+            if root.target < 0 || root.target >= root.total || !root.files[root.target].folder {
+                root.target = -1;
+            }
+            // Not where they already are, nor into one of themselves.
+            if Carried.stopped || (root.from-here && (root.target < 0 || root.files[root.target].chosen)) {
+                return DragAction.none;
+            }
+            return root.takes(root.target) ? event.proposed-action : DragAction.none;
+        }
+        dropped(event) => {
+            // Said here as well: the files they were dragged from can be gone after this.
+            Carried.on = false;
+            if Carried.stopped {
+                return DragAction.none;
+            }
+            root.dropped(root.target, event.proposed-action == DragAction.copy);
+            return event.proposed-action;
+        }
+    }
+    for slot in root.slots: drag := DragArea {
         private property <int> i: root.index(slot);
-        private property <File> file: root.files[self.i];
-        private property <string> picture-name: self.file.icon != "" ? self.file.icon : self.file.folder ? "folder" : "file";
-        private property <bool> was-chosen;
         x: root.place-x(self.i) + (root.as-list ? 0px : Tokens.space-tight);
         y: root.place-y(self.i) + (root.as-list ? 0px : Tokens.space-tight);
         width: root.cell-width - (root.as-list ? 0px : 2 * Tokens.space-tight);
         height: root.each-height - (root.as-list ? 0px : 2 * Tokens.space-tight);
         visible: self.i < root.total;
-        accessible-role: AccessibleRole.list-item;
-        accessible-label: self.file.name;
-        accessible-description: self.file.note;
-        accessible-item-index: self.i;
-        accessible-item-selectable: true;
-        accessible-item-selected: self.file.chosen;
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down {
-                keys.focus();
-                self.was-chosen = self.file.chosen;
-                root.current = self.i;
-                if !self.file.chosen || event.modifiers.control || event.modifiers.meta || event.modifiers.shift {
-                    root.clicked(self.i, event.modifiers.control || event.modifiers.meta, event.modifiers.shift);
-                }
-                if event.button == PointerEventButton.right {
-                    root.menu(self.i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                }
-            } else if event.kind == PointerEventKind.up {
-                if root.dragged >= 0 {
-                    if root.target >= 0 {
-                        root.dropped(root.target);
+        data: Art.carry();
+        allow-copy: true;
+        allow-move: true;
+        changed dragging => {
+            root.from-here = self.dragging;
+            Carried.on = self.dragging;
+            if self.dragging {
+                Carried.stopped = false;
+                Carried.text = root.chosen > 1 ? root.chosen + " items" : root.files[self.i].name;
+            }
+        }
+        touch := Touch {
+            private property <int> i: drag.i;
+            private property <File> file: root.files[self.i];
+            private property <string> picture-name: self.file.icon != "" ? self.file.icon : self.file.folder ? "folder" : "file";
+            private property <bool> was-chosen;
+            width: 100%;
+            height: 100%;
+            accessible-role: AccessibleRole.list-item;
+            accessible-label: self.file.name;
+            accessible-description: self.file.note;
+            accessible-item-index: self.i;
+            accessible-item-selectable: true;
+            accessible-item-selected: self.file.chosen;
+            pointer-event(event) => {
+                self.noticed(event);
+                if event.kind == PointerEventKind.down {
+                    keys.focus();
+                    self.was-chosen = self.file.chosen;
+                    root.current = self.i;
+                    if !self.file.chosen || event.modifiers.control || event.modifiers.meta || event.modifiers.shift {
+                        root.clicked(self.i, event.modifiers.control || event.modifiers.meta, event.modifiers.shift);
                     }
-                    root.dragged = -1;
-                    root.target = -1;
-                } else if self.was-chosen && event.button == PointerEventButton.left && !event.modifiers.control && !event.modifiers.meta && !event.modifiers.shift {
-                    root.clicked(self.i, false, false);
-                }
-            } else if event.kind == PointerEventKind.cancel {
-                root.dragged = -1;
-                root.target = -1;
-            }
-        }
-        moved => {
-            if root.dragged >= 0 || abs((self.mouse-x - self.pressed-x) / 1px) + abs((self.mouse-y - self.pressed-y) / 1px) > 5 {
-                root.dragged = self.i;
-                root.drag-x = self.x + self.mouse-x;
-                root.drag-y = self.y + self.mouse-y;
-                root.target = root.under(root.drag-x, root.drag-y);
-                if root.target < 0 || root.target >= root.total || !root.files[root.target].folder || root.files[root.target].chosen {
-                    root.target = -1;
+                    root.grabbed(self.i);
+                    if event.button == PointerEventButton.right {
+                        root.menu(self.i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                } else if event.kind == PointerEventKind.up {
+                    if self.was-chosen && event.button == PointerEventButton.left && !event.modifiers.control && !event.modifiers.meta && !event.modifiers.shift {
+                        root.clicked(self.i, false, false);
+                    }
                 }
             }
-        }
-        double-clicked => {
-            root.opened(self.i);
-        }
-        Glow {
-            width: 100%;
-            height: 100%;
-            radius: Tokens.radius-row;
-            lit: root.target == touch.i && root.target >= 0;
-        }
-        Rectangle {
-            border-radius: Tokens.radius-row;
-            background: touch.file.chosen ? Colors.selection : transparent;
-        }
-        Ring {
-            width: 100%;
-            height: 100%;
-            radius: Tokens.radius-row;
-            shown: touch.i == root.current && keys.has-focus && Theme.keyboard;
-        }
-        if !root.as-list: Rectangle {
-            if !touch.file.has-picture: Icon {
-                x: (parent.width - self.width) / 2;
-                y: Tokens.space-medium;
-                name: touch.picture-name;
-                size: Tokens.file-picture;
-                lit: touch.has-hover;
-                pressed: touch.pressed;
+            double-clicked => {
+                root.opened(self.i);
             }
-            if touch.file.has-picture: Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: Tokens.space-snug;
-                width: Tokens.file-thumb-width;
-                height: Tokens.file-thumb-height;
-                border-radius: Tokens.radius-tile;
-                clip: true;
-                Image {
+            Glow {
+                width: 100%;
+                height: 100%;
+                radius: Tokens.radius-row;
+                lit: landing.has-drag && Carried.on && root.target == touch.i;
+            }
+            Rectangle {
+                border-radius: Tokens.radius-row;
+                background: !touch.file.chosen ? transparent : root.passed ? Colors.chosen : Colors.selection;
+            }
+            Ring {
+                width: 100%;
+                height: 100%;
+                radius: Tokens.radius-row;
+                shown: touch.i == root.current && keys.has-focus && Theme.keyboard;
+            }
+            if !root.as-list: Rectangle {
+                if !touch.file.has-picture: Icon {
                     width: 100%;
-                    height: 100%;
-                    source: touch.file.picture;
-                    image-fit: cover;
+                    y: Tokens.space-medium;
+                    height: self.size;
+                    name: touch.picture-name;
+                    size: Tokens.file-picture;
+                    lit: touch.has-hover;
+                    pressed: touch.pressed;
+                }
+                if touch.file.has-picture: Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: Tokens.space-snug;
+                    width: Tokens.file-thumb-width;
+                    height: Tokens.file-thumb-height;
+                    border-radius: Tokens.radius-tile;
+                    clip: true;
+                    Image {
+                        width: 100%;
+                        height: 100%;
+                        source: touch.file.picture;
+                        image-fit: cover;
+                    }
+                }
+                FileName {
+                    x: Tokens.space-small;
+                    y: Tokens.space-medium + Tokens.file-picture + Tokens.space-snug;
+                    width: parent.width - 2 * Tokens.space-small;
+                    height: Tokens.file-name-height;
+                    name: touch.file.name;
+                    lines: 2;
+                    lit: touch.has-hover;
                 }
             }
-            Small {
-                x: Tokens.space-small;
-                y: Tokens.space-medium + Tokens.file-picture + Tokens.space-snug;
-                width: parent.width - 2 * Tokens.space-small;
-                height: Tokens.control-text-height;
-                text: touch.file.name;
-                quiet: false;
-                lit: touch.has-hover;
-                horizontal-alignment: center;
-            }
-        }
-        if root.as-list: HorizontalLayout {
-            padding-left: Tokens.space-medium;
-            padding-right: Tokens.space-medium;
-            spacing: Tokens.menu-row-icon-gap;
-            Middle {
+            if root.as-list: HorizontalLayout {
+                padding-left: Tokens.space-medium;
+                padding-right: root.in-columns ? Tokens.space-small : Tokens.space-medium;
+                spacing: root.in-columns ? Tokens.space-snug : Tokens.menu-row-icon-gap;
                 Icon {
                     name: touch.picture-name;
                     lit: touch.has-hover;
                     pressed: touch.pressed;
                 }
-            }
-            Words {
-                text: touch.file.name;
-                lit: touch.has-hover;
-                horizontal-stretch: 1;
-            }
-            Small {
-                text: touch.file.note;
-                grooved: touch.file.chosen;
-                overflow: clip;
+                FileName {
+                    name: touch.file.name;
+                    lit: touch.has-hover;
+                    horizontal-stretch: 1;
+                }
+                if !root.in-columns && root.columns.length == 0: Small {
+                    text: touch.file.note;
+                    grooved: touch.file.chosen;
+                    overflow: clip;
+                }
+                for column[c] in root.columns: FactPlace {
+                    columns: root.columns;
+                    index: c;
+                    Words {
+                        width: column.width;
+                        text: touch.file.facts[c];
+                        quiet: true;
+                        grooved: touch.file.chosen;
+                        horizontal-alignment: column.end ? right : left;
+                    }
+                }
+                if root.in-columns && touch.file.folder: Icon {
+                    name: "chevron-right";
+                    size: Tokens.button-arrow;
+                    ink: Colors.secondary-text;
+                }
             }
         }
     }
+    // Over the files, or they would cover it: into the folder that is shown here.
+    Glow {
+        x: root.pad;
+        y: root.pad - root.at;
+        width: root.width - 2 * root.pad;
+        height: root.seen - 2 * root.pad;
+        radius: Tokens.radius-row;
+        lit: landing.has-drag && Carried.on && root.target < 0;
+    }
     if ground.boxing: Rectangle {
-        x: ground.left;
+        x: ground.x + ground.left;
         y: ground.top;
         width: abs((ground.mouse-x - ground.pressed-x) / 1px) * 1px;
         height: abs((ground.mouse-y - ground.pressed-y) / 1px) * 1px;
         border-radius: Tokens.radius-tile;
         background: Colors.selection;
     }
-    if root.dragged >= 0: Rectangle {
-        x: root.drag-x + Tokens.space-medium;
-        y: root.drag-y + Tokens.space-medium;
-        width: ceil(label.preferred-width / 1px) * 1px + 2 * Tokens.space-medium;
-        height: Tokens.dock-label-height;
-        border-radius: self.height / 2;
-        background: Colors.solid;
-        border-width: 1px;
-        border-color: Colors.line;
-        label := Small {
+}
+
+// Files in rows, with what is known about each under headings; a click on one sorts. The app sorts
+// when `sorted` says so: by 0, the name, or by a column, counted from 1. Everything else is as in
+// `Files`.
+export component FileList inherits Rectangle {
+    in property <string> first: "Name";
+    in property <[FileColumn]> columns;
+    in property <[File]> files;
+    in property <int> chosen;
+    in property <int> start: -1;
+    in-out property <int> current <=> list.current;
+    in-out property <length> at <=> list.at;
+    in-out property <int> sort-by;
+    in-out property <bool> down;
+    callback sorted(column: int, down: bool);
+    callback clicked <=> list.clicked;
+    callback opened <=> list.opened;
+    callback boxed <=> list.boxed;
+    callback nothing <=> list.nothing;
+    callback everything <=> list.everything;
+    callback grabbed <=> list.grabbed;
+    callback takes <=> list.takes;
+    callback dropped <=> list.dropped;
+    callback menu <=> list.menu;
+    clip: true;
+    forward-focus: list;
+    public function enter() {
+        list.enter();
+    }
+    function sort(column: int) {
+        root.down = column == root.sort-by && !root.down;
+        root.sort-by = column;
+        root.sorted(column, root.down);
+    }
+    HorizontalLayout {
+        x: list.pad;
+        y: 0px;
+        width: root.width - 2 * self.x;
+        height: Tokens.list-row-height;
+        padding-left: Tokens.space-medium;
+        padding-right: Tokens.space-medium;
+        spacing: Tokens.space-medium;
+        Head {
+            horizontal-stretch: 1;
+            text: root.first;
+            on: root.sort-by == 0;
+            down: root.down;
+            clicked => {
+                root.sort(0);
+            }
+        }
+        for column[c] in root.columns: FactPlace {
+            columns: root.columns;
+            index: c;
+            Head {
+                width: column.width;
+                text: column.name;
+                end: column.end;
+                on: root.sort-by == c + 1;
+                down: root.down;
+                clicked => {
+                    root.sort(c + 1);
+                }
+            }
+        }
+    }
+    list := Files {
+        y: Tokens.list-row-height;
+        width: 100%;
+        height: root.height - self.y;
+        as-list: true;
+        files: root.files;
+        columns: root.columns;
+        chosen: root.chosen;
+        start: root.start;
+    }
+    Line {
+        y: Tokens.list-row-height;
+        inset: Tokens.space-medium;
+    }
+}
+
+// What is in one folder, for `FileColumns`.
+export struct Shelf {
+    files: [File],
+    // Where the keyboard starts in it: the folder whose files the next column shows, or -1.
+    start: int,
+}
+
+// Folders side by side, each with what is in the one chosen before it. The app keeps the columns:
+// when a folder is `clicked`, it puts its files in the next column and takes away those after.
+// Right goes into the next column, and Left back. The rest is as in `Files`, with the column first.
+export component FileColumns inherits Rectangle {
+    in property <[Shelf]> shelves;
+    // The column with the keyboard.
+    in-out property <int> active;
+    // How far it is scrolled sideways.
+    out property <length> at: side.at;
+    // How many are chosen in it.
+    in property <int> chosen;
+    callback clicked(column: int, index: int, more: bool, range: bool);
+    callback opened(column: int, index: int);
+    callback boxed(column: int, from: int, to: int, more: bool);
+    callback nothing(column: int);
+    callback everything(column: int);
+    callback grabbed(column: int, index: int);
+    callback takes(column: int, folder: int) -> bool;
+    callback dropped(column: int, folder: int, copy: bool);
+    callback menu(column: int, index: int, x: length, y: length);
+    takes(_, _) => {
+        return true;
+    }
+    min-width: Tokens.split-narrowest;
+    preferred-width: row.preferred-width;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: "Folders";
+    forward-focus: ways;
+    // Tells the active column to take the keyboard.
+    private property <int> calls;
+    function go(to: int) {
+        if to >= 0 && to < root.shelves.length && root.shelves[to].files.length > 0 {
+            root.active = to;
+            root.calls += 1;
+        }
+    }
+    // Takes the keyboard, and goes on from where it was in the active column: that file is `clicked`.
+    public function enter() {
+        root.go(root.active);
+    }
+    // Takes the keyboard to the active column, and nothing in it is chosen until a key is pressed.
+    // It holds on to it when the app puts other columns there, also in the same turn.
+    public function hold() {
+        ways.focus();
+        root.holds += 1;
+    }
+    private property <int> holds;
+    private property <bool> has-keyboard;
+    // A new column is the active one: only the next turn knows its place.
+    private property <int> fresh;
+    changed fresh => {
+        if root.has-keyboard {
+            root.holds += 1;
+        }
+    }
+    ways := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        focus-gained(_) => {
+            root.has-keyboard = true;
+            root.holds += 1;
+        }
+        focus-lost(reason) => {
+            if reason != FocusReason.window-activation {
+                root.has-keyboard = false;
+            }
+        }
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow {
+                root.go(root.active - 1);
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                root.go(root.active + 1);
+                return accept;
+            }
+            return reject;
+        }
+        side := SideScroller {
             width: 100%;
             height: 100%;
-            text: root.chosen > 1 ? root.chosen + " items" : root.files[root.dragged].name;
-            quiet: false;
-            horizontal-alignment: center;
-            overflow: clip;
+            content-width: row.preferred-width;
+            // A new column comes into view.
+            private property <int> count: root.shelves.length;
+            changed count => {
+                self.show-end();
+            }
+            row := HorizontalLayout {
+                x: 0px;
+                width: self.preferred-width;
+                height: 100%;
+                for shelf[c] in root.shelves: place := HorizontalLayout {
+                    private property <int> calls: root.calls;
+                    changed calls => {
+                        if c == root.active {
+                            list.enter();
+                            side.show(place.x, place.width);
+                        }
+                    }
+                    private property <int> holds: root.holds;
+                    changed holds => {
+                        if c == root.active {
+                            list.focus();
+                            side.show(place.x, place.width);
+                        }
+                    }
+                    init => {
+                        if c == root.active {
+                            root.fresh += 1;
+                        }
+                    }
+                    // Less room, like when the preview opens: where you are stays in view.
+                    private property <length> room: side.width;
+                    changed room => {
+                        if c == root.active {
+                            side.keep(place.x, place.width);
+                        }
+                    }
+                    list := Files {
+                        width: line.at;
+                        as-list: true;
+                        in-columns: true;
+                        passed: c != root.active;
+                        files: shelf.files;
+                        start: shelf.start;
+                        chosen: root.chosen;
+                        got-keyboard => {
+                            root.has-keyboard = true;
+                            root.active = c;
+                        }
+                        lost-keyboard => {
+                            root.has-keyboard = false;
+                        }
+                        clicked(i, more, range) => {
+                            root.active = c;
+                            root.clicked(c, i, more, range);
+                        }
+                        opened(i) => {
+                            root.opened(c, i);
+                        }
+                        boxed(_, _, from, to, more) => {
+                            root.boxed(c, from, to, more);
+                        }
+                        nothing => {
+                            root.active = c;
+                            root.nothing(c);
+                        }
+                        everything => {
+                            root.everything(c);
+                        }
+                        grabbed(i) => {
+                            root.grabbed(c, i);
+                        }
+                        takes(folder) => {
+                            return root.takes(c, folder);
+                        }
+                        dropped(folder, copy) => {
+                            root.dropped(c, folder, copy);
+                        }
+                        menu(i, x, y) => {
+                            root.menu(c, i, x, y);
+                        }
+                    }
+                    line := Divider {
+                        at: Tokens.file-column-width;
+                        usual: Tokens.file-column-width;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// What is known about the chosen files, for the side on the right: `Tokens.file-preview-width` wide,
+// or all the room after the columns. Without a picture its icon stands in, and "layers" for several.
+// A fact that `waits` fills in later, and nothing moves. `inside` is what is in an archive.
+export component Preview inherits Rectangle {
+    in property <image> picture;
+    in property <string> icon: "file";
+    in property <string> name;
+    in property <string> kind;
+    in property <[Fact]> facts;
+    in property <string> action: "Open";
+    in property <[TreeItem]> inside;
+    callback acted;
+    callback turned(index: int, open: bool);
+    callback picked(index: int);
+    out property <length> at: view.at;
+    private property <bool> has-picture: root.picture.width > 0;
+    private property <bool> has-more: root.inside.length > 0;
+    private property <length> rest: root.has-more ? max(root.height - top.height, 3 * Tokens.list-row-height) : 0px;
+    min-width: Tokens.split-narrowest;
+    preferred-width: Tokens.file-preview-width;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: root.name;
+    // Something else was chosen: it starts at the top.
+    private property <string> of: root.name;
+    changed of => {
+        view.at = 0px;
+    }
+    view := Scroller {
+        width: 100%;
+        height: 100%;
+        content-height: top.height + root.rest;
+        top := VerticalLayout {
+            y: 0px;
+            width: root.width;
+            height: self.preferred-height;
+            padding: Tokens.space-large;
+            spacing: Tokens.space-large;
+            if root.has-picture: Rectangle {
+                vertical-stretch: 0;
+                height: min(self.width * Tokens.file-preview-picture, Tokens.file-preview-picture-tallest);
+                border-radius: Tokens.radius-row;
+                clip: true;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.picture;
+                    image-fit: cover;
+                }
+            }
+            if !root.has-picture: Rectangle {
+                vertical-stretch: 0;
+                height: Tokens.file-preview-icon + 2 * Tokens.space-large;
+                Icon {
+                    width: 100%;
+                    y: Tokens.space-large;
+                    height: self.size;
+                    name: root.icon;
+                    size: Tokens.file-preview-icon;
+                }
+            }
+            VerticalLayout {
+                spacing: Tokens.space-hair;
+                Words {
+                    text: root.name;
+                    strong: true;
+                    font-size: Tokens.font-large;
+                    wrap: word-wrap;
+                    overflow: clip;
+                }
+                Small {
+                    text: root.kind;
+                }
+            }
+            Line {
+                inset: 0px;
+            }
+            if root.facts.length > 0: Facts {
+                facts: root.facts;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: root.action;
+                    clicked => {
+                        root.acted();
+                    }
+                }
+            }
+            if root.has-more: Line {
+                inset: 0px;
+            }
+        }
+        if root.has-more: Tree {
+            private property <string> of: root.name;
+            x: Tokens.space-large;
+            y: top.height;
+            width: root.width - 2 * Tokens.space-large;
+            height: root.rest;
+            items: root.inside;
+            changed of => {
+                self.at = 0px;
+                self.current = -1;
+            }
+            turned(i, open) => {
+                root.turned(i, open);
+            }
+            picked(i) => {
+                root.picked(i);
+            }
         }
     }
 }
@@ -331,12 +854,10 @@ export component Transfer inherits HorizontalLayout {
     callback pause-changed(paused: bool);
     callback stopped;
     spacing: Tokens.space-medium;
-    Middle {
-        Icon {
-            name: root.icon;
-            size: Tokens.dock-tile-icon;
-            ink: Colors.secondary-text;
-        }
+    Icon {
+        name: root.icon;
+        size: Tokens.dock-tile-icon;
+        ink: Colors.secondary-text;
     }
     VerticalLayout {
         horizontal-stretch: 1;
@@ -454,8 +975,7 @@ export component Player inherits HorizontalLayout {
                 radius: Tokens.radius-row;
             }
             Icon {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+                width: 100%;
                 name: root.icon;
                 size: Tokens.dock-tile-icon;
                 ink: Colors.secondary-text;

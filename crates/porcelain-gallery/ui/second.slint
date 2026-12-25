@@ -114,7 +114,14 @@ export component Lists inherits Page {
             Cell {
                 name: "Pick one";
                 look: Look.column;
-                Middle { Picks { name: "Places"; current: 1; items: [{ heading: true, text: "Places" }, { icon: "home", text: "Home" }, { icon: "file-text", text: "Documents" }, { icon: "image", text: "Pictures", note: "12" }, { icon: "music", text: "Music" }]; } }
+                Middle { Picks {
+                    private property <bool> letting-go;
+                    name: "Places";
+                    current: 1;
+                    items: [{ heading: true, text: "Places" }, { icon: "home", text: "Home" }, { icon: "file-text", text: "Documents" }, { icon: "image", text: "Pictures", note: "12" }, { icon: "hard-drive", text: "USB stick", action: "eject", action-name: "Eject", waits: self.letting-go }];
+                    acted(i) => { self.letting-go = true; }
+                    Timer { interval: 1800ms; running: letting-go; triggered => { letting-go = false; Toasts.say("“USB stick” can be taken out", ""); } } // not a design value
+                } }
             }
             Cell {
                 name: "Rows";

@@ -141,60 +141,112 @@ pub fn icon_names() -> impl Iterator<Item = &'static str> {
         .filter(|name| !name.is_empty())
 }
 
+/// How wide an icon's picture and its lines are, in pixels.
+fn icon_pixels(size: f32, scale: f32) -> (f32, f32) {
+    let whole = |v: f32| (v * scale).round().max(1.);
+    (whole(size), whole(icon_tokens::STROKE as f32))
+}
+
+/// The middle of an icon's lines, in pixels from the left and the top of its picture. Lines of an
+/// odd width lie around the middle of a pixel, even where the picture's own middle is between two.
+pub fn icon_middle(size: f32, scale: f32) -> f32 {
+    let (pixels, stroke) = icon_pixels(size, scale);
+    if stroke % 2. == 1. {
+        (pixels / 2.).floor() + 0.5
+    } else {
+        (pixels / 2.).round()
+    }
+}
+
 /// SVG path data in pixels. With `whole`, every corner sits on whole pixels, so thin lines stay
 /// crisp; the curves between them move along.
 fn outline(
     data: &str,
     size: f32,
-    stroke: f32,
+    middle: f32,
     margin: f32,
     whole: bool,
 ) -> Option<tiny_skia::Path> {
     let path = BezPath::from_svg(data).ok()?;
-    let odd = stroke % 2. == 1.;
-    let middle = if odd {
-        (size / 2.).floor() + 0.5
-    } else {
-        (size / 2.).round()
-    };
     let place = |p: Point| {
         let at = |v: f64| middle + (v as f32 - 12.) * size / 24.;
         (at(p.x), at(p.y))
     };
+    // Counted from the middle, so what lies as far to one side as to the other stays so.
     let snap = |v: f32| {
-        if !whole {
-            v
-        } else if odd {
-            (v - 0.5).round() + 0.5
+        if whole {
+            middle + (v - middle).round()
         } else {
-            v.round()
+            v
         }
     };
-    let corner = |p: Point| {
-        let (x, y) = place(p);
-        (snap(x), snap(y))
+    // A circle stays round: it is as wide as it is high, also where its ends round differently.
+    let circle = |start: usize| {
+        let ends: Vec<_> = path.elements()[start..]
+            .iter()
+            .enumerate()
+            .take_while(|(i, part)| {
+                *i == 0 || !matches!(part, PathEl::MoveTo(_) | PathEl::ClosePath)
+            })
+            .map(|(i, part)| match *part {
+                PathEl::CurveTo(_, _, p) => Some(place(p)),
+                PathEl::MoveTo(p) if i == 0 => Some(place(p)),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let ends_of = |of: fn(&(f32, f32)) -> f32| {
+            let all = ends.iter().map(of);
+            (
+                all.clone().fold(f32::MAX, f32::min),
+                all.fold(f32::MIN, f32::max),
+            )
+        };
+        let ((left, right), (top, bottom)) = (ends_of(|p| p.0), ends_of(|p| p.1));
+        let wide = right - left;
+        let closed = path.elements().get(start + ends.len()) == Some(&PathEl::ClosePath);
+        if !whole || !closed || wide <= 0. || (wide - (bottom - top)).abs() > 0.01 {
+            return None;
+        }
+        let across = (snap(right) - snap(left)).min(snap(bottom) - snap(top));
+        let from = |low: f32, high: f32| {
+            let (a, b) = (snap(low), snap(high) - across);
+            let off = |v: f32| (v + across / 2. - (low + high) / 2.).abs();
+            if off(a) <= off(b) { a } else { b }
+        };
+        let (x, y, larger) = (from(left, right), from(top, bottom), across / wide);
+        Some(move |(px, py): (f32, f32)| (x + (px - left) * larger, y + (py - top) * larger))
     };
-    // A curve's handle moves as far as the corner it belongs to.
-    let handle = |c: Point, of: Point| {
-        let ((x, y), (ox, oy), (sx, sy)) = (place(c), place(of), corner(of));
-        (x + sx - ox, y + sy - oy)
-    };
+    let mut round = None;
     let mut out = PathBuilder::new();
-    let mut last = Point::ZERO;
+    let (mut last, mut start) = (Point::ZERO, Point::ZERO);
     let m = margin;
-    for part in path.elements() {
+    for (i, part) in path.elements().iter().enumerate() {
+        if let PathEl::MoveTo(_) = part {
+            round = circle(i);
+        }
+        let corner = |p: Point| {
+            let (x, y) = place(p);
+            round.map_or((snap(x), snap(y)), |round| round((x, y)))
+        };
+        // A curve's handle moves as far as the corner it belongs to.
+        let handle = |c: Point, of: Point| {
+            let ((x, y), (ox, oy), (sx, sy)) = (place(c), place(of), corner(of));
+            round.map_or((x + sx - ox, y + sy - oy), |round| round((x, y)))
+        };
         match *part {
             PathEl::MoveTo(p) => {
                 let (x, y) = corner(p);
                 out.move_to(x + m, y + m);
-                last = p;
+                (last, start) = (p, p);
             }
             PathEl::LineTo(p) => {
-                let (mut x, y) = corner(p);
-                // A dot is a line with almost no length: it needs some to be drawn.
-                if (p - last).hypot() < 0.1 {
-                    x += 0.01;
-                }
+                // A dot is a line with almost no length: it needs some to be drawn, but not more.
+                let (x, y) = if (p - last).hypot() < 0.1 {
+                    let (x, y) = corner(last);
+                    (x + 0.01, y)
+                } else {
+                    corner(p)
+                };
                 out.line_to(x + m, y + m);
                 last = p;
             }
@@ -208,7 +260,16 @@ fn outline(
                 out.cubic_to(ax + m, ay + m, bx + m, by + m, x + m, y + m);
                 last = p;
             }
-            PathEl::ClosePath => out.close(),
+            PathEl::ClosePath => {
+                // tiny-skia starts thin lines a little earlier, for their round end. Closed from
+                // there, the last side would lean.
+                if last != start {
+                    let (x, y) = corner(start);
+                    out.line_to(x + m, y + m);
+                }
+                out.close();
+                last = start;
+            }
         }
     }
     out.finish()
@@ -217,8 +278,8 @@ fn outline(
 /// Draws an icon in white with lines `stroke` wide, `margin` pixels from the picture's edge.
 fn draw_icon(name: &str, size: f32, scale: f32, wider: f32, margin: usize) -> Option<Pixmap> {
     let lines = lines(name)?;
-    let pixels = (size * scale).round().max(1.);
-    let stroke = (icon_tokens::STROKE as f32 * scale).round().max(1.);
+    let (pixels, stroke) = icon_pixels(size, scale);
+    let middle = icon_middle(size, scale);
     let side = pixels as u32 + 2 * margin as u32;
     let mut map = Pixmap::new(side, side)?;
     let mut paint = Paint::default();
@@ -226,7 +287,7 @@ fn draw_icon(name: &str, size: f32, scale: f32, wider: f32, margin: usize) -> Op
     paint.anti_alias = true;
     // The gear's teeth are smaller than a pixel: moved to whole ones, they would bend.
     let whole = name != "settings";
-    if let Some(path) = outline(lines, pixels, stroke, margin as f32, whole) {
+    if let Some(path) = outline(lines, pixels, middle, margin as f32, whole) {
         let stroke = Stroke {
             width: stroke + wider,
             line_cap: LineCap::Round,
@@ -563,6 +624,56 @@ mod tests {
     fn alpha(image: &Image, x: u32, y: u32) -> u8 {
         let pixels = image.to_rgba8_premultiplied().expect("a drawn picture");
         pixels.as_slice()[(y * pixels.width() + x) as usize].a
+    }
+
+    /// What is even in the original is even on every screen, around the middle that `Icon` uses.
+    #[test]
+    fn even_icons_stay_even() {
+        for name in ["info", "square", "x", "plus", "grid", "columns"] {
+            for size in 10..=24 {
+                for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                    let size = size as f32;
+                    let map = draw_icon(name, size, scale, 0., 0).expect(name);
+                    let side = map.width();
+                    let inked = |x: u32, y: u32| map.pixel(x, y).is_some_and(|p| p.alpha() > 24);
+                    let twice = (2. * icon_middle(size, scale)) as u32;
+                    let across: Vec<_> = (0..side)
+                        .filter(|&x| (0..side).any(|y| inked(x, y)))
+                        .collect();
+                    let down: Vec<_> = (0..side)
+                        .filter(|&y| (0..side).any(|x| inked(x, y)))
+                        .collect();
+                    for used in [across, down] {
+                        let ends = used[0] + used[used.len() - 1] + 1;
+                        assert_eq!(ends, twice, "{name} at {size}, {scale} times as large");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Small circles don't become ovals, and dots don't become dashes.
+    #[test]
+    fn circles_and_dots_keep_their_shape() {
+        let ends = |path: &tiny_skia::Path| {
+            let b = path.bounds();
+            (b.width(), b.height())
+        };
+        for size in 10..=40 {
+            let (pixels, middle) = (size as f32, icon_middle(size as f32, 1.));
+            for (x, y) in [(12., 12.), (16., 12.), (12., 13.), (12., 7.), (18., 5.)] {
+                for r in [2., 3., 4.] {
+                    let (left, right) = (x - r, x + r);
+                    let data =
+                        format!("M{left} {y}A{r} {r} 0 0 1 {right} {y}A{r} {r} 0 0 1 {left} {y}Z");
+                    let (w, h) = ends(&outline(&data, pixels, middle, 0., true).unwrap());
+                    assert!((w - h).abs() < 0.02, "{w} by {h}: {data} at {size}");
+                }
+                let dot = format!("M{x} {y}L{} {y}", x + 0.01);
+                let (w, _) = ends(&outline(&dot, pixels, middle, 0., true).unwrap());
+                assert!(w < 0.02, "a dot {w} wide at {size}");
+            }
+        }
     }
 
     #[test]
