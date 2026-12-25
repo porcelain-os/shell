@@ -24,7 +24,8 @@ fn free(folder: &Path) -> u64 {
 }
 
 /// Runs what the script gave: `break`, or `mend`, which also mounts it again. `leave` takes it out
-/// as it should be, `back` puts it in again, and `forget` lets Linux forget its names.
+/// as it should be, `back` puts it in again, `forget` lets Linux forget its names, and `fresh`
+/// formats it.
 fn disk(what: &str) {
     let script = path("FILES_TEST_SCRIPT");
     let done = Command::new("bash").arg(script).arg(what).status().unwrap();
@@ -190,9 +191,12 @@ fn a_disk_that_breaks_off() {
         here.file("Trip/Notes/a.txt", "a");
         here.file("big.bin", vec![3; 24 << 20]);
         let before = here.look();
-        // Each time a new one: after a break, NTFS may have trouble with the old one.
-        let into = path("FILES_TEST_DISK").join(format!("into {at_end} {moves}"));
-        fs::create_dir(&into).unwrap();
+        let round = format!("at the end {at_end}, moves {moves}");
+        // No round has to live with what the one before broke.
+        disk("fresh");
+        let stick = path("FILES_TEST_DISK");
+        let into = stick.join("into");
+        fs::create_dir(&into).unwrap_or_else(|err| panic!("{round}: a new folder: {err}"));
         let mut broken = false;
         let mut talk = Answers {
             clash: OnClash::KeepBoth,
@@ -219,7 +223,7 @@ fn a_disk_that_breaks_off() {
             porcelain_files_engine::copy
         };
         let report = work(&from, &into, &Control::new(), &mut talk);
-        let what = format!("at the end {at_end}, moves {moves}: {report:?}");
+        let what = format!("{round}: {report:?}");
         assert!(broken, "{what}");
         assert!(!report.is_whole(), "{what}");
         assert!(
@@ -230,7 +234,19 @@ fn a_disk_that_breaks_off() {
         // It comes back.
         disk("mend");
         clean_up();
-        assert!(!into.exists() || !has_pieces(&into), "{what}");
+        if !into.exists() || !has_pieces(&into) {
+            continue;
+        }
+        // Linux's NTFS can refuse every change to a disk that broke off, until it is repaired.
+        // Nothing else is a reason to leave pieces there.
+        let refused = fs::write(stick.join("probe"), "x").err();
+        let kind = std::env::var("FILES_TEST_KIND").unwrap_or_default();
+        let known = kind == "ntfs3" && refused.is_some();
+        assert!(
+            known,
+            "{what}: pieces are left, and a new file: {refused:?}"
+        );
+        println!("KNOWN: {kind} can't be written to after it broke off ({round}): {refused:?}");
     }
 }
 
@@ -239,7 +255,7 @@ fn a_disk_that_breaks_off() {
 #[ignore]
 fn an_original_on_a_disk_that_breaks_off() {
     let from = path("FILES_TEST_DISK").join("from");
-    let _ = fs::remove_dir_all(&from);
+    disk("fresh");
     fs::create_dir(&from).unwrap();
     for n in 0..20 {
         fs::write(from.join(format!("{n}.bin")), vec![n; 1 << 20]).unwrap();

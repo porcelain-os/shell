@@ -29,16 +29,20 @@ clean() {
 trap 'clean 2>/dev/null' EXIT
 trap 'exit 130' INT TERM
 
+format() { # kind disk
+  case $1 in
+    ext4) mkfs.ext4 -qF "$2" ;;
+    xfs) mkfs.xfs -qf "$2" ;;
+    btrfs) mkfs.btrfs -qf "$2" ;;
+    vfat) mkfs.vfat -I -F 32 "$2" >/dev/null 2>&1 ;;
+    exfat) mkfs.exfat -q "$2" >/dev/null ;;
+    ntfs3) mkfs.ntfs -qF "$2" >/dev/null 2>&1 ;;
+  esac
+}
+
 make() { # kind size-in-MB file
   truncate -s "${2}M" "$3"
-  case $1 in
-    ext4) mkfs.ext4 -qF "$3" ;;
-    xfs) mkfs.xfs -qf "$3" ;;
-    btrfs) mkfs.btrfs -qf "$3" ;;
-    vfat) mkfs.vfat -F 32 "$3" >/dev/null 2>&1 ;;
-    exfat) mkfs.exfat -q "$3" >/dev/null ;;
-    ntfs3) mkfs.ntfs -qF "$3" >/dev/null 2>&1 ;;
-  esac
+  format "$1" "$3"
 }
 
 options() { # as desktops mount them; sticks have no owners, so the one who mounts them owns all
@@ -118,6 +122,7 @@ one_kind() { # kind
   sectors=$(blockdev --getsz "$loop")
   cat >"$at/switch.sh" <<END
 set -e
+$(declare -f format)
 table() {
   dmsetup --noudevsync suspend --noflush --nolockfs $name
   dmsetup --noudevsync load $name --table "\$1"
@@ -128,6 +133,11 @@ case \$1 in
   leave) umount "$at/disk" ;;
   forget) sync; mount -o remount "$at/disk" ;;
   back) mount -t $kind -o "$(options "$kind")" /dev/mapper/$name "$at/disk" ;;
+  fresh)
+    umount "$at/disk"
+    format $kind /dev/mapper/$name
+    mount -t $kind -o "$(options "$kind")$(flush "$kind")" /dev/mapper/$name "$at/disk"
+    ;;
   mend)
     table "0 $sectors linear $loop 0"
     umount "$at/disk"
@@ -141,7 +151,8 @@ END
   for one in a_followed_disk_is_taken_out another_case_is_no_second_file a_disk_that_breaks_off \
     an_original_on_a_disk_that_breaks_off; do
     FILES_TEST_DISK=$at/disk FILES_TEST_HOME=$at/home FILES_TEST_SCRIPT=$at/switch.sh HOME=$at/home \
-      timeout 100 "$bad_disks" --exact $one --ignored >>"$at/log" 2>&1
+      FILES_TEST_KIND=$kind timeout 100 "$bad_disks" --exact $one --ignored --show-output \
+      >>"$at/log" 2>&1
   done
   unmount "$at/disk"
   dmsetup --noudevsync remove "$name"
@@ -190,6 +201,8 @@ failed=0
 for kind in "${kinds[@]}"; do
   if wait "${running[$kind]}"; then
     echo "$kind: ok, $(grep -c '^test .* ok$' "$root/$kind/log") tests"
+    # What this kind can't do is known, and said.
+    grep '^KNOWN: ' "$root/$kind/log" || true
   else
     failed=1
     echo "$kind: FAILED"
