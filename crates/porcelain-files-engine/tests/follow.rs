@@ -2,105 +2,12 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use common::*;
-use porcelain_files_engine::{Control, Entry, Fault, Follow, Kind, News, follow, list};
-
-const LONG: Duration = Duration::from_secs(20);
-
-/// What a window that follows the folder shows.
-struct Shown {
-    files: BTreeMap<String, Entry>,
-    ended: Option<Fault>,
-    news: Receiver<News>,
-    follow: Option<Follow>,
-}
-
-type Fact = (Kind, u64, i64);
-
-fn facts(files: &BTreeMap<String, Entry>) -> BTreeMap<String, Fact> {
-    // What happens in a folder in it isn't followed, so its time may be an older one.
-    let fact = |e: &Entry| match e.kind.is_folder() {
-        true => (e.kind, 0, 0),
-        false => (e.kind, e.size, e.modified),
-    };
-    files
-        .iter()
-        .map(|(name, e)| (name.clone(), fact(e)))
-        .collect()
-}
-
-fn really(folder: &Path) -> BTreeMap<String, Fact> {
-    let mut all = Vec::new();
-    list(folder, &Control::new(), |some| all.extend(some)).unwrap();
-    facts(&named(all).collect())
-}
-
-fn named(files: Vec<Entry>) -> impl Iterator<Item = (String, Entry)> {
-    let name = |e: &Entry| e.name.to_string_lossy().into_owned();
-    files.into_iter().map(move |e| (name(&e), e))
-}
-
-impl Shown {
-    fn new(folder: &Path) -> Self {
-        let (send, news) = channel();
-        let follow = follow(folder, move |news| drop(send.send(news)));
-        let mut shown = Self {
-            files: BTreeMap::new(),
-            ended: None,
-            news,
-            follow: Some(follow),
-        };
-        while !matches!(shown.next(LONG), Some(News::Read { follows: true })) {
-            assert!(shown.ended.is_none(), "{:?}", shown.ended);
-        }
-        shown
-    }
-
-    fn next(&mut self, most: Duration) -> Option<News> {
-        let news = self.news.recv_timeout(most).ok()?;
-        match &news {
-            News::More(more) => self.files.extend(named(more.clone())),
-            News::Read { .. } => {}
-            News::Changed { now, gone } => {
-                assert!(!now.is_empty() || !gone.is_empty(), "news about nothing");
-                for name in gone {
-                    self.files.remove(&*name.to_string_lossy());
-                }
-                self.files.extend(named(now.clone()));
-            }
-            News::All(all) => self.files = named(all.clone()).collect(),
-            News::Ended(Fault::Gone) => self.ended = Some(Fault::Gone),
-            News::Ended(fault) => panic!("{fault:?}"),
-        }
-        Some(news)
-    }
-
-    /// Waits until it shows what is really there.
-    #[track_caller]
-    fn is_right(&mut self, folder: &Path) {
-        let start = Instant::now();
-        while facts(&self.files) != really(folder) {
-            assert!(self.ended.is_none(), "{:?}", self.ended);
-            if start.elapsed() > LONG {
-                assert_eq!(facts(&self.files), really(folder));
-            }
-            self.next(Duration::from_millis(50));
-        }
-    }
-
-    #[track_caller]
-    fn ends(&mut self) {
-        while self.ended.is_none() {
-            assert!(self.next(LONG).is_some(), "it doesn't notice");
-        }
-    }
-}
+use porcelain_files_engine::{Fault, News, follow};
 
 #[test]
 fn every_change_shows() {
@@ -137,20 +44,6 @@ fn every_change_shows() {
     there(&mut shown, "Folder", Some(0));
     fs::remove_dir(temp.path("Folder")).unwrap();
     there(&mut shown, "Folder", None);
-}
-
-/// Sticks call the same file `a.txt` and `A.TXT`, and it may be written to under either name.
-#[test]
-fn another_case_is_no_second_file() {
-    let temp = Temp::other_disk();
-    temp.file("Photo.txt", "1");
-    let mut shown = Shown::new(&temp.0);
-    fs::write(temp.path("PHOTO.TXT"), "12").unwrap();
-    shown.is_right(&temp.0);
-    porcelain_files_engine::rename(&temp.path("PHOTO.TXT"), "photo.txt".as_ref()).unwrap();
-    shown.is_right(&temp.0);
-    fs::remove_file(temp.path("pHoTo.txt")).ok();
-    shown.is_right(&temp.0);
 }
 
 #[test]

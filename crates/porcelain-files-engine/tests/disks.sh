@@ -124,6 +124,7 @@ table() {
 case \$1 in
   break) table "0 $sectors error" ;;
   leave) umount "$at/disk" ;;
+  forget) sync; mount -o remount "$at/disk" ;;
   back) mount -t $kind -o "$(options "$kind")" /dev/mapper/$name "$at/disk" ;;
   mend)
     table "0 $sectors linear $loop 0"
@@ -135,7 +136,8 @@ END
   dmsetup --noudevsync create "$name" --table "0 $sectors linear $loop 0"
   dmsetup --noudevsync mknodes "$name"
   mount -t "$kind" -o "$(options "$kind")$(flush "$kind")" "/dev/mapper/$name" "$at/disk"
-  for one in a_followed_disk_is_taken_out a_disk_that_breaks_off an_original_on_a_disk_that_breaks_off; do
+  for one in a_followed_disk_is_taken_out another_case_is_no_second_file a_disk_that_breaks_off \
+    an_original_on_a_disk_that_breaks_off; do
     FILES_TEST_DISK=$at/disk FILES_TEST_HOME=$at/home FILES_TEST_SCRIPT=$at/switch.sh HOME=$at/home \
       timeout 100 "$bad_disks" --exact $one --ignored >>"$at/log" 2>&1
   done

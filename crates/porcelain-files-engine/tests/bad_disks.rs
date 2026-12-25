@@ -24,7 +24,7 @@ fn free(folder: &Path) -> u64 {
 }
 
 /// Runs what the script gave: `break`, or `mend`, which also mounts it again. `leave` takes it out
-/// as it should be, and `back` puts it in again.
+/// as it should be, `back` puts it in again, and `forget` lets Linux forget its names.
 fn disk(what: &str) {
     let script = path("FILES_TEST_SCRIPT");
     let done = Command::new("bash").arg(script).arg(what).status().unwrap();
@@ -49,6 +49,27 @@ fn a_followed_disk_is_taken_out() {
     disk("back");
     assert!(matches!(last, Some(News::Ended(Fault::Gone))), "{last:?}");
     drop(follow);
+}
+
+/// Sticks call the same file `Photo.txt` and `PHOTO.TXT`. Once Linux has forgotten how it is really
+/// called, it tells of changes to it under the name that a program used.
+#[test]
+#[ignore]
+fn another_case_is_no_second_file() {
+    let stick = Temp::other_disk();
+    stick.file("Photo.txt", "1");
+    let mut shown = Shown::new(&stick.0);
+    disk("forget");
+    fs::write(stick.path("PHOTO.TXT"), "12").unwrap();
+    shown.is_right(&stick.0);
+    disk("forget");
+    fs::remove_file(stick.path("pHoTo.txt")).ok();
+    // So that it hears of something in any case.
+    stick.file("last.txt", "");
+    while !shown.files.contains_key("last.txt") {
+        assert!(shown.next(LONG).is_some());
+    }
+    shown.is_right(&stick.0);
 }
 
 /// A 40 MB disk.

@@ -7,9 +7,12 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use porcelain_files_engine::{
-    Clash, Control, Fault, OnClash, OnProblem, Problem, Progress, Quiet, Report, Talk,
+    Clash, Control, Entry, Fault, Follow, Kind, News, OnClash, OnProblem, Problem, Progress, Quiet,
+    Report, Talk, follow, list,
 };
 
 /// The disk with the home folder. All tests share one home, as they share one environment.
@@ -200,4 +203,95 @@ pub fn answer(clash: OnClash) -> Answers<fn(&Progress)> {
 pub fn one_problem(report: &Report) -> &Fault {
     assert_eq!(report.problems.len(), 1, "{report:?}");
     &report.problems[0].fault
+}
+
+pub const LONG: Duration = Duration::from_secs(20);
+
+/// What a window that follows the folder shows.
+pub struct Shown {
+    pub files: BTreeMap<String, Entry>,
+    pub ended: Option<Fault>,
+    pub news: Receiver<News>,
+    pub follow: Option<Follow>,
+}
+
+pub type Fact = (Kind, u64, i64);
+
+pub fn facts(files: &BTreeMap<String, Entry>) -> BTreeMap<String, Fact> {
+    // What happens in a folder in it isn't followed, so its time may be an older one.
+    let fact = |e: &Entry| match e.kind.is_folder() {
+        true => (e.kind, 0, 0),
+        false => (e.kind, e.size, e.modified),
+    };
+    files
+        .iter()
+        .map(|(name, e)| (name.clone(), fact(e)))
+        .collect()
+}
+
+pub fn really(folder: &Path) -> BTreeMap<String, Fact> {
+    let mut all = Vec::new();
+    list(folder, &Control::new(), |some| all.extend(some)).unwrap();
+    facts(&named(all).collect())
+}
+
+fn named(files: Vec<Entry>) -> impl Iterator<Item = (String, Entry)> {
+    let name = |e: &Entry| e.name.to_string_lossy().into_owned();
+    files.into_iter().map(move |e| (name(&e), e))
+}
+
+impl Shown {
+    pub fn new(folder: &Path) -> Self {
+        let (send, news) = channel();
+        let follow = follow(folder, move |news| drop(send.send(news)));
+        let mut shown = Self {
+            files: BTreeMap::new(),
+            ended: None,
+            news,
+            follow: Some(follow),
+        };
+        while !matches!(shown.next(LONG), Some(News::Read { follows: true })) {
+            assert!(shown.ended.is_none(), "{:?}", shown.ended);
+        }
+        shown
+    }
+
+    pub fn next(&mut self, most: Duration) -> Option<News> {
+        let news = self.news.recv_timeout(most).ok()?;
+        match &news {
+            News::More(more) => self.files.extend(named(more.clone())),
+            News::Read { .. } => {}
+            News::Changed { now, gone } => {
+                assert!(!now.is_empty() || !gone.is_empty(), "news about nothing");
+                for name in gone {
+                    self.files.remove(&*name.to_string_lossy());
+                }
+                self.files.extend(named(now.clone()));
+            }
+            News::All(all) => self.files = named(all.clone()).collect(),
+            News::Ended(Fault::Gone) => self.ended = Some(Fault::Gone),
+            News::Ended(fault) => panic!("{fault:?}"),
+        }
+        Some(news)
+    }
+
+    /// Waits until it shows what is really there.
+    #[track_caller]
+    pub fn is_right(&mut self, folder: &Path) {
+        let start = Instant::now();
+        while facts(&self.files) != really(folder) {
+            assert!(self.ended.is_none(), "{:?}", self.ended);
+            if start.elapsed() > LONG {
+                assert_eq!(facts(&self.files), really(folder));
+            }
+            self.next(Duration::from_millis(50));
+        }
+    }
+
+    #[track_caller]
+    pub fn ends(&mut self) {
+        while self.ended.is_none() {
+            assert!(self.next(LONG).is_some(), "it doesn't notice");
+        }
+    }
 }
