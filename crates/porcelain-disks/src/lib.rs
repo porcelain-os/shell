@@ -102,10 +102,11 @@ impl From<dbus::Error> for Trouble {
         let has = |what: &str| small.contains(what);
         match error.name().unwrap_or_default() {
             "org.freedesktop.UDisks2.Error.DeviceBusy" => Self::InUse(Vec::new()),
-            "org.freedesktop.UDisks2.Error.Cancelled" => Self::Stopped,
+            // Someone was asked for the password, and didn't want to after all.
+            "org.freedesktop.UDisks2.Error.Cancelled"
+            | "org.freedesktop.UDisks2.Error.NotAuthorizedDismissed" => Self::Stopped,
             "org.freedesktop.UDisks2.Error.NotAuthorized"
-            | "org.freedesktop.UDisks2.Error.NotAuthorizedCanObtain"
-            | "org.freedesktop.UDisks2.Error.NotAuthorizedDismissed" => Self::NotAllowed,
+            | "org.freedesktop.UDisks2.Error.NotAuthorizedCanObtain" => Self::NotAllowed,
             "org.freedesktop.DBus.Error.UnknownObject"
             | "org.freedesktop.DBus.Error.UnknownMethod"
             | "org.freedesktop.DBus.Error.UnknownInterface" => Self::Gone,
@@ -488,6 +489,16 @@ mod tests {
             state,
             ..Volume::default()
         }
+    }
+
+    #[test]
+    fn no_password() {
+        let error = |name: &str| {
+            let name = format!("org.freedesktop.UDisks2.Error.{name}");
+            Trouble::from(dbus::Error::new_custom(&name, "Not authorized"))
+        };
+        assert_eq!(error("NotAuthorizedDismissed"), Trouble::Stopped);
+        assert_eq!(error("NotAuthorized"), Trouble::NotAllowed);
     }
 
     #[test]
