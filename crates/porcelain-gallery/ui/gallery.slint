@@ -162,11 +162,10 @@ export component Gallery inherits PorcelainWindow {
         ListRow { height: 33px; icon: "headphones"; text: "Headphones"; presses: true; clicked => { sound-menu.out = 1; } Icon { name: "check"; ink: Colors.accent; opacity: sound-menu.out == 1 ? 1 : 0; } }
     }
     format := Dialog {
-        private property <int> kind;
         private property <bool> bad: name.text == "" || name.text.character-count > 11;
         open <=> Demo.formats;
         icon: "hard-drive";
-        title: "Format “HOLIDAY”?";
+        title: "Format “HOLIDAY” (sda1)?";
         text: "Everything on it will be lost.";
         buttons: [{ text: "Cancel" }, { text: "Format", red: true, off: self.bad }];
         opened => {
@@ -180,11 +179,10 @@ export component Gallery inherits PorcelainWindow {
             }
         }
         name := Field { hint: "Name"; wrong: format.bad; }
-        Segments { width: format.inside-width; name: "For"; current <=> format.kind; choices: [{ text: "Any computer" }, { text: "Old devices" }, { text: "Porcelain OS" }]; }
+        Segments { width: format.inside-width; name: "File system"; choices: [{ text: "exFAT" }, { text: "FAT32" }, { text: "Btrfs" }]; }
         HorizontalLayout {
-            Words { text: "Overwrite everything"; horizontal-stretch: 1; }
-            Middle { Toggle { name: "Overwrite everything"; } }
+            Words { text: "Overwrite with zeros"; horizontal-stretch: 1; }
+            Middle { Toggle { name: "Overwrite with zeros"; } }
         }
-        if format.kind == 1: Small { text: "4 GB per file at most"; }
     }
 }
