@@ -611,8 +611,14 @@ fn killed_at_any_moment() {
         }
         // More of them early on, and the last ones when it may be done.
         let far = f64::from(round) / f64::from(rounds);
-        thread::sleep(whole.mul_f64(far * far * 1.2));
-        killed += u32::from(child.try_wait().unwrap().is_none());
+        let sleeps = whole.mul_f64(far * far * 1.2);
+        thread::sleep(sleeps);
+        if child.try_wait().unwrap().is_none() {
+            killed += 1;
+        } else {
+            // It was measured while other tests slowed it down, and takes less than this now.
+            *whole = sleeps.mul_f64(0.7);
+        }
         child.kill().unwrap();
         child.wait().unwrap();
         clean_up();

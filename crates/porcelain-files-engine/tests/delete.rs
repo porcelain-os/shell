@@ -325,15 +325,21 @@ fn killed_anywhere() {
         let bin = bin_of(&from(&temp)[0]);
         let start = std::time::Instant::now();
         run(&temp).wait().unwrap();
-        let long = start.elapsed();
+        let mut long = start.elapsed();
         assert!(from(&temp).is_empty());
         let (mut killed, mut found) = (0, 0);
         for round in 0..rounds {
             fill(round);
             let before = in_trash(&temp);
             let mut child = run(&temp);
-            thread::sleep(long * round / rounds);
-            killed += u32::from(child.try_wait().unwrap().is_none());
+            let sleeps = long * round / rounds;
+            thread::sleep(sleeps);
+            if child.try_wait().unwrap().is_none() {
+                killed += 1;
+            } else {
+                // Other tests slowed it down when it was measured: it takes less than this now.
+                long = sleeps.mul_f64(0.7);
+            }
             child.kill().unwrap();
             child.wait().unwrap();
             let what = format!("killed in round {round}");
@@ -479,7 +485,7 @@ fn from_where_they_are() {
     let _turn = alone();
     for temp in places() {
         let kept = temp.file("Kept/inside.txt", "kept");
-        let paths = [
+        let mut paths = vec![
             temp.file("a.txt", "a"),
             temp.file("Box/Deep/b.txt", "b")
                 .parent()
@@ -487,9 +493,12 @@ fn from_where_they_are() {
                 .parent()
                 .unwrap()
                 .to_path_buf(),
-            temp.0.join("link"),
         ];
-        std::os::unix::fs::symlink(kept.parent().unwrap(), &paths[2]).unwrap();
+        // Sticks have no links.
+        let link = temp.0.join("link");
+        if std::os::unix::fs::symlink(kept.parent().unwrap(), &link).is_ok() {
+            paths.push(link);
+        }
         // One that was thrown away before stays in the trash.
         trash(&temp.file("a.txt", "older")).unwrap();
         temp.file("a.txt", "a");
