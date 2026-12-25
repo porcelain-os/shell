@@ -67,6 +67,8 @@ Requires:       util-linux
 Requires:       xkeyboard-config
 # The names of the graphics chips, for About.
 Requires:       hwdata
+# Asks for the password before the sudo mode of Files.
+Requires:       polkit
 # What the Terminal commands run. Everything else they need is in every system with systemd.
 Requires:       curl
 Requires:       glib2
@@ -98,13 +100,19 @@ cat %{SOURCE2} >> .cargo/config.toml
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
-cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-commands -p porcelain-password
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-files -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings-daemon -t %{buildroot}%{_bindir}
+# The sudo mode of Files: always listening, never running unless it's asked.
+install -Dpm0755 target/release/porcelain-files-helper -t %{buildroot}%{_libexecdir}
+install -Dpm0644 data/systemd/porcelain-files-helper.socket "data/systemd/porcelain-files-helper@.service" -t %{buildroot}%{_unitdir}
+install -dm0755 %{buildroot}%{_unitdir}/sockets.target.wants
+ln -s ../porcelain-files-helper.socket %{buildroot}%{_unitdir}/sockets.target.wants/
+install -Dpm0644 data/polkit/org.porcelain.files.policy -t %{buildroot}%{_datadir}/polkit-1/actions
 # The Terminal commands are one program, which goes by the name it's started with.
 install -Dpm0755 target/release/porcelain-commands -t %{buildroot}%{_libexecdir}
 for command in about brew ereset lockdown open packets speed stimulant unupdate update; do
@@ -166,6 +174,11 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_sysusersdir}/porcelain-password.conf
 %{_userunitdir}/porcelain-password.service
 %{_userunitdir}/graphical-session.target.wants/porcelain-password.service
+%{_libexecdir}/porcelain-files-helper
+%{_unitdir}/porcelain-files-helper.socket
+%{_unitdir}/porcelain-files-helper@.service
+%{_unitdir}/sockets.target.wants/porcelain-files-helper.socket
+%{_datadir}/polkit-1/actions/org.porcelain.files.policy
 %{_unitdir}/porcelain-lockdown.service
 %{_unitdir}/porcelain-lockdown-restore.service
 %{_unitdir}/sysinit.target.wants/porcelain-lockdown-restore.service

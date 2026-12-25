@@ -13,7 +13,10 @@ use std::thread;
 use rustix::fs::{AtFlags, Dir, FileType, OFlags, StatxFlags, statx};
 use unicode_normalization::UnicodeNormalization as _;
 
+use serde::{Deserialize, Serialize};
+
 use crate::sys::{EXFAT, FAT, kind_of_disk};
+use crate::wire;
 use crate::{Control, Fault, parts};
 
 /// Handed over at once. Small enough that the first ones are there right away.
@@ -21,7 +24,7 @@ const BATCH: usize = 512;
 /// More make no disk faster.
 const ASKERS: usize = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     File,
     Folder,
@@ -41,8 +44,9 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
+    #[serde(with = "wire::name")]
     pub name: Box<OsStr>,
     pub kind: Kind,
     /// 0 for folders.

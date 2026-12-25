@@ -23,15 +23,18 @@ mod job;
 mod list;
 mod name;
 mod parts;
+mod person;
 mod space;
 mod sums;
 mod sys;
 mod trash;
 mod undo;
+pub mod wire;
 mod work;
 
 pub use about::{
-    About, Count, RIGHTS, WRITE, about, count, set_read_only, set_rights, set_rights_inside,
+    About, Count, RIGHTS, WRITE, about, count, set_owner, set_owner_inside, set_read_only,
+    set_rights, set_rights_inside,
 };
 pub use fault::Fault;
 pub use follow::{Follow, News, follow};
@@ -40,7 +43,11 @@ pub use job::{Clash, Control, OnClash, OnProblem, Phase, Problem, Progress, Quie
 pub use list::{By, Entry, Kind, Order, list, sort};
 pub use name::check as check_name;
 pub use parts::clean_up;
+pub use person::{Person, works_for};
 pub use sums::{Sums, sums};
-pub use trash::{Trash, Trashed, delete_for_good, restore, restore_all, trash, trash_all, trashed};
-pub use undo::{Back, Done, History, Step, undo};
+pub use sys::Id;
+pub use trash::{
+    Trash, Trashed, delete_for_good, is_in_trash, restore, restore_all, trash, trash_all, trashed,
+};
+pub use undo::{Back, Done, History, Step, undo, undo_some};
 pub use work::{copy, move_to, new_folder, rename};

@@ -93,6 +93,17 @@ grab "$pictures/after"
 same "$pictures/before" "$pictures/after" && fail "a new file doesn't show"
 echo "follows the folder: ok"
 
+# As another window turns it on and off. Nothing here may do anything as root.
+touch "$dir/porcelain-files/sudo"
+sleep 0.8
+grab "$pictures/sudo"
+same "$pictures/after" "$pictures/sudo" && fail "sudo mode doesn't show"
+rm "$dir/porcelain-files/sudo"
+sleep 0.8
+grab "$pictures/no-sudo"
+same "$pictures/after" "$pictures/no-sudo" || fail "sudo mode still shows"
+echo "follows sudo mode: ok"
+
 "$files" --disks > "$dir/disks.log" 2>&1 &
 disks=$!
 wait_for "Disks window" sh -c 'niri msg windows | grep -q "App ID: \"porcelain-disks\""'

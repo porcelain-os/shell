@@ -15,6 +15,7 @@ use std::thread;
 use anyhow::Context as _;
 use porcelain_disks::{Change, Disk, Disks, Hold, Part, State as Is, Trouble, Volume, Watch};
 use porcelain_files_engine::{self as engine, About, Control, Count, Fault, Kind, News, Sums};
+use porcelain_files_helper::mode;
 use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::Access;
@@ -22,12 +23,14 @@ use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel, Weak};
 
 use crate::disks::{Worker, bad_name, why};
 use crate::sticks::Keeper;
-use crate::{Place, places, sticks, ui, words};
+use crate::{Place, places, sticks, sudo, ui, words};
 
 /// The dock shows it with Files.
 const APP_ID: &str = "porcelain-files";
 const PERMISSIONS: &str = "Permissions";
 const CHECKSUMS: &str = "Checksums";
+/// So many names are offered at once.
+const MOST_FOUND: usize = 5;
 
 /// What a window is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +84,8 @@ struct State {
     disk: Option<(Disk, Part)>,
     renaming: bool,
     applying: bool,
+    /// Everyone here, and all groups, by name and number.
+    people: [Vec<(String, u32)>; 2],
     asking: Option<(i32, Then)>,
 }
 
@@ -205,20 +210,21 @@ impl Thing {
     /// Only its owner may change what everyone may do with it.
     fn is_ours(&self) -> bool {
         let me = rustix::process::geteuid();
-        me.is_root() || me.as_raw() == self.about.owner
+        me.is_root() || me.as_raw() == self.about.owner || sudo::is_on()
     }
 
     /// Whether we may give it another name.
     fn may_rename(&self) -> bool {
         let folder = self.path.parent();
-        folder.is_some_and(|folder| rustix::fs::access(folder, Access::WRITE_OK).is_ok())
+        sudo::is_on()
+            || folder.is_some_and(|folder| rustix::fs::access(folder, Access::WRITE_OK).is_ok())
     }
 }
 
 fn look(paths: &[PathBuf]) -> Vec<(PathBuf, About)> {
     let looked = paths
         .iter()
-        .filter_map(|path| Some((path.clone(), engine::about(path).ok()?)));
+        .filter_map(|path| Some((path.clone(), sudo::about(path).ok()?)));
     looked.collect()
 }
 
@@ -242,20 +248,23 @@ fn show_settings(window: &ui::PropertiesWindow) {
 /// The thread sleeps until the system says that something changed; nothing polls.
 fn follow_settings(window: &ui::PropertiesWindow) -> anyhow::Result<()> {
     let settings = config::Watcher::new().context("can't watch the settings folder")?;
+    // With sudo mode more can be changed.
+    let sudo = mode::folder().and_then(|folder| config::Watcher::of(&folder).ok());
     let weak = window.as_weak();
     thread::Builder::new()
         .name("properties-watch".into())
         .spawn(move || {
             loop {
-                match poll(
-                    &mut [PollFd::from_borrowed_fd(settings.as_fd(), PollFlags::IN)],
-                    None,
-                ) {
+                let watched = [Some(&settings), sudo.as_ref()].into_iter().flatten();
+                let watched =
+                    watched.map(|one| PollFd::from_borrowed_fd(one.as_fd(), PollFlags::IN));
+                match poll(&mut watched.collect::<Vec<_>>(), None) {
                     Ok(_) => {}
                     Err(rustix::io::Errno::INTR) => continue,
                     Err(err) => return log::warn!("can't wait for changes: {err}"),
                 }
                 settings.drain();
+                sudo.iter().for_each(config::Watcher::drain);
                 let told = weak.upgrade_in_event_loop(|window| window.invoke_settings_changed());
                 if told.is_err() {
                     return;
@@ -288,6 +297,12 @@ fn connect(window: &ui::PropertiesWindow, app: &Rc<App>) {
     });
     on!(on_octal_typed, |app, text| app.octal_typed(&text));
     on!(on_everything_inside, |app| app.ask_inside());
+    on!(on_owner_inside, |app| app.ask_owner_inside());
+    on!(on_owner_edited, |app, text, group| app
+        .find_people(&text, group));
+    on!(on_owner_typed, |app, text, group| app
+        .owner_typed(&text, group));
+    on!(on_owner_left, |app| app.show());
     on!(on_compare_typed, |app, _text| app.compare());
     on!(on_show_in_disks, |app| {
         let device = app.state.borrow().device.clone();
@@ -297,7 +312,10 @@ fn connect(window: &ui::PropertiesWindow, app: &Rc<App>) {
     on!(on_news, |app| while let Ok(told) = app.told.try_recv() {
         app.hear(told);
     });
-    on!(on_settings_changed, |app| show_settings(&app.window()));
+    on!(on_settings_changed, |app| {
+        show_settings(&app.window());
+        app.show();
+    });
     let weak = Rc::downgrade(app);
     let dialogs = window.global::<ui::Dialogs>();
     dialogs.on_answered(move |ticket, button, _| {
@@ -341,6 +359,35 @@ fn way(folder: &Path) -> String {
 }
 
 /// The name of a user or a group, or its number if it has none.
+/// Everyone on this computer, or all groups, with their numbers.
+fn everyone(group: bool) -> Vec<(String, u32)> {
+    let mut all = Vec::new();
+    let name = |name: *const libc::c_char| {
+        // SAFETY: it is one that the system just gave, and is copied before the next one comes.
+        let name = unsafe { std::ffi::CStr::from_ptr(name) };
+        name.to_string_lossy().into_owned()
+    };
+    // SAFETY: only the thread of the window goes through these lists.
+    unsafe {
+        if group {
+            libc::setgrent();
+            while let Some(one) = libc::getgrent().as_ref() {
+                all.push((name(one.gr_name), one.gr_gid));
+            }
+            libc::endgrent();
+        } else {
+            libc::setpwent();
+            while let Some(one) = libc::getpwent().as_ref() {
+                all.push((name(one.pw_name), one.pw_uid));
+            }
+            libc::endpwent();
+        }
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
 fn who(id: u32, group: bool) -> String {
     let mut room = vec![0; 1 << 14];
     // SAFETY: each writes into what it gets, as large as it is told, and the name is read before
@@ -491,7 +538,7 @@ impl App {
                 .name("properties-count".into())
                 .spawn(move || {
                     let mut last = Count::default();
-                    let end = engine::count(&paths, &control, |count| {
+                    let end = sudo::count(&paths, &control, |count| {
                         last = *count;
                         say(Told::Counted(*count, false));
                     });
@@ -563,7 +610,7 @@ impl App {
                     }
                     let mut now = Vec::new();
                     for (path, about) in &last {
-                        let still = engine::about(path).ok();
+                        let still = sudo::about(path).ok();
                         if let Some(still) = still.filter(|still| still.is_same(about)) {
                             now.push((path.clone(), still));
                             continue;
@@ -571,10 +618,10 @@ impl App {
                         // It has another name now. Some programs save a file by putting a new one
                         // in its place: then it is what has the name.
                         let new = found.iter().find_map(|path| {
-                            let one = engine::about(path).ok()?;
+                            let one = sudo::about(path).ok()?;
                             one.is_same(about).then(|| (path.clone(), one))
                         });
-                        let new = new.or_else(|| Some((path.clone(), engine::about(path).ok()?)));
+                        let new = new.or_else(|| Some((path.clone(), sudo::about(path).ok()?)));
                         now.extend(new);
                     }
                     found.clear();
@@ -686,7 +733,9 @@ impl App {
                     .as_ref()
                     .map(|(_, part)| sticks::name(&part.volume));
                 drop(state);
-                if let Err(trouble) = result {
+                if let Err(trouble) = result
+                    && trouble != Trouble::Stopped
+                {
                     let title = format!("“{}” wasn't renamed", old.unwrap_or_default());
                     self.tell(title, why(&trouble));
                 }
@@ -767,6 +816,16 @@ impl App {
                 fact("Group", who(about.group, true)),
             ];
             window.set_owners(ModelRc::new(VecModel::from(owners)));
+            // Only root gives something to someone else.
+            window.set_may_own(sudo::is_on());
+            if !window.get_types_owner() {
+                window.set_owner(who(about.owner, false).into());
+                window.set_wrong_owner(false);
+            }
+            if !window.get_types_group() {
+                window.set_group(who(about.group, true).into());
+                window.set_wrong_group(false);
+            }
             window.set_may_rights(one.is_ours());
             window.set_folder(about.kind == Kind::Folder);
             put(
@@ -923,7 +982,7 @@ impl App {
         let Some(one) = state.things.first_mut() else {
             return;
         };
-        let done = engine::rename(&one.path, name.as_ref());
+        let done = sudo::rename(&one.path, name.as_ref());
         match done {
             Ok(_) => {
                 one.path = one.path.with_file_name(name);
@@ -957,7 +1016,7 @@ impl App {
                 wrong.get_or_insert((name, fault.to_string()));
             }
             // As it really is now.
-            if let Ok(about) = engine::about(&thing.path) {
+            if let Ok(about) = sudo::about(&thing.path) {
                 thing.about = about;
             }
         }
@@ -975,7 +1034,7 @@ impl App {
             if on {
                 thing.wrote = thing.about.mode & engine::WRITE;
             }
-            engine::set_read_only(&thing.path, &thing.about, on, thing.wrote)
+            sudo::set_read_only(&thing.path, &thing.about, on, thing.wrote)
         });
     }
 
@@ -995,14 +1054,14 @@ impl App {
                 let dots = bytes.iter().take_while(|&&byte| byte == b'.').count();
                 OsStr::from_bytes(&bytes[dots..]).to_owned()
             };
-            engine::rename(&thing.path, &name)?;
+            sudo::rename(&thing.path, &name)?;
             thing.path = thing.path.with_file_name(name);
             Ok(())
         });
     }
 
     fn set_rights(&self, change: impl Fn(u32) -> u32) {
-        self.each(|thing| engine::set_rights(&thing.path, &thing.about, change(thing.about.mode)));
+        self.each(|thing| sudo::set_rights(&thing.path, &thing.about, change(thing.about.mode)));
     }
 
     fn octal_typed(&self, text: &str) {
@@ -1034,13 +1093,89 @@ impl App {
         let (path, about, control) = (one.path.clone(), one.about.clone(), self.control.clone());
         drop(state);
         self.ask(title, text, &["Cancel", "Change"], move |app| {
-            app.state.borrow_mut().applying = true;
-            app.show();
-            app.away("inside", move || {
-                let mode = about.mode;
-                Told::Inside(engine::set_rights_inside(&path, &about, mode, &control))
-            });
+            app.change_inside(move || sudo::set_rights_inside(&path, &about, about.mode, &control));
         });
+    }
+
+    fn change_inside(&self, change: impl FnOnce() -> Result<u64, Fault> + Send + 'static) {
+        self.state.borrow_mut().applying = true;
+        self.show();
+        self.away("inside", move || Told::Inside(change()));
+    }
+
+    fn ask_owner_inside(&self) {
+        let state = self.state.borrow();
+        let Some(one) = state.things.first() else {
+            return;
+        };
+        let to = (one.about.owner, one.about.group);
+        let title = format!(
+            "Give everything in “{}” to {} and the group {}?",
+            one.name().to_string_lossy(),
+            who(to.0, false),
+            who(to.1, true),
+        );
+        let text = match state.count {
+            Some((count, true)) => words::inside(&count),
+            _ => String::new(),
+        };
+        let (path, about, control) = (one.path.clone(), one.about.clone(), self.control.clone());
+        drop(state);
+        self.ask(title, text, &["Cancel", "Change"], move |app| {
+            app.change_inside(move || sudo::set_owner(&path, &about, to, true, &control));
+        });
+    }
+
+    // ---- The owner and the group
+
+    /// The names that have this in them, those that begin with it first.
+    fn find_people(&self, text: &str, group: bool) {
+        let mut state = self.state.borrow_mut();
+        let all = &mut state.people[usize::from(group)];
+        if all.is_empty() {
+            *all = everyone(group);
+        }
+        let names = all.iter().map(|(name, _)| name);
+        let mut found: Vec<_> = names.filter(|name| name.contains(text)).collect();
+        found.sort_by_key(|name| (!name.starts_with(text), name.len()));
+        let found = found.into_iter().take(MOST_FOUND);
+        let found: Vec<SharedString> = found.map(|name| name.into()).collect();
+        let found = ModelRc::new(VecModel::from(found));
+        match group {
+            true => self.window().set_groups(found),
+            false => self.window().set_people(found),
+        }
+    }
+
+    fn owner_typed(&self, text: &str, group: bool) {
+        let window = self.window();
+        let text = text.trim();
+        let state = self.state.borrow();
+        let Some(one) = state.things.first() else {
+            return;
+        };
+        let now = (one.about.owner, one.about.group);
+        drop(state);
+        let all = everyone(group);
+        let found = all.iter().find(|(name, _)| name == text).map(|(_, id)| *id);
+        // Also by the number.
+        let number = |id: &u32| all.iter().any(|(_, one)| one == id);
+        let id = found.or_else(|| text.parse().ok().filter(number));
+        match group {
+            true => window.set_wrong_group(id.is_none()),
+            false => window.set_wrong_owner(id.is_none()),
+        }
+        let Some(id) = id else { return };
+        let to = match group {
+            true => (now.0, id),
+            false => (id, now.1),
+        };
+        if to != now {
+            self.each(|thing| {
+                let control = Control::new();
+                sudo::set_owner(&thing.path, &thing.about, to, false, &control).map(drop)
+            });
+        }
     }
 
     // ---- Questions

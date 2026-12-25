@@ -15,6 +15,7 @@ rust-version = "1.88"
 porcelain-theme = { path = "crates/porcelain-theme" }
 porcelain-ui = { path = "crates/porcelain-ui" }
 porcelain-kit = { path = "crates/porcelain-kit" }
+porcelain-files-helper = { path = "crates/porcelain-files-helper" }
 porcelain-files-engine = { path = "crates/porcelain-files-engine" }
 porcelain-disks = { path = "crates/porcelain-disks" }
 porcelain-kit-build = { path = "crates/porcelain-kit-build" }
@@ -43,7 +44,7 @@ pango = { version = "0.22", features = ["v1_44"] }
 pangocairo = "0.22"
 # App icons in the dock: SVG without text or embedded images.
 resvg = { version = "0.45", default-features = false }
-rustix = { version = "1", features = ["time", "fs", "event", "param", "process", "termios"] }
+rustix = { version = "1", features = ["time", "fs", "event", "param", "process", "termios", "net", "thread", "mount"] }
 # Files reads pictures with it, and when they were taken.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 kamadak-exif = "0.6"

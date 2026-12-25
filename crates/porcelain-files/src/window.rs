@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::ErrorKind;
 use std::os::fd::AsFd as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use porcelain_files_engine::{
     self as engine, Clash, Control, Done, Fault, History, OnClash, Order, Report, Step, Talk,
     Trashed,
 };
+use porcelain_files_helper::{self as helper, Refusal, Trouble as Refused, mode};
 use porcelain_theme::{file, space};
 use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
@@ -34,6 +36,7 @@ use crate::pane::{self, Pane, Place};
 use crate::places::{self, Spot};
 use crate::properties::Of;
 use crate::sticks::{self, Keeper};
+use crate::sudo::{self, Way};
 use crate::work::{self, Deed, Talker, Told, Work};
 use crate::{ui, words};
 
@@ -68,6 +71,8 @@ struct Likes {
     compact: bool,
     /// How large the icons are.
     picture: i32,
+    /// Turning on sudo mode asks first.
+    asks_sudo: bool,
 }
 
 impl Default for Likes {
@@ -82,6 +87,7 @@ impl Default for Likes {
             folders_first: true,
             compact: false,
             picture: file::PICTURE as i32,
+            asks_sudo: true,
         }
     }
 }
@@ -248,6 +254,8 @@ struct State {
     preview: Option<Known>,
     typed: String,
     closing: bool,
+    /// Someone is asked for the password.
+    asks_password: Option<Control>,
 }
 
 pub struct App {
@@ -276,9 +284,13 @@ pub struct Files {
 }
 
 pub fn run(folder: Option<PathBuf>) -> anyhow::Result<()> {
+    let here = mode::enter();
     let files = open(folder)?;
     slint::set_xdg_app_id(APP_ID)?;
     watch(&files.window)?;
+    files
+        .app
+        .offer_sudo(here.as_ref().is_ok_and(|here| here.first));
     files.app.follow_sticks()?;
     // What a power cut left half copied, or half deleted.
     files.app.clean_up();
@@ -321,6 +333,11 @@ impl Files {
     /// For tests: whether something is still going on.
     pub fn is_working(&self) -> bool {
         !self.app.state.borrow().works.is_empty()
+    }
+
+    /// For tests: looks whether it can offer sudo mode, as when it starts.
+    pub fn offers_sudo(&self, first: bool) {
+        self.app.offer_sudo(first);
     }
 
     /// For tests: what it does when it starts.
@@ -370,6 +387,7 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
             preview: None,
             typed: String::new(),
             closing: false,
+            asks_password: None,
         }),
         shelves: Rc::default(),
         looks: Rc::new(Looks::new(teller(window.as_weak()))),
@@ -397,6 +415,9 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
     app.looks.endings.set(likes.endings);
     app.looks.picture.set(likes.picture.into());
     app.looks.on.set(likes.view == 0);
+    let sudo = sudo::is_on();
+    window.set_sudo(sudo);
+    window.set_sudo_switch(sudo);
     window.set_sort_by(likes.sort_by);
     window.set_down(likes.down);
     let folder = folder.and_then(|folder| fs::canonicalize(folder).ok());
@@ -442,6 +463,8 @@ fn show_settings(window: &ui::FilesWindow) {
 fn watch(window: &ui::FilesWindow) -> anyhow::Result<()> {
     let settings = config::Watcher::new().context("can't watch the settings folder")?;
     let disks = fs::File::open("/proc/self/mountinfo").context("can't watch the disks")?;
+    // Another window can turn it on or off.
+    let sudo = mode::folder().and_then(|folder| config::Watcher::of(&folder).ok());
     let weak = window.as_weak();
     thread::Builder::new()
         .name("files-watch".into())
@@ -450,21 +473,29 @@ fn watch(window: &ui::FilesWindow) -> anyhow::Result<()> {
                 let mut changed = [
                     PollFd::from_borrowed_fd(settings.as_fd(), PollFlags::IN),
                     PollFd::from_borrowed_fd(disks.as_fd(), PollFlags::PRI),
+                    match &sudo {
+                        Some(sudo) => PollFd::from_borrowed_fd(sudo.as_fd(), PollFlags::IN),
+                        None => PollFd::from_borrowed_fd(disks.as_fd(), PollFlags::PRI),
+                    },
                 ];
                 match poll(&mut changed, None) {
                     Ok(_) => {}
                     Err(rustix::io::Errno::INTR) => continue,
                     Err(err) => return log::warn!("can't wait for changes: {err}"),
                 }
-                let [settings_changed, disks_changed] =
+                let [settings_changed, disks_changed, sudo_changed] =
                     changed.each_ref().map(|one| !one.revents().is_empty());
                 settings.drain();
+                sudo.iter().for_each(config::Watcher::drain);
                 let told = weak.upgrade_in_event_loop(move |window| {
                     if settings_changed {
                         window.invoke_settings_changed();
                     }
                     if disks_changed {
                         window.invoke_disks_changed();
+                    }
+                    if sudo_changed {
+                        window.invoke_sudo_changed();
                     }
                 });
                 if told.is_err() {
@@ -550,12 +581,21 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
                 app.sort();
             }
             "compact" => app.likes(|likes| likes.compact = on),
+            "sudo" => app.turn_sudo(on),
             other => log::warn!("nobody knows \"{other}\""),
         }
     });
     on!(on_sized, |app, part| app.size(
         file::ICON_SMALLEST + f64::from(part) * (file::ICON_LARGEST - file::ICON_SMALLEST)
     ));
+    on!(on_sudo_changed, |app| app.sudo_changed());
+    on!(on_sudo_answered, |app, yes, never| {
+        if yes {
+            app.likes(|likes| likes.asks_sudo = !never);
+            sudo::turn(true);
+        }
+        app.sudo_changed();
+    });
     on!(on_path_typed, |app, text| app.go_to(&text));
     on!(on_clicked, |app, c, i, more, range| {
         app.clicked(c as usize, i as usize, more, range)
@@ -801,10 +841,24 @@ impl App {
                 here.unwrap_or(Path::new("/")).join(text)
             }
         };
-        let Some(path) = fs::canonicalize(path).ok().filter(|_| !text.is_empty()) else {
+        if text.is_empty() {
             return false;
+        }
+        let (path, is_folder) = match fs::canonicalize(&path) {
+            Ok(path) => {
+                let is_folder = path.is_dir();
+                (path, is_folder)
+            }
+            // Someone who may look there says what it is.
+            Err(error) if error.kind() == ErrorKind::PermissionDenied && sudo::is_on() => {
+                let Ok(about) = sudo::about(&path) else {
+                    return false;
+                };
+                (path, about.kind.is_folder())
+            }
+            Err(_) => return false,
         };
-        match (path.is_dir(), path.parent(), self.here()) {
+        match (is_folder, path.parent(), self.here()) {
             (true, ..) => self.go(Place::Folder(path)),
             // A file: the folder it is in, with it chosen.
             (false, Some(folder), Some(here)) => {
@@ -1169,6 +1223,106 @@ impl App {
 
     fn has_stick(&self, stick: &Volume) -> bool {
         self.state.borrow().sticks.contains(stick)
+    }
+
+    // ---- Sudo mode
+
+    /// Looks whether it can be offered, and turns it on if it always should be.
+    fn offer_sudo(&self, first: bool) {
+        let (say, tell) = (self.tell.clone(), self.teller());
+        thread::spawn(move || {
+            let state = sudo::offers();
+            if first
+                && !sudo::is_on()
+                && state.is_some_and(|state| state.allowed)
+                && sudo::is_always()
+            {
+                sudo::turn(true);
+            }
+            let _ = say.send(Told::Sudo(state.is_some()));
+            tell();
+        });
+    }
+
+    fn turn_sudo(&self, on: bool) {
+        if !on {
+            sudo::turn(false);
+            return self.sudo_changed();
+        }
+        // Until someone said yes, it is off.
+        self.sudo_changed();
+        let mut state = self.state.borrow_mut();
+        if state.asks_password.is_some() {
+            return;
+        }
+        let control = Control::new();
+        state.asks_password = Some(control.clone());
+        drop(state);
+        let (say, tell) = (self.tell.clone(), self.teller());
+        thread::spawn(move || {
+            let told = match helper::state() {
+                Ok(state) if !state.allowed && state.administrator => {
+                    Told::MaySudo(helper::allow(&control), true)
+                }
+                state => Told::MaySudo(state, false),
+            };
+            let _ = say.send(told);
+            tell();
+        });
+    }
+
+    fn may_sudo(self: &Rc<Self>, answer: Result<helper::State, Refused>, password: bool) {
+        self.state.borrow_mut().asks_password = None;
+        let why = match answer {
+            Ok(state) if state.allowed => {
+                if password {
+                    self.likes(|likes| likes.asks_sudo = true);
+                } else if self.state.borrow().likes.asks_sudo {
+                    return self.window().invoke_ask_sudo();
+                }
+                sudo::turn(true);
+                return self.sudo_changed();
+            }
+            Err(Refused::Refused(Refusal::Dismissed)) => return,
+            Ok(_) | Err(Refused::Refused(Refusal::NotAnAdministrator)) => {
+                self.window().set_offers_sudo(false);
+                "Only an administrator can do that."
+            }
+            Err(Refused::Refused(Refusal::NoWindow)) => "Nothing can ask for the password.",
+            Err(trouble) => {
+                log::warn!("no sudo mode: {trouble:?}");
+                "It didn't work."
+            }
+        };
+        self.tell("Sudo mode is still off".into(), why.into());
+    }
+
+    /// It was turned on or off, here or in another window.
+    fn sudo_changed(&self) {
+        let (window, on) = (self.window(), sudo::is_on());
+        window.set_sudo_switch(on);
+        if window.get_sudo() == on {
+            return;
+        }
+        window.set_sudo(on);
+        for open in &mut self.state.borrow_mut().open {
+            let closed = || {
+                let shown = open.rows.shown();
+                matches!(shown.ended.as_deref(), Some(Fault::NotAllowed))
+            };
+            if if on { closed() } else { open.pane.is_helped() } {
+                open.pane.again();
+            }
+        }
+    }
+
+    /// Nobody follows the folders that only the helper can read.
+    fn read_helped_again(&self) {
+        for open in &mut self.state.borrow_mut().open {
+            if open.pane.is_helped() {
+                open.pane.again();
+            }
+        }
     }
 
     // ---- What is there
@@ -1567,6 +1721,37 @@ impl App {
 
     /// With the app that is meant for it.
     fn open_file(&self, path: PathBuf) {
+        // What starts here could use the helper, too. If it is always on, nobody thinks of it.
+        let downloads = {
+            let state = self.state.borrow();
+            let spot = state.spots.iter().find(|spot| spot.icon == "download");
+            spot.and_then(|spot| spot.place.folder().map(Path::to_path_buf))
+        };
+        let risky =
+            sudo::is_on() && sudo::is_always() && sudo::is_risky(&path, downloads.as_deref());
+        let (true, Some(app)) = (risky, self.me.upgrade()) else {
+            return self.start_file(path);
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let mut question = question(
+            format!("Open “{name}”?"),
+            "It's from the internet and could change the whole system.".into(),
+            "",
+            &["Cancel", "Open"],
+        );
+        question.icon = "alert-triangle".into();
+        app.ask(Ask {
+            question,
+            words: String::new(),
+            then: Box::new(move |app, button, _| {
+                if button == 1 {
+                    app.start_file(path);
+                }
+            }),
+        });
+    }
+
+    fn start_file(&self, path: PathBuf) {
         let weak = self.window.clone();
         let name = path.file_name().unwrap_or_default();
         let name = name.to_string_lossy().into_owned();
@@ -1894,7 +2079,14 @@ impl App {
                 false => (&mut state.forward, &mut state.back),
             };
             // Folders that are gone by now are left out.
-            let there = |place: &Place| place.folder().is_none_or(Path::is_dir);
+            let there = |place: &Place| {
+                place
+                    .folder()
+                    .is_none_or(|folder| match fs::metadata(folder) {
+                        Ok(meta) => meta.is_dir(),
+                        Err(error) => error.kind() == ErrorKind::PermissionDenied,
+                    })
+            };
             let place = loop {
                 match from.pop() {
                     Some(place) if place != here && there(&place) => break Some(place),
@@ -1983,8 +2175,9 @@ impl App {
                 if button != 1 || *words == *name {
                     return;
                 }
-                match engine::rename(&path, words.as_str().as_ref()) {
+                match sudo::rename(&path, words.as_str().as_ref()) {
                     Ok(done) => {
+                        app.read_helped_again();
                         app.did(done);
                         app.want(path.parent(), [words.as_str().into()]);
                     }
@@ -2010,8 +2203,9 @@ impl App {
                 if button != 1 {
                     return;
                 }
-                match engine::new_folder(&folder, words.as_str().as_ref()) {
+                match sudo::new_folder(&folder, words.as_str().as_ref()) {
                     Ok((path, done)) => {
+                        app.read_helped_again();
                         app.did(done);
                         app.want(Some(&folder), path.file_name().map(OsStr::to_owned));
                     }
@@ -2031,7 +2225,7 @@ impl App {
         self.ask_gone(title, move |app| {
             let touches = work::folders(trashed.iter().map(|one| &*one.item));
             app.work(Deed::Delete, None, Some(touches), move |control, talk| {
-                engine::delete_all(&trashed, control, talk)
+                sudo::run(Way::Empty(trashed.to_vec()), control, talk)
             });
         });
     }
@@ -2042,7 +2236,7 @@ impl App {
         self.ask_gone(delete_title(first, paths.len()), move |app| {
             let touches = work::folders(paths.iter().map(PathBuf::as_path));
             app.work(Deed::Delete, None, Some(touches), move |control, talk| {
-                engine::delete(&paths, control, talk)
+                sudo::run(Way::Delete(paths), control, talk)
             });
         });
     }
@@ -2176,7 +2370,7 @@ impl App {
     fn trash(&self, paths: Vec<PathBuf>) {
         let touches = work::folders(paths.iter().map(PathBuf::as_path));
         self.work(Deed::Trash, None, Some(touches), move |control, talk| {
-            engine::trash_all(&paths, control, talk)
+            sudo::run(Way::Trash(paths), control, talk)
         });
     }
 
@@ -2209,7 +2403,7 @@ impl App {
             .flat_map(|one| [Some(&*one.item), one.from.as_deref()]);
         let touches = work::folders(touches.flatten());
         self.work(Deed::PutBack, None, Some(touches), move |control, talk| {
-            engine::restore_all(&trashed, control, talk)
+            sudo::run(Way::PutBack(trashed), control, talk)
         });
     }
 
@@ -2240,9 +2434,12 @@ impl App {
         let deed = if copy { Deed::Copy } else { Deed::Move };
         let mut touches = paths.clone();
         touches.push(folder.clone());
-        self.work(deed, to, Some(touches), move |control, talk| match copy {
-            true => engine::copy(&paths, &folder, control, talk),
-            false => engine::move_to(&paths, &folder, control, talk),
+        let way = match copy {
+            true => Way::Copy(paths, folder),
+            false => Way::Move(paths, folder),
+        };
+        self.work(deed, to, Some(touches), move |control, talk| {
+            sudo::run(way, control, talk)
         });
     }
 
@@ -2255,7 +2452,7 @@ impl App {
             // Not held meanwhile: the window adds to it.
             let back = history.lock().unwrap().take(redo);
             let with = |keep: &mut dyn FnMut(&mut History)| keep(&mut history.lock().unwrap());
-            back.map(|back| back.run(control, talk, with))
+            back.map(|back| back.run_by(|done| sudo::undo(done, control, talk), with))
                 .unwrap_or_default()
         });
     }
@@ -2293,6 +2490,15 @@ impl App {
             }
             Told::Opened(stick, result) => self.stick_opened(&stick, result),
             Told::Ejected(sticks, result) => self.ejected(&sticks, result),
+            Told::Sudo(offers) => {
+                self.window().set_offers_sudo(offers);
+                self.sudo_changed();
+            }
+            Told::MaySudo(answer, password) => {
+                if let Some(app) = self.me.upgrade() {
+                    app.may_sudo(answer, password);
+                }
+            }
         }
     }
 
@@ -2341,6 +2547,7 @@ impl App {
             Deed::PutBack | Deed::Delete | Deed::Undo | Deed::Redo => {}
         }
         self.read_trash_again();
+        self.read_helped_again();
         let state = self.state.borrow();
         if state.closing && state.works.iter().all(|work| work.deed == Deed::Delete) {
             let _ = self.window().hide();

@@ -63,6 +63,7 @@ pub struct Desk {
     last: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>,
     tasks: Tasks,
     pub home: PathBuf,
+    ours: bool,
 }
 
 impl Desk {
@@ -72,6 +73,13 @@ impl Desk {
         let base = base.unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
         let home = base.join(format!("window-{}/sim", std::process::id()));
         fs::create_dir_all(&home).unwrap();
+        let mut desk = Self::at(&home);
+        desk.ours = true;
+        desk
+    }
+
+    /// In a home folder that is there already, and stays.
+    pub fn at(home: &Path) -> Self {
         let home = fs::canonicalize(home).unwrap();
         // SAFETY: there is no other thread yet.
         unsafe {
@@ -87,7 +95,12 @@ impl Desk {
             tasks: tasks.clone(),
         }))
         .expect("no other platform yet");
-        Self { last, tasks, home }
+        Self {
+            last,
+            tasks,
+            home,
+            ours: false,
+        }
     }
 
     /// An empty home at the same place. What was in the old one is out of the way, and goes at the
@@ -176,7 +189,9 @@ impl Desk {
 
 impl Drop for Desk {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(self.home.parent().unwrap());
+        if self.ours {
+            let _ = fs::remove_dir_all(self.home.parent().unwrap());
+        }
     }
 }
 

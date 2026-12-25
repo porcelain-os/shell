@@ -2,7 +2,7 @@
 import {
     PorcelainWindow, Art, Theme, Tokens, Picks, Choice, Joined, IconButton, Menus, MenuItem, UprightLine, Line,
     File, Files, FileList, FileColumn, FileColumns, Shelf, FileColumn, Preview, Fact, PathBar, Toolbar, StatusBar, Transfer, State, Scroller, Dialogs, Toasts,
-    Popover, Toggle, Slider, Segments, Small, Words, Middle, Field,
+    Popover, Toggle, Slider, Segments, Small, Words, Middle, Field, Button, Dialog, Check,
 } from "@porcelain";
 
 // Something that is being copied, moved or deleted.
@@ -53,6 +53,10 @@ export component FilesWindow inherits PorcelainWindow {
     in-out property <bool> compact;
     // How large the icons are: from the smallest, 0, to the largest, 1.
     in-out property <float> picture;
+    // What only root may do, a program of the system does for it.
+    in property <bool> sudo;
+    in-out property <bool> sudo-switch;
+    in property <bool> offers-sudo;
     // Instead of the path is a field to type one.
     out property <bool> types-path;
 
@@ -119,6 +123,9 @@ export component FilesWindow inherits PorcelainWindow {
     callback news;
     callback settings-changed;
     callback disks-changed;
+    callback sudo-changed;
+    // Whether to turn it on, and to never ask again.
+    callback sudo-answered(yes: bool, never: bool);
 
     public function show-menu(items: [MenuItem], x: length, y: length) -> int {
         return Menus.show(items, x, y, y, false);
@@ -138,6 +145,11 @@ export component FilesWindow inherits PorcelainWindow {
     public function go-on-from(index: int) {
         root.from = index;
         root.moves += 1;
+    }
+    public function ask-sudo() {
+        options.close();
+        never.on = false;
+        sudo-question.open = true;
     }
     public function show-options() {
         options.show(knobs.absolute-position.x + knobs.width - options.inside-width, knobs.absolute-position.y + knobs.height + Tokens.space-snug, knobs.absolute-position.y);
@@ -383,6 +395,13 @@ export component FilesWindow inherits PorcelainWindow {
                             dropped(i, copy) => {
                                 root.dropped-step(i, copy);
                             }
+                        }
+                    }
+                    if root.sudo: Button {
+                        icon: "unlock";
+                        text: "Sudo";
+                        clicked => {
+                            root.liked("sudo", false);
                         }
                     }
                     knobs := Joined {
@@ -660,6 +679,16 @@ export component FilesWindow inherits PorcelainWindow {
                     root.liked("compact", on);
                 }
             }
+            if root.offers-sudo || root.sudo: Option {
+                name: "Sudo mode";
+                on <=> root.sudo-switch;
+                toggled(on) => {
+                    if on {
+                        options.close();
+                    }
+                    root.liked("sudo", on);
+                }
+            }
             Line {
                 inset: 0px;
             }
@@ -697,6 +726,21 @@ export component FilesWindow inherits PorcelainWindow {
                         root.sorted(i, root.down);
                     }
                 }
+            }
+        }
+    }
+    sudo-question := Dialog {
+        icon: "unlock";
+        title: "Turn on sudo mode?";
+        text: "You can then change and delete files of the system and of other people.";
+        buttons: [{ text: "Cancel" }, { text: "Turn on", main: true }];
+        answered(button) => {
+            root.sudo-answered(button == 1, never.on);
+        }
+        HorizontalLayout {
+            alignment: LayoutAlignment.start;
+            never := Check {
+                text: "Don't ask again";
             }
         }
     }

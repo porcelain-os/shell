@@ -5,16 +5,17 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use porcelain_files_engine::{
-    By, Entry, Fault, Follow, Kind, News, Order, Trash, Trashed, follow, sort,
+    By, Control, Entry, Fault, Follow, Kind, News, Order, Trash, Trashed, follow, sort,
 };
 
-use crate::places;
+use crate::{places, sudo};
 
 /// While a big folder is read, what is there so far shows this often.
 const SHOWS: Duration = Duration::from_millis(100); // not a design value
@@ -102,6 +103,16 @@ pub struct Pane {
     slot: Arc<Slot>,
     follow: Option<Follow>,
     times: u32,
+    /// Stops the helper, if that reads it.
+    asks: Control,
+    /// Only the helper may read it. Then nobody follows it.
+    helped: Arc<AtomicBool>,
+}
+
+impl Drop for Pane {
+    fn drop(&mut self) {
+        self.asks.stop();
+    }
 }
 
 impl Pane {
@@ -148,6 +159,8 @@ impl Pane {
             slot,
             follow: None,
             times: 0,
+            asks: Control::new(),
+            helped: Arc::default(),
         };
         pane.again();
         pane
@@ -158,10 +171,25 @@ impl Pane {
         self.times += 1;
         let (say, times) = (self.say.clone(), self.times);
         let _ = self.say.send(Say::Fresh);
+        self.asks.stop();
+        self.asks = Control::new();
+        self.helped.store(false, Ordering::Relaxed);
         self.follow = Some(match &self.place {
-            Place::Folder(path) => follow(path, move |news| {
-                let _ = say.send(Say::News(times, news));
-            }),
+            Place::Folder(path) => {
+                let (asks, helped, folder) = (self.asks.clone(), self.helped.clone(), path.clone());
+                follow(path, move |news| {
+                    let send = |news| drop(say.send(Say::News(times, news)));
+                    if !matches!(news, News::Ended(Fault::NotAllowed)) || !sudo::is_on() {
+                        return send(news);
+                    }
+                    helped.store(true, Ordering::Relaxed);
+                    let read = sudo::list(&folder, &asks, |some| send(News::More(some)));
+                    send(match read {
+                        Ok(()) => News::Read { follows: false },
+                        Err(fault) => News::Ended(fault),
+                    });
+                })
+            }
             // Whatever happens in there, or if there is none yet: a look at all of it.
             Place::Trash => follow(&places::trash_files(), move |news| {
                 let _ = match news {
@@ -172,6 +200,11 @@ impl Pane {
                 };
             }),
         });
+    }
+
+    /// Whether only the helper can read it. What changes in it isn't noticed.
+    pub fn is_helped(&self) -> bool {
+        self.helped.load(Ordering::Relaxed)
     }
 
     pub fn sort(&self, order: Order) {

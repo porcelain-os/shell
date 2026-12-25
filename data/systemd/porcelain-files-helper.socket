@@ -1,0 +1,14 @@
+[Unit]
+Description=Sudo mode in Files
+
+[Socket]
+ListenStream=/run/porcelain-files-helper.socket
+# Everyone can ask. The helper itself looks at who it is, and what they may.
+SocketMode=0666
+# Each action has a helper of its own.
+Accept=yes
+MaxConnections=64
+MaxConnectionsPerSource=16
+
+[Install]
+WantedBy=sockets.target

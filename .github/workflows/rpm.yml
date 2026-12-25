@@ -147,6 +147,36 @@ jobs:
           sudo chown -R "$USER" target
           cargo run --release --locked -p porcelain-files-engine --example measure -- check /dev/shm
 
+  # Files as an administrator, with the root program behind it: a real systemd starts it, and polkit
+  # is asked. In a container, as it changes /etc.
+  sudo:
+    name: Sudo mode in Files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - name: Start a system
+        run: |
+          docker run -d --name system --privileged --cgroupns=private --tmpfs /run --shm-size 1g \
+            -e container=docker -v "$PWD:/src" -w /src quay.io/fedora/fedora:45 bash -c '
+              dnf5 -y install --setopt=install_weak_deps=False rpm-build dnf5-plugins systemd \
+                polkit sudo util-linux glib2 &&
+              dnf5 -y builddep --setopt=install_weak_deps=False porcelain/porcelain-shell.spec &&
+              exec /usr/lib/systemd/systemd --unit=basic.target'
+          for _ in $(seq 600); do
+            docker exec system systemctl is-system-running 2>/dev/null | grep -q "running\|degraded" && exit
+            [ "$(docker inspect -f '{{.State.Running}}' system)" = true ] || break
+            sleep 1
+          done
+          docker logs system | tail -50
+          exit 1
+
+      - name: Change the system, and be refused
+        run: docker exec -e CARGO_ARGS=--locked system porcelain/test-files-sudo.sh
+
   # Pretended USB sticks in the real kernel, with the real UDisks2. A job of its own, as pulling one
   # out can crash the kernel.
   sticks:
@@ -401,7 +431,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, files, sticks, partitions, rpm, password, commands]
+    needs: [test, files, sudo, sticks, partitions, rpm, password, commands]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

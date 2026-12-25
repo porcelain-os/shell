@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::{Done, Fault};
+use serde::{Deserialize, Serialize};
+
+use crate::{Done, Fault, wire};
 
 /// How often the window hears how far it is, at most.
 pub(crate) const TELL: Duration = Duration::from_millis(100); // not a design value
@@ -37,6 +39,8 @@ impl Control {
     }
 
     pub fn stop(&self) {
+        // Held, so that it can't fall between someone's look and their wait, who would then sleep on.
+        let _paused = self.0.paused.lock().unwrap();
         self.0.stopped.store(true, Ordering::Relaxed);
         self.0.go_on.notify_all();
     }
@@ -44,6 +48,12 @@ impl Control {
     pub fn pause(&self, on: bool) {
         *self.0.paused.lock().unwrap() = on;
         self.0.go_on.notify_all();
+    }
+
+    /// Whether it was stopped, and whether it is paused, to pass that on to where the work is.
+    pub fn now(&self) -> (bool, bool) {
+        let stopped = self.0.stopped.load(Ordering::Relaxed);
+        (stopped, *self.0.paused.lock().unwrap())
     }
 
     /// Waits while paused, and fails once it was stopped.
@@ -64,7 +74,7 @@ impl Control {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
     /// Finding out how much there is to do.
     #[default]
@@ -74,7 +84,7 @@ pub enum Phase {
     Finishing,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Progress {
     pub phase: Phase,
     pub bytes: u64,
@@ -85,6 +95,7 @@ pub struct Progress {
     pub items: u64,
     pub all_items: u64,
     /// What it is at.
+    #[serde(with = "wire::path")]
     pub at: PathBuf,
 }
 
@@ -101,15 +112,17 @@ impl Progress {
 }
 
 /// Something with that name is there already.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Clash {
+    #[serde(with = "wire::path")]
     pub from: PathBuf,
+    #[serde(with = "wire::path")]
     pub to: PathBuf,
     /// Two folders can become one.
     pub both_folders: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OnClash {
     /// The new one gets a number.
     KeepBoth,
@@ -122,8 +135,9 @@ pub enum OnClash {
 }
 
 /// Something that wasn't done.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Problem {
+    #[serde(with = "wire::path")]
     pub path: PathBuf,
     pub fault: Fault,
 }
@@ -151,11 +165,12 @@ pub struct Quiet;
 impl Talk for Quiet {}
 
 /// How it went.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Report {
     /// What was done, to undo it.
     pub done: Done,
     /// Where the things are now that were copied or moved.
+    #[serde(with = "wire::paths")]
     pub placed: Vec<PathBuf>,
     /// What was left out.
     pub problems: Vec<Problem>,

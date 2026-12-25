@@ -3731,6 +3731,7 @@ dependencies = [
  "log",
  "porcelain-disks",
  "porcelain-files-engine",
+ "porcelain-files-helper",
  "porcelain-kit",
  "porcelain-kit-build",
  "porcelain-theme",
@@ -3750,9 +3751,23 @@ dependencies = [
  "libc",
  "md-5",
  "rustix 1.1.6",
+ "serde",
+ "serde_json",
  "sha1",
  "sha2",
  "unicode-normalization",
+]
+
+[[package]]
+name = "porcelain-files-helper"
+version = "0.14.1"
+dependencies = [
+ "dbus",
+ "libc",
+ "porcelain-files-engine",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

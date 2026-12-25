@@ -13,6 +13,7 @@
 //!     }
 //!   },
 //!   "dock": { "pinned": ["foot", "porcelain-settings"] },
+//!   "files": { "always_sudo": false },
 //!   "input": {
 //!     "mouse": { "natural_scroll": false, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false },
 //!     "touchpad": {
@@ -64,7 +65,8 @@ pub const ABOUT: &str = "Porcelain settings. Change a value and save: it applies
     appearance: dark_mode, reduce_transparency (solid instead of glass) and reduce_motion \
     (fades instead of slides), true or false. displays: resolution (\"WIDTHxHEIGHT\", one of \
     \"available\"), refresh_rate (optional) and scale (1.0 = 100%, 1.25, 1.5, 2.0...) for each \
-    display. dock: pinned apps, by the name of their .desktop file. input: mouse and touchpad \
+    display. dock: pinned apps, by the name of their .desktop file. files: always_sudo \
+    (starts in sudo mode, once that was allowed). input: mouse and touchpad \
     (speed -1.0 to 1.0, scroll_speed 1.0 = normal, right_click: corner or two_fingers) and keyboard (layouts, by xkb name, up to 4; \
     none keeps the one chosen when installing; switch_shortcut: super_space, alt_shift, \
     caps_lock or none; repeat_delay in milliseconds, repeat_rate per second). night_light: \
@@ -81,6 +83,8 @@ pub struct Settings {
     pub displays: BTreeMap<String, Display>,
     #[serde(default)]
     pub dock: Dock,
+    #[serde(default)]
+    pub files: Files,
     #[serde(default)]
     pub input: Input,
     #[serde(default)]
@@ -100,6 +104,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             displays: BTreeMap::new(),
             dock: Dock::default(),
+            files: Files::default(),
             input: Input::default(),
             night_light: NightLight::default(),
             power: Power::default(),
@@ -151,6 +156,14 @@ impl Default for Dock {
 
 fn default_pinned() -> Vec<String> {
     vec!["foot".to_owned(), "porcelain-settings".to_owned()]
+}
+
+/// The Files app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Files {
+    /// It starts in sudo mode, once an administrator allowed that with their password.
+    pub always_sudo: bool,
 }
 
 /// Mouse, touchpad and keyboard. niri's `SetInput` request takes it as it is.

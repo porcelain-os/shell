@@ -8,33 +8,39 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::os::unix::fs::{
-    DirBuilderExt as _, DirEntryExt as _, MetadataExt as _, OpenOptionsExt as _,
-};
+use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::thread;
 
 use chrono::{Local, NaiveDateTime};
 use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
 
 use crate::job::Teller;
 use crate::list::askers;
+use crate::parts::is_part;
+use crate::person;
 use crate::sys::Mounts;
-use crate::{Control, Fault, Phase, Problem, Report, Step, Talk, name, sys};
+use crate::work::{Way, Work};
+use crate::{Control, Fault, Phase, Problem, Quiet, Report, Step, Talk, name, sys, wire};
 
 pub(crate) const INFO: &str = ".trashinfo";
 /// So many notes are read by one thread.
 const FEW: usize = 512;
-const TIME: &str = "%Y-%m-%dT%H:%M:%S";
+pub(crate) const TIME: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Something in the trash.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trashed {
     /// Where it is now.
+    #[serde(with = "wire::path")]
     pub item: PathBuf,
     /// Where it was. Not known if whoever put it there didn't say.
+    #[serde(with = "wire::maybe_path")]
     pub from: Option<PathBuf>,
+    #[serde(with = "wire::when")]
     pub when: Option<NaiveDateTime>,
+    #[serde(with = "wire::path")]
     pub(crate) info: PathBuf,
 }
 
@@ -53,6 +59,17 @@ pub fn trash(path: &Path) -> Result<Trashed, Fault> {
 /// Puts all these in the trash.
 pub fn trash_all(paths: &[PathBuf], control: &Control, talk: &mut dyn Talk) -> Report {
     let mut around = Around::default();
+    each(paths, PathBuf::clone, control, talk, |path| {
+        trash_from(path, &mut around).map(|one| Some(Step::Trashed(one)))
+    })
+}
+
+/// The same for what is deleted right after.
+pub(crate) fn trash_all_near(paths: &[PathBuf], control: &Control, talk: &mut dyn Talk) -> Report {
+    let mut around = Around {
+        stays: true,
+        ..Around::default()
+    };
     each(paths, PathBuf::clone, control, talk, |path| {
         trash_from(path, &mut around).map(|one| Some(Step::Trashed(one)))
     })
@@ -102,6 +119,8 @@ fn each<T>(
 /// What is the same for many things from one folder, so that it is asked only once.
 #[derive(Default)]
 struct Around {
+    /// What can't just move to the trash isn't taken there. It is to be deleted anyway.
+    stays: bool,
     /// As it was given, and its real place.
     folder: Option<(PathBuf, PathBuf)>,
     mounts: Mounts,
@@ -139,13 +158,22 @@ fn trash_from(path: &Path, around: &mut Around) -> Result<Trashed, Fault> {
             return Err(Fault::IntoItself);
         }
         if home.device() == Some(meta.dev()) && home.make().is_ok() {
-            match home.take(&path, name, meta.is_dir()) {
+            match home.take(&path, name, meta.is_dir(), sys::place) {
                 Err(Fault::Other(error)) if Errno::from_io_error(&error) == Some(Errno::XDEV) => {}
                 result => return result,
             }
         }
     }
     let top = top_of(&folder)?;
+    if person::is_systems(&top) {
+        return match home_bin() {
+            Some(home) if !around.stays => {
+                home.make()?;
+                home.take(&path, name, meta.is_dir(), carry)
+            }
+            _ => Err(Fault::NoTrash),
+        };
+    }
     let bin = disk_bin(&top)?;
     if path.starts_with(&bin.folder) {
         return Err(Fault::NoTrash);
@@ -153,12 +181,47 @@ fn trash_from(path: &Path, around: &mut Around) -> Result<Trashed, Fault> {
     if meta.is_dir() && bin.folder.starts_with(&path) {
         return Err(Fault::IntoItself);
     }
-    match bin.take(&path, name, meta.is_dir()) {
+    match bin.take(&path, name, meta.is_dir(), sys::place) {
         // The top folder of the disk isn't where its files are.
         Err(Fault::Other(error)) if Errno::from_io_error(&error) == Some(Errno::XDEV) => {
             Err(Fault::NoTrash)
         }
         result => result,
+    }
+}
+
+/// Takes it to where nothing can just move from here. The original only goes once all of it is there.
+fn carry(from: &Path, to: &Path) -> io::Result<()> {
+    let (Some(into), Some(name)) = (to.parent(), to.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let meta = fs::symlink_metadata(from)?;
+    let other = |fault: Fault| match fault {
+        Fault::Other(error) => error,
+        fault => io::Error::other(fault),
+    };
+    let (control, mut quiet) = (Control::new(), Quiet);
+    let mut work = Work::new(into, &control, &mut quiet).map_err(other)?;
+    work.move_one(from, into, name, Way::Number, &meta)
+        .map_err(other)?;
+    let mut report = work.finish(None);
+    if let Some(fault) = report
+        .ended
+        .or_else(|| report.problems.pop().map(|one| one.fault))
+    {
+        // The original is still there, so the copy isn't needed.
+        for path in &report.placed {
+            let _ = sys::remove(path);
+        }
+        return Err(other(fault));
+    }
+    match &report.placed[..] {
+        [placed] if placed == to => Ok(()),
+        // Someone took the name just now.
+        _ => Err(io::ErrorKind::ResourceBusy.into()),
     }
 }
 
@@ -170,13 +233,23 @@ pub fn restore(trashed: &Trashed) -> Result<PathBuf, Fault> {
         return Err(Fault::BadName);
     };
     let is_dir = fs::symlink_metadata(&trashed.item)?.is_dir();
-    fs::create_dir_all(folder)?;
+    person::make_again(folder)?;
     for name in name::numbered(name, is_dir) {
         let to = folder.join(name);
-        match sys::place(&trashed.item, &to) {
+        let placed = match sys::place(&trashed.item, &to) {
+            Err(error)
+                if person::person().is_some()
+                    && Errno::from_io_error(&error) == Some(Errno::XDEV) =>
+            {
+                carry(&trashed.item, &to)
+            }
+            placed => placed,
+        };
+        match placed {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             result => {
                 result?;
+                person::placed(&to);
                 let _ = fs::remove_file(&trashed.info);
                 return Ok(to);
             }
@@ -224,6 +297,10 @@ impl Trash {
             };
             let mut new = Vec::new();
             for entry in entries.flatten() {
+                // On its way here.
+                if is_part(&entry.file_name()) {
+                    continue;
+                }
                 let (item, number) = (entry.path(), entry.ino());
                 match old.remove(&item).filter(|(known, _)| *known == number) {
                     Some(found) => drop(self.known.insert(item, found)),
@@ -256,6 +333,15 @@ impl Trash {
     }
 }
 
+/// Whether this really is something in one of the person's trashes, and its note the right one.
+pub fn is_in_trash(trashed: &Trashed) -> bool {
+    let (Some(files), Some(name)) = (trashed.item.parent(), trashed.item.file_name()) else {
+        return false;
+    };
+    let mut bins = all_bins().into_iter();
+    bins.any(|bin| bin.folder.join("files") == files && bin.info_of(name) == trashed.info)
+}
+
 /// The folders of all trashes, whether they are there or not.
 pub(crate) fn bins() -> Vec<PathBuf> {
     all_bins().into_iter().map(|bin| bin.folder).collect()
@@ -263,7 +349,7 @@ pub(crate) fn bins() -> Vec<PathBuf> {
 
 fn all_bins() -> Vec<Bin> {
     let tops = tops().into_iter().flat_map(|top| {
-        let user = user();
+        let user = person::user();
         let own = Bin {
             folder: top.join(format!(".Trash-{user}")),
             top: Some(top.clone()),
@@ -284,15 +370,18 @@ impl Bin {
 
     fn make(&self) -> io::Result<()> {
         for part in ["files", "info"] {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(self.folder.join(part))?;
+            person::make_folders(&self.folder.join(part))?;
         }
         Ok(())
     }
 
-    fn take(&self, path: &Path, name: &OsStr, folder: bool) -> Result<Trashed, Fault> {
+    fn take(
+        &self,
+        path: &Path,
+        name: &OsStr,
+        folder: bool,
+        place: impl Fn(&Path, &Path) -> io::Result<()>,
+    ) -> Result<Trashed, Fault> {
         let from = match &self.top {
             Some(top) => path.strip_prefix(top).unwrap_or(path),
             None => path,
@@ -317,10 +406,11 @@ impl Bin {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 file => file?,
             };
+            person::hand_over(&info);
             let item = self.folder.join("files").join(&name);
             let placed = file
                 .write_all(text.as_bytes())
-                .and_then(|()| sys::place(path, &item));
+                .and_then(|()| place(path, &item));
             if let Err(error) = placed {
                 let _ = fs::remove_file(&info);
                 // Something without a note has the name.
@@ -329,6 +419,7 @@ impl Bin {
                 }
                 return Err(error.into());
             }
+            person::placed(&item);
             return Ok(Trashed {
                 item,
                 from: Some(path.to_path_buf()),
@@ -374,10 +465,6 @@ impl Bin {
     }
 }
 
-fn user() -> u32 {
-    rustix::process::getuid().as_raw()
-}
-
 fn home_bin() -> Option<Bin> {
     let data = sys::xdg("XDG_DATA_HOME", ".local/share")?;
     // The home folder can be behind a link, as /home is here.
@@ -396,7 +483,7 @@ fn disk_bin(top: &Path) -> Result<Bin, Fault> {
         return Ok(bin);
     }
     let bin = Bin {
-        folder: top.join(format!(".Trash-{}", user())),
+        folder: top.join(format!(".Trash-{}", person::user())),
         top: Some(top.to_path_buf()),
     };
     // Never through a link, which could lead anywhere.
@@ -420,7 +507,7 @@ fn shared_bin(top: &Path) -> Option<Bin> {
     let shared = top.join(".Trash");
     let meta = fs::symlink_metadata(&shared).ok()?;
     (meta.is_dir() && meta.mode() & 0o1000 != 0).then(|| Bin {
-        folder: shared.join(user().to_string()),
+        folder: shared.join(person::user().to_string()),
         top: Some(top.to_path_buf()),
     })
 }
@@ -480,7 +567,7 @@ fn tops() -> Vec<PathBuf> {
 }
 
 /// As in web addresses: `ž` is `%C5%BE`.
-fn encode(path: &[u8]) -> String {
+pub(crate) fn encode(path: &[u8]) -> String {
     let mut text = String::with_capacity(path.len());
     for &byte in path {
         if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
@@ -492,7 +579,7 @@ fn encode(path: &[u8]) -> String {
     text
 }
 
-fn decode(text: &[u8]) -> Option<OsString> {
+pub(crate) fn decode(text: &[u8]) -> Option<OsString> {
     let mut path = Vec::with_capacity(text.len());
     let mut rest = text;
     while let Some((&byte, after)) = rest.split_first() {

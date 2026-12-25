@@ -57,6 +57,11 @@ impl Fault {
 
 impl From<io::Error> for Fault {
     fn from(error: io::Error) -> Self {
+        // One of ours that had to go through as the system's.
+        let error = match error.downcast::<Self>() {
+            Ok(fault) => return fault,
+            Err(error) => error,
+        };
         match Errno::from_io_error(&error) {
             Some(Errno::NOSPC | Errno::DQUOT) => Fault::NoSpace { needed: 0, free: 0 },
             Some(Errno::IO | Errno::NODEV | Errno::NXIO | Errno::NOTCONN | Errno::STALE) => {

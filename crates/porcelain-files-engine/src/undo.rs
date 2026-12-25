@@ -5,37 +5,43 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use serde::{Deserialize, Serialize};
+
 use crate::job::TELL;
 use crate::sys::Mark;
 use crate::work::Work;
-use crate::{Control, Fault, Phase, Problem, Progress, Report, Talk, Trashed, trash};
+use crate::{Control, Fault, Phase, Problem, Progress, Report, Talk, Trashed, trash, wire};
 
 /// How many things can be undone.
 const MOST: usize = 100;
 
 /// One thing that was done.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Step {
     /// Something new: a copy, a folder, or something back from the trash.
     Made {
+        #[serde(with = "wire::path")]
         path: PathBuf,
         mark: Mark,
     },
     Moved {
+        #[serde(with = "wire::path")]
         from: PathBuf,
+        #[serde(with = "wire::path")]
         to: PathBuf,
         mark: Mark,
     },
     Trashed(Trashed),
     /// An empty folder that was removed, with its permissions.
     Emptied {
+        #[serde(with = "wire::path")]
         path: PathBuf,
         mode: u32,
     },
 }
 
 /// All that one action did, in its order.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Done {
     pub steps: Vec<Step>,
 }
@@ -59,7 +65,7 @@ pub fn undo(done: &Done, control: &Control, talk: &mut dyn Talk) -> Report {
 }
 
 /// Also says how many steps are still to be undone, if it ended early.
-fn undo_some(done: &Done, control: &Control, talk: &mut dyn Talk) -> (Report, usize) {
+pub fn undo_some(done: &Done, control: &Control, talk: &mut dyn Talk) -> (Report, usize) {
     let mut report = Report::default();
     // What was moved tells it by itself, byte by byte.
     let tells = !done
@@ -220,8 +226,17 @@ impl Back {
         talk: &mut dyn Talk,
         with: impl FnOnce(&mut dyn FnMut(&mut History)),
     ) -> Report {
+        self.run_by(|done| undo_some(done, control, talk), with)
+    }
+
+    /// The same, but someone else undoes it, and says how many steps are left.
+    pub fn run_by(
+        self,
+        undo: impl FnOnce(&Done) -> (Report, usize),
+        with: impl FnOnce(&mut dyn FnMut(&mut History)),
+    ) -> Report {
         let Self { mut done, redo } = self;
-        let (report, left) = undo_some(&done, control, talk);
+        let (report, left) = undo(&done);
         done.steps.truncate(left);
         with(&mut |history| {
             let (from, to) = match redo {

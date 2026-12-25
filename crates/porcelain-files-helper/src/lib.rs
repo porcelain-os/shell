@@ -1,0 +1,16 @@
+//! The sudo mode of Files. The window never runs as root: it asks a small program that does, over a
+//! socket, for one action at a time. This is what the two say to each other, and Files' side of it.
+//!
+//! The other side is `porcelain-files-helper`, which the system starts anew for each action.
+
+mod client;
+pub mod mode;
+mod words;
+
+pub use client::{
+    Trouble, Way, about, allow, count, list, run, set_owner, set_rights, state, take_back, undo,
+};
+pub use words::{Answer, Ask, Order, Refusal, Say, State, Tell, Thing, read, write};
+
+/// Where the system listens for Files.
+pub const SOCKET: &str = "/run/porcelain-files-helper.socket";
