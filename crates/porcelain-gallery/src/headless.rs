@@ -1069,7 +1069,7 @@ mod tests {
         porcelain_kit::connect!(&test);
         let row = |name: &str| crate::CardPick {
             text: name.into(),
-            under: "Any computer".into(),
+            under: "exFAT".into(),
             value: "20 GB".into(),
             ..Default::default()
         };

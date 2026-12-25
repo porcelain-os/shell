@@ -47,7 +47,8 @@ is inside it.
 ## Which element
 
 No text explains what a control does: its name does. Small text is only for how things are now
-("Comes on at 20:00"), why something doesn't work, and errors.
+("Comes on at 20:00"), why something doesn't work, and errors. Expert things have their real
+names, like "exFAT"; what everyone uses has plain words, like "Wait before repeating".
 
 | You need | Use |
 |---|---|
