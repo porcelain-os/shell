@@ -916,6 +916,111 @@ mod tests {
         assert_eq!(known.get_at(), 0.);
     }
 
+    /// The button at the end of a sidebar's row works by itself, by mouse and by keyboard, and
+    /// nothing moves when it is at work.
+    #[test]
+    fn a_stick_can_be_let_go() {
+        use slint::Model as _;
+        const SIDE: usize = 240;
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let now = Rc::new(Cell::new(Duration::ZERO));
+        slint::platform::set_platform(Box::new(Still {
+            window: window.clone(),
+            now: now.clone(),
+        }))
+        .expect("no other platform yet");
+        let sticks = crate::Sticks::new().unwrap();
+        porcelain_kit::connect!(&sticks);
+        let said = Rc::new(std::cell::RefCell::new(Vec::new()));
+        sticks.on_say({
+            let said = said.clone();
+            move |what| said.borrow_mut().push(what.to_string())
+        });
+        let place = |text: &str, action: &str| crate::Choice {
+            icon: "folder".into(),
+            text: text.into(),
+            action: action.into(),
+            action_name: "Eject".into(),
+            ..Default::default()
+        };
+        let places = Rc::new(slint::VecModel::from_iter([
+            place("Home", ""),
+            place("Music", ""),
+            place("Stick", "eject"),
+        ]));
+        sticks.set_places(places.clone().into());
+        sticks.show().unwrap();
+        window.set_size(PhysicalSize::new(SIDE as u32, SIDE as u32));
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        let settle = || {
+            let mut pixels = vec![PremultipliedRgbaColor::default(); SIDE * SIDE];
+            for _ in 0..3 {
+                now.set(now.get() + Duration::from_millis(400));
+                slint::platform::update_timers_and_animations();
+                window.request_redraw();
+                window.draw_if_needed(|renderer| {
+                    renderer.render(&mut pixels, SIDE);
+                });
+            }
+            Shot { pixels, side: SIDE }
+        };
+        settle();
+        let click = |(x, y): (f32, f32), button| {
+            let position = LogicalPosition::new(x, y);
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            settle();
+            said.take().join(", ")
+        };
+        let press = |key: Key| {
+            let text = slint::SharedString::from(key);
+            window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            window.dispatch_event(WindowEvent::KeyReleased { text });
+            settle();
+            said.take().join(", ")
+        };
+        // Rows are 33 px tall, with 3 px between them.
+        let row = |i: usize| 36. * i as f32 + 16.;
+        let end = 161.;
+        let left = PointerEventButton::Left;
+        assert_eq!(click((60., row(1)), left), "pick 1");
+        assert_eq!(click((end, row(2)), left), "act 2");
+        assert_eq!(sticks.get_current(), 1, "the row isn't picked");
+        assert_eq!(click((end, row(0)), left), "pick 0", "it has no button");
+        assert_eq!(
+            click((60., row(2)), PointerEventButton::Right),
+            "menu 2 60 88"
+        );
+        assert_eq!(sticks.get_current(), 0, "nor by a right click");
+        // With the keyboard, which is back with the rows after it.
+        sticks.invoke_enter();
+        press(Key::Tab);
+        assert_eq!(press(Key::Space), "act 2");
+        assert_eq!(press(Key::DownArrow), "pick 1");
+
+        // At work: no button, and all in front of it stays where it was.
+        window.dispatch_event(WindowEvent::PointerExited);
+        let before = settle();
+        let change = |change: fn(&mut crate::Choice)| {
+            let mut stick = places.row_data(2).unwrap();
+            change(&mut stick);
+            places.set_row_data(2, stick);
+            settle()
+        };
+        let waits = change(|stick| stick.waits = true);
+        let changed = waits.find((0, 0), SIDE, |x, y| waits.at(x, y) != before.at(x, y));
+        assert!(changed[0] >= 146 && changed[2] < 180, "{changed:?}");
+        assert_eq!(click((end, row(2)), left), "pick 2", "the button is gone");
+        // A name that is too long ends before the button.
+        click((60., row(0)), left);
+        window.dispatch_event(WindowEvent::PointerExited);
+        let short = change(|stick| stick.waits = false);
+        let long = change(|stick| stick.text = "The stick with all of our holiday photos".into());
+        let changed = long.find((0, 0), SIDE, |x, y| long.at(x, y) != short.at(x, y));
+        assert!(changed[2] < 146, "{changed:?}");
+    }
+
     /// What opens over a window has the keyboard at once, and gives it back when it closes.
     #[test]
     fn the_keyboard_comes_back() {
@@ -1214,6 +1319,7 @@ mod tests {
         assert_eq!(test.drag(e, (90., 15.)), "", "the path says no");
         assert_eq!(test.drag(e, (60., 45.)), "tab 0");
         assert_eq!(test.drag(e, (60., 60. + 48.)), "side 1");
+        assert_eq!(test.drag(e, (101., 60. + 48.)), "side 1", "on its button");
         assert_eq!(test.drag(e, (60., 60. + 10.)), "", "the sidebar says no");
         // With Ctrl it is a copy.
         test.key(Key::Control, true);

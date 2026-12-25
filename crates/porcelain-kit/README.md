@@ -62,7 +62,7 @@ No text explains what a control does: its name does. Small text is only for how 
 | A number | `Stepper`; an amount: `Slider` |
 | Words | `Field`; longer `Area`; with help `Suggest`; labels `TagsField`; find and replace `Finder` |
 | A day, a time | `DateField` or `Calendar`, `TimeField` |
-| Rows | `ListRow` in a `Card`, with a `Line` between; a sidebar: `Picks`; to put in order: `Sortable`, with `removes` to take them out |
+| Rows | `ListRow` in a `Card`, with a `Line` between; a sidebar: `Picks`, with an `action` for a button at a row's end; to put in order: `Sortable`, with `removes` to take them out |
 | Another app for a list | `AddApp`; an app's picture: `AppIcon` (give `Art.app` the pictures) |
 | Hundreds of things or more | `LongList`; several facts each: `Table`; inside each other: `Tree` |
 | Files | `Files` as icons, `FileList` with facts under headings, `FileColumns` with folders side by side |
