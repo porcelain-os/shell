@@ -69,16 +69,24 @@ macro_rules! connect {
         theme.on_borrow_keyboard({
             let (window, keyboard) = ($window.as_weak(), keyboard.clone());
             move || {
+                window
+                    .upgrade()
+                    .map_or(0, |window| keyboard.borrow(window.window()))
+            }
+        });
+        theme.on_step_keyboard({
+            let window = $window.as_weak();
+            move |forward| {
                 if let Some(window) = window.upgrade() {
-                    keyboard.borrow(window.window());
+                    $crate::keyboard::Keyboard::step(window.window(), forward);
                 }
             }
         });
         theme.on_return_keyboard({
             let window = $window.as_weak();
-            move || {
+            move |ticket| {
                 if let Some(window) = window.upgrade() {
-                    keyboard.give_back(window.window());
+                    keyboard.give_back(window.window(), ticket);
                 }
             }
         });

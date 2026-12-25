@@ -2249,6 +2249,7 @@ fn buttons(words: &[&str], red: bool) -> ModelRc<ui::DialogButton> {
         text: (*word).into(),
         main: i == last && !red,
         red: i == last && red,
+        off: false,
     });
     ModelRc::new(VecModel::from(buttons.collect::<Vec<_>>()))
 }

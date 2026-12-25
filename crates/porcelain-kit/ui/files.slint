@@ -5,7 +5,7 @@ import { Glow, Ring, Groove, Crisp, Icon, Words, Small, Press, Middle, Line, Car
 import { IconButton, Button } from "buttons.slint";
 import { LongList, Scroller, SideScroller, Head, Fact, Facts, TreeItem, Tree } from "lists.slint";
 import { Divider } from "windows.slint";
-import { Incoming } from "loading.slint";
+import { Incoming, Progress } from "loading.slint";
 import { Slider } from "sliders.slint";
 import { TickDot } from "choices.slint";
 
@@ -844,12 +844,15 @@ export component DropZone inherits Rectangle {
     }
 }
 
-// Something being copied or downloaded, that can be paused or stopped.
+// Something being copied or downloaded, that can be paused or stopped. Set `busy` while it can't say
+// how far it is. Without `pauses` it can only be stopped, like formatting a disk.
 export component Transfer inherits HorizontalLayout {
     in property <string> icon: "file";
     in property <string> name;
     in property <string> under;
     in property <float> value;
+    in property <bool> busy;
+    in property <bool> pauses: true;
     in-out property <bool> paused;
     callback pause-changed(paused: bool);
     callback stopped;
@@ -866,9 +869,12 @@ export component Transfer inherits HorizontalLayout {
         Words {
             text: root.name;
         }
-        Incoming {
+        if !root.busy: Incoming {
             value: root.value;
             paused: root.paused;
+        }
+        if root.busy: Progress {
+            busy: true;
         }
         Small {
             text: root.under;
@@ -877,7 +883,7 @@ export component Transfer inherits HorizontalLayout {
     Middle {
         HorizontalLayout {
             spacing: 0px;
-            IconButton {
+            if root.pauses: IconButton {
                 icon: root.paused ? "play" : "pause";
                 name: root.paused ? "Go on" : "Pause";
                 size: Tokens.button-icon;

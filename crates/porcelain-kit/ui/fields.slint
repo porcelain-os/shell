@@ -129,6 +129,7 @@ export component Field inherits Rectangle {
                     root.edited(self.text);
                 }
                 accepted => {
+                    Theme.enters += 1;
                     root.accepted(self.text);
                 }
                 key-pressed(event) => {

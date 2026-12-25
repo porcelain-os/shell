@@ -38,8 +38,12 @@ export global Theme {
 
     // What opens over the window borrows the keyboard, and returns it before anyone hears the
     // answer: an app that then gives it to something else has the last word.
-    callback borrow-keyboard();
-    callback return-keyboard();
+    callback borrow-keyboard() -> int;
+    callback return-keyboard(ticket: int);
+    // What Tab does, for a question that keeps the keyboard inside.
+    callback step-keyboard(forward: bool);
+    // Counts Enter in a field. In a question that presses the main button.
+    in-out property <int> enters;
 
     // Counts the looks behind a menu; `look-behind` takes one, and says whether it worked.
     in-out property <int> looks;
