@@ -169,6 +169,10 @@ fc-cache -sf >/dev/null 2>&1 || :
   time Files opens. Asking again while it runs does nothing twice
 - Files never waits while many things are deleted, moved to the Trash or put
   back, and a Trash with a lot in it opens much faster
+- Shortcuts in Files work with Caps Lock on. New: Ctrl+Backspace moves to the
+  Trash, Ctrl+W closes the window. Ctrl+A works from everywhere in it
+- Settings, Touchpad: a right click is a press in the bottom right corner, or
+  with two fingers. This needs niri 26.04-15; without it the row isn't there
 
 * Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.14.0-1
 - Files, the file browser: icons, a list or columns, with a preview; copying,
