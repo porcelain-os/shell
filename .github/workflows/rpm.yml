@@ -124,8 +124,15 @@ jobs:
         run: |
           options=(-o Acquire::Retries=5 -o Acquire::http::Timeout=20)
           sudo apt-get "${options[@]}" update -qq
-          sudo apt-get "${options[@]}" install -y -qq --no-install-recommends \
-            "linux-modules-extra-$(uname -r)" btrfs-progs dmsetup dosfstools exfatprogs ntfs-3g xfsprogs
+          packages=(btrfs-progs dmsetup dosfstools exfatprogs ntfs-3g xfsprogs)
+          # Some of Ubuntu's kernels have a part of the disks in a package of its own.
+          extra="linux-modules-extra-$(uname -r)"
+          if apt-cache madison "$extra" | grep -q .; then packages+=("$extra"); fi
+          sudo apt-get "${options[@]}" install -y -qq --no-install-recommends "${packages[@]}"
+          # What the kernel really can is tried by the test itself, which leaves no kind out.
+          for module in xfs btrfs exfat ntfs3 vfat dm-mod; do
+            sudo modprobe "$module" || echo "::warning::$(uname -r) has no $module"
+          done
 
       - name: Try it on every kind
         run: |

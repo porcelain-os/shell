@@ -153,10 +153,33 @@ END
 
 copy_move=$(binary copy_move) trash_undo=$(binary trash_undo) follow=$(binary follow)
 bad_disks=$(binary bad_disks)
-[ -x "$copy_move" ] && [ -x "$trash_undo" ] && [ -x "$follow" ] && [ -x "$bad_disks" ]
+for test in "$copy_move" "$trash_undo" "$follow" "$bad_disks"; do
+  [ -x "$test" ] || { echo "The tests can't be built: cargo test -p porcelain-files-engine --no-run"; exit 1; }
+done
 mkdir -p "$root"
 mountpoint -q "$root" || mount -t tmpfs tmpfs "$root"
 chmod 755 "$root"
+
+# No kind is left out: one that this kernel doesn't know is a failure.
+missing=0
+for kind in "${kinds[@]}"; do
+  try=$root/try/$kind
+  mkdir -p "$try/disk"
+  # `mount` may take another driver for a kind it doesn't know, such as the old one for NTFS.
+  if why=$({ make "$kind" 300 "$try/small.img" &&
+    mount -t "$kind" -o "loop,$(options "$kind")" "$try/small.img" "$try/disk" &&
+    is=$(findmnt -nro FSTYPE "$try/disk") && { [ "$is" = "$kind" ] || { echo "it became $is"; false; }; }; } 2>&1); then
+    unmount "$try/disk"
+  else
+    missing=1
+    echo "$kind: can't be made or mounted with Linux $(uname -r): $why"
+  fi
+done
+if ! why=$(dmsetup version 2>&1); then
+  missing=1
+  echo "No disk can break off, because device-mapper is missing: $why"
+fi
+[ "$missing" = 0 ] || exit 1
 
 declare -A running
 for kind in "${kinds[@]}"; do
