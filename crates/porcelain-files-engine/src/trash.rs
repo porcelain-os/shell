@@ -191,6 +191,7 @@ fn trash_from(path: &Path, around: &mut Around) -> Result<Trashed, Fault> {
 }
 
 /// Takes it to where nothing can just move from here. The original only goes once all of it is there.
+/// If then only a part of it can go, this fails, but the copy stays: it alone has everything.
 fn carry(from: &Path, to: &Path) -> io::Result<()> {
     let (Some(into), Some(name)) = (to.parent(), to.file_name()) else {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -212,9 +213,12 @@ fn carry(from: &Path, to: &Path) -> io::Result<()> {
         .ended
         .or_else(|| report.problems.pop().map(|one| one.fault))
     {
-        // The original is still there, so the copy isn't needed.
-        for path in &report.placed {
-            let _ = sys::remove(path);
+        let gone = matches!(report.done.steps[..], [Step::Moved { .. }]);
+        if !gone {
+            // The original is still there, so the copy isn't needed.
+            for path in &report.placed {
+                let _ = sys::remove(path);
+            }
         }
         return Err(other(fault));
     }
@@ -247,8 +251,14 @@ pub fn restore(trashed: &Trashed) -> Result<PathBuf, Fault> {
         };
         match placed {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            result => {
-                result?;
+            Err(error) => {
+                if error.kind() != io::ErrorKind::ResourceBusy && fs::symlink_metadata(&to).is_ok()
+                {
+                    person::placed(&to);
+                }
+                return Err(error.into());
+            }
+            Ok(()) => {
                 person::placed(&to);
                 let _ = fs::remove_file(&trashed.info);
                 return Ok(to);
@@ -412,6 +422,15 @@ impl Bin {
                 .write_all(text.as_bytes())
                 .and_then(|()| place(path, &item));
             if let Err(error) = placed {
+                let busy = matches!(
+                    error.kind(),
+                    io::ErrorKind::AlreadyExists | io::ErrorKind::ResourceBusy
+                );
+                // All of it is there, only the original couldn't go completely.
+                if !busy && fs::symlink_metadata(&item).is_ok() {
+                    person::placed(&item);
+                    return Err(error.into());
+                }
                 let _ = fs::remove_file(&info);
                 // Something without a note has the name.
                 if error.kind() == io::ErrorKind::AlreadyExists {
