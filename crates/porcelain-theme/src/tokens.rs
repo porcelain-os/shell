@@ -1020,7 +1020,7 @@ pub mod dock {
     /// Left and right of the logo and the last icon.
     pub const PADDING: f64 = 6.0;
     /// The room each app takes (its click area). The glass tile in it is smaller: `app-tile.size`.
-    pub const TILE: f64 = 48.0;
+    pub const TILE: f64 = 52.0;
     /// Tiles grow in and narrow away as apps open and close.
     pub const TILE_GROW_MS: u32 = 220;
     /// The search field, and its width while you type in it.
@@ -1057,9 +1057,9 @@ pub mod dock {
     /// Feather icons in the tiles, apps' own colored icons, the logo.
     pub const LOGO: f64 = 28.0;
     /// The running dot under an icon, and its distance from the dock's bottom edge.
-    pub const RUNNING_DOT: f64 = 4.0;
+    pub const RUNNING_DOT: f64 = 3.0;
     /// The running dot under an icon, and its distance from the dock's bottom edge.
-    pub const RUNNING_DOT_BOTTOM: f64 = 3.0;
+    pub const RUNNING_DOT_BOTTOM: f64 = 2.0;
     /// The name label over a hovered icon: height, side padding, space above the dock, and how long
     /// the mouse rests before it shows.
     pub const LABEL_HEIGHT: f64 = 24.0;
@@ -1079,16 +1079,16 @@ pub mod app_tile {
 
     /// In the dock, and for the best match in search: the tile, its corners, the symbol of our own apps (Feather's or
     /// Lucide's original), and another app's own icon.
-    pub const SIZE: f64 = 40.0;
+    pub const SIZE: f64 = 44.0;
     /// In the dock, and for the best match in search: the tile, its corners, the symbol of our own apps (Feather's or
     /// Lucide's original), and another app's own icon.
-    pub const RADIUS: f64 = 11.0;
+    pub const RADIUS: f64 = 12.0;
     /// In the dock, and for the best match in search: the tile, its corners, the symbol of our own apps (Feather's or
     /// Lucide's original), and another app's own icon.
-    pub const SYMBOL: f64 = 20.0;
+    pub const SYMBOL: f64 = 22.0;
     /// In the dock, and for the best match in search: the tile, its corners, the symbol of our own apps (Feather's or
     /// Lucide's original), and another app's own icon.
-    pub const OTHER_ICON: f64 = 28.0;
+    pub const OTHER_ICON: f64 = 32.0;
     /// The same in a row of search results.
     pub const SMALL_SIZE: f64 = 24.0;
     /// The same in a row of search results.
