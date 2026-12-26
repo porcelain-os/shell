@@ -287,7 +287,7 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
             read_about(&window);
         }
         if window.get_open() == "Files" {
-            ask_helper(&window, &shared, helper::state);
+            ask_helper(&window, &shared, false, helper::state);
         }
     });
 }
@@ -820,7 +820,7 @@ fn connect_sudo(window: &ui::SettingsWindow, state: &Shared) {
         let Some(window) = weak.upgrade() else { return };
         // It shows what is, not what was asked for.
         show(&window, &shared);
-        ask_helper(&window, &shared, move || match on {
+        ask_helper(&window, &shared, true, move || match on {
             // Closing this window takes the question back.
             true => helper::allow(&Control::new()),
             false => helper::take_back(),
@@ -832,11 +832,16 @@ fn connect_sudo(window: &ui::SettingsWindow, state: &Shared) {
         change(&window, &shared, |settings| settings.files.always_sudo = on);
     });
     let (weak, shared) = (window.as_weak(), state.clone());
-    page.on_sudo_is(move |allowed, failed| {
+    page.on_sudo_is(move |allowed, failed, waited| {
         let Some(window) = weak.upgrade() else { return };
         let page = window.global::<ui::Settings>();
-        page.set_sudo_asks(false);
-        page.set_sudo_failed(failed);
+        if waited {
+            page.set_sudo_asks(false);
+            page.set_sudo_failed(failed);
+        } else if page.get_sudo_asks() {
+            // A newer answer is on its way.
+            return;
+        }
         if !failed {
             shared.borrow_mut().sudo = allowed;
         }
@@ -844,17 +849,19 @@ fn connect_sudo(window: &ui::SettingsWindow, state: &Shared) {
     });
 }
 
-/// The helper answers when the person did, so this never waits for it.
+/// The helper answers when the person did, so this never waits for it. `waited`: they switched
+/// something, and can't switch more until the answer is here.
 fn ask_helper(
     window: &ui::SettingsWindow,
     state: &Shared,
+    waited: bool,
     ask: impl FnOnce() -> Result<Sudo, Trouble> + Send + 'static,
 ) {
     let page = window.global::<ui::Settings>();
     if page.get_sudo_asks() {
         return;
     }
-    page.set_sudo_asks(true);
+    page.set_sudo_asks(waited);
     page.set_sudo_failed(false);
     let (weak, before) = (window.as_weak(), state.borrow().sudo);
     let spawned = thread::Builder::new().name("sudo".into()).spawn(move || {
@@ -870,13 +877,13 @@ fn ask_helper(
         let _ = in_window(&weak, move |window| {
             window
                 .global::<ui::Settings>()
-                .invoke_sudo_is(allowed, failed);
+                .invoke_sudo_is(allowed, failed, waited);
         });
     });
     if let Err(err) = spawned {
         log::warn!("can't ask about sudo mode: {err}");
         page.set_sudo_asks(false);
-        page.set_sudo_failed(true);
+        page.set_sudo_failed(waited);
     }
 }
 

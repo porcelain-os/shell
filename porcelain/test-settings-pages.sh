@@ -1,5 +1,5 @@
 #!/bin/bash
-# Uses every control of the Night light, Mouse, Touchpad, Keyboard and Power pages with the
+# Uses every control of the Night light, Mouse, Touchpad, Keyboard, Power and Files pages with the
 # keyboard, in a real niri without a screen, and checks what the settings file says after each.
 # The settings daemon runs too. With a niri that has SetInput, niri must follow the languages.
 #   test-settings-pages.sh path/to/porcelain-settings [folder for the pictures]
@@ -256,5 +256,40 @@ can '.input = false'
 page 3
 press Tab Return Up Return
 say "older niri: Power comes after Dock" '.power.battery.screen_off' 15
+
+# Sudo mode in Files: only where its helper is, and for an administrator.
+export PORCELAIN_FILES_HELPER=$dir/helper
+"$here/fake-files-helper.py" "$PORCELAIN_FILES_HELPER" > "$dir/helper.log" 2>&1 &
+wait_for helper test -S "$PORCELAIN_FILES_HELPER"
+cat > "$dir/administrator" <<A
+#!/usr/bin/python3
+import grp, os
+os.setgroups([grp.getgrnam("wheel").gr_gid])
+os.execv("$settings", ["$settings"])
+A
+chmod +x "$dir/administrator"
+settings=$dir/administrator
+can '.input = false'
+page 3
+sleep 0.5
+picture files
+# Nothing can always be on before it is allowed: Tab goes past that one.
+press Tab space
+sleep 1.6
+picture files-no-password
+press space
+sleep 1.6
+picture files-allowed
+press Tab space
+say "Files: always in sudo mode" .files.always_sudo true
+picture files-always
+press Shift_L Tab Tab space
+sleep 0.8
+picture files-taken-back
+same() { cmp -s "$pictures/$1.png" "$pictures/$2.png"; }
+same files-no-password files-allowed && fail "Files: the password didn't turn it on"
+same files-allowed files-always && fail "Files: always doesn't show"
+same files-taken-back files-always && fail "Files: it can't be taken back"
+echo "Files: allowed and taken back: ok"
 
 kill -0 "$pid" 2>/dev/null || fail "Settings stopped"
