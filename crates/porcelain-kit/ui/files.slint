@@ -22,6 +22,8 @@ export struct File {
     // A small picture of what is in it, if there is one.
     picture: image,
     has-picture: bool,
+    // Not of the kind that is asked for.
+    off: bool,
 }
 
 // A heading after "Name". Usual widths are `Tokens.file-date-width`, `file-size-width` and
@@ -352,7 +354,9 @@ export component Files inherits LongList {
             private property <bool> was-chosen;
             width: 100%;
             height: 100%;
+            opacity: self.file.off ? Tokens.control-disabled : 1;
             accessible-role: AccessibleRole.list-item;
+            accessible-enabled: !self.file.off;
             accessible-label: self.file.name;
             accessible-description: self.file.note;
             accessible-item-index: self.i;

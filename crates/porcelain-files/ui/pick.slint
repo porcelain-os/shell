@@ -1,0 +1,502 @@
+// The window that every program opens and saves files with: a small Files, and a row under it.
+import {
+    PorcelainWindow, Theme, Tokens, Picks, Choice, Joined, IconButton, UprightLine, Line, File, Files, FileList,
+    FileColumn, PathBar, Toolbar, State, Scroller, Small, Words, Field, Button, Check, Dropdown,
+} from "@porcelain";
+
+// Something else that the program asks, like which letters a text has: a list to choose from, or
+// something that is on or off.
+export struct Extra {
+    name: string,
+    choices: [string],
+    current: int,
+    on: bool,
+}
+
+export component PickWindow inherits PorcelainWindow {
+    in property <string> name;
+    in property <[Choice]> places;
+    in-out property <int> place;
+    in property <[string]> path;
+    // The open folder as it can be typed, or what was typed instead.
+    in-out property <string> folder;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    // 0 icons, 1 list.
+    in property <int> view;
+    in property <bool> compact;
+    in property <length> picture;
+    // Instead of the path is a field to type one.
+    out property <bool> types-path;
+
+    in property <[File]> files;
+    in property <int> chosen;
+    in property <int> start: -1;
+    in-out property <int> current: -1;
+    in-out property <int> sort-by;
+    in-out property <bool> down;
+    in property <string> state-icon;
+    in property <string> state-title;
+
+    // It asks where something goes, and not for something that is there.
+    in property <bool> saves;
+    // It asks for its name, too.
+    in property <bool> names;
+    in-out property <string> file-name;
+    in property <bool> wrong-name;
+    // A new folder can be made here.
+    in property <bool> makes-folders;
+    in property <string> note;
+    in property <[string]> kinds;
+    in-out property <int> kind;
+    in property <[Extra]> extras;
+    // The button that ends it.
+    in property <string> yes;
+    in property <bool> ready;
+
+    callback went(index: int);
+    callback stepped(index: int);
+    callback viewed(view: int);
+    callback sorted(column: int, down: bool);
+    // Says whether there is such a place.
+    callback path-typed(path: string) -> bool;
+    callback clicked(index: int, more: bool, range: bool);
+    callback opened(index: int);
+    callback boxed(across: int, from-x: int, to-x: int, from-y: int, to-y: int, more: bool);
+    callback nothing;
+    callback everything;
+    callback typed(text: string);
+    callback act(what: string);
+    callback named(name: string);
+    callback kind-picked(index: int);
+    callback extra-picked(index: int, choice: int);
+    callback extra-turned(index: int, on: bool);
+    callback accepted;
+    callback cancelled;
+    // Called from other threads.
+    callback news;
+    callback settings-changed;
+    callback disks-changed;
+
+    private property <int> enters;
+    // Gives the keyboard to the files, and chooses the current one.
+    public function enter() {
+        root.enters += 1;
+    }
+    private property <int> holds;
+    public function hold() {
+        root.holds += 1;
+    }
+    // Gives the keyboard to the name, with the part of it chosen that is likely to change.
+    private property <int> chooses;
+    private property <int> until;
+    public function choose-name(until: int) {
+        root.until = until;
+        root.chooses += 1;
+    }
+    function type-path(start: string) {
+        root.typed-start = start;
+        root.types-path = true;
+    }
+    private property <string> typed-start;
+    function end-path() {
+        if root.types-path {
+            root.types-path = false;
+            root.hold();
+        }
+    }
+
+    title: root.name;
+    preferred-width: Tokens.settings-width;
+    preferred-height: Tokens.settings-height;
+    min-width: Tokens.settings-sidebar-width + 2 * (Tokens.file-column-width + 1px);
+    min-height: 2 * Tokens.file-toolbar-height + 6 * Tokens.list-row-height;
+
+    // The glass: niri blurs what's behind it.
+    Rectangle {
+        background: Theme.glass;
+    }
+    FocusScope {
+        private property <string> letter;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            // There the keys belong to the words.
+            if root.types-path {
+                return reject;
+            }
+            if event.text == Key.Escape {
+                root.cancelled();
+            } else if event.modifiers.control && !event.modifiers.shift && event.text == Key.UpArrow {
+                root.act("up");
+            } else if event.modifiers.control && !event.modifiers.shift && event.text == Key.DownArrow {
+                root.act("open");
+            } else if event.modifiers.alt && event.text == Key.UpArrow {
+                root.act("up");
+            } else if event.modifiers.alt && event.text == Key.LeftArrow {
+                root.act("back");
+            } else if event.modifiers.alt && event.text == Key.RightArrow {
+                root.act("forward");
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+        key-pressed(event) => {
+            if root.types-path {
+                return reject;
+            }
+            // With Caps Lock the letters come large, and small with Shift.
+            self.letter = event.text.to-lowercase();
+            if event.modifiers.control {
+                if self.letter == "h" {
+                    root.act("hidden");
+                } else if self.letter == "n" && event.modifiers.shift {
+                    root.act("new-folder");
+                } else if self.letter == "l" {
+                    root.type-path("");
+                } else if self.letter == "w" {
+                    root.cancelled();
+                } else if event.text == "1" {
+                    root.viewed(0);
+                } else if event.text == "2" {
+                    root.viewed(1);
+                } else {
+                    return reject;
+                }
+                return accept;
+            }
+            if event.modifiers.alt || event.modifiers.meta {
+                return reject;
+            }
+            if event.text == Key.F4 {
+                root.type-path("");
+            } else if event.text == Key.F5 {
+                root.act("again");
+            } else if event.text == Key.Backspace {
+                root.act("up");
+            } else if event.text == "/" || event.text == "~" {
+                root.type-path(event.text);
+            } else if event.text == Key.Return {
+                // Only when nothing in the list took it, as when all were chosen at once.
+                if root.ready {
+                    root.accepted();
+                }
+            } else if event.text != Key.Tab && event.text != Key.Backtab && !Theme.only-held(event.text) {
+                root.typed(event.text);
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+        VerticalLayout {
+            HorizontalLayout {
+                vertical-stretch: 1;
+                Scroller {
+                    width: Tokens.settings-sidebar-width;
+                    content-height: side.preferred-height;
+                    side := VerticalLayout {
+                        y: 0px;
+                        height: self.preferred-height;
+                        padding: Tokens.settings-sidebar-padding;
+                        padding-top: Tokens.settings-sidebar-top;
+                        Picks {
+                            name: "Places";
+                            items: root.places;
+                            current <=> root.place;
+                            picked(i) => {
+                                root.went(i);
+                            }
+                        }
+                    }
+                }
+                UprightLine { }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Toolbar {
+                        IconButton {
+                            icon: "chevron-left";
+                            name: "Back";
+                            enabled: root.can-back;
+                            clicked => {
+                                root.act("back");
+                            }
+                        }
+                        IconButton {
+                            icon: "chevron-right";
+                            name: "Forward";
+                            enabled: root.can-forward;
+                            clicked => {
+                                root.act("forward");
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            // A long way loses its start, never the folder you are in. The field
+                            // has a glow around it.
+                            clip: !root.types-path;
+                            if root.types-path: Field {
+                                private property <bool> has-keyboard: self.typing;
+                                x: Tokens.space-small;
+                                y: (parent.height - self.height) / 2;
+                                width: parent.width - 2 * self.x;
+                                height: Tokens.settings-segment-height;
+                                hint: "Path";
+                                text: root.typed-start != "" ? root.typed-start : root.folder;
+                                init => {
+                                    self.take-focus();
+                                    if root.typed-start == "" {
+                                        self.choose-all();
+                                    } else {
+                                        self.choose-part(1, 1);
+                                    }
+                                }
+                                changed has-keyboard => {
+                                    if !self.has-keyboard {
+                                        root.types-path = false;
+                                    }
+                                }
+                                edited(_) => {
+                                    self.wrong = false;
+                                }
+                                accepted(text) => {
+                                    if root.path-typed(text) {
+                                        root.end-path();
+                                    } else {
+                                        self.wrong = true;
+                                    }
+                                }
+                                key(event) => {
+                                    if event.text == Key.Escape {
+                                        root.end-path();
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                            }
+                            PathBar {
+                                visible: !root.types-path;
+                                x: min(0px, parent.width - self.width);
+                                width: self.preferred-width;
+                                height: 100%;
+                                names: root.path;
+                                picked(i) => {
+                                    root.stepped(i);
+                                }
+                            }
+                        }
+                        if root.makes-folders: Joined {
+                            items: [{ icon: "folder-plus", name: "New folder" }];
+                            clicked(_) => {
+                                root.act("new-folder");
+                            }
+                        }
+                        Joined {
+                            stay: true;
+                            items: [
+                                { icon: "grid", name: "Icons", on: root.view == 0 },
+                                { icon: "list", name: "List", on: root.view == 1 },
+                            ];
+                            clicked(i) => {
+                                root.viewed(i);
+                            }
+                        }
+                    }
+                    Line {
+                        inset: 0px;
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        if root.view == 0: Files {
+                            private property <int> enters: root.enters;
+                            changed enters => {
+                                self.enter();
+                            }
+                            private property <int> holds: root.holds;
+                            changed holds => {
+                                self.focus();
+                            }
+                            files: root.files;
+                            chosen: root.chosen;
+                            start: root.start;
+                            current <=> root.current;
+                            clicked(i, more, range) => {
+                                root.clicked(i, more, range);
+                            }
+                            opened(i) => {
+                                root.opened(i);
+                            }
+                            boxed(from-x, to-x, from-y, to-y, more) => {
+                                root.boxed(self.across, from-x, to-x, from-y, to-y, more);
+                            }
+                            nothing => {
+                                root.nothing();
+                            }
+                            everything => {
+                                root.everything();
+                            }
+                            picture: root.picture;
+                            compact: root.compact;
+                        }
+                        if root.view == 1: FileList {
+                            private property <int> enters: root.enters;
+                            changed enters => {
+                                self.enter();
+                            }
+                            private property <int> holds: root.holds;
+                            changed holds => {
+                                self.focus();
+                            }
+                            private property <FileColumn> date: { name: "Changed", width: Tokens.file-date-width };
+                            private property <FileColumn> size: { name: "Size", width: Tokens.file-size-width, end: true };
+                            columns: [self.date, self.size];
+                            files: root.files;
+                            chosen: root.chosen;
+                            start: root.start;
+                            current <=> root.current;
+                            sort-by <=> root.sort-by;
+                            down <=> root.down;
+                            sorted(column, down) => {
+                                root.sorted(column, down);
+                            }
+                            clicked(i, more, range) => {
+                                root.clicked(i, more, range);
+                            }
+                            opened(i) => {
+                                root.opened(i);
+                            }
+                            boxed(_, _, from, to, more) => {
+                                root.boxed(1, 0, 0, from, to, more);
+                            }
+                            nothing => {
+                                root.nothing();
+                            }
+                            everything => {
+                                root.everything();
+                            }
+                            compact: root.compact;
+                        }
+                        if root.state-title != "": State {
+                            width: 100%;
+                            height: 100%;
+                            icon: root.state-icon;
+                            title: root.state-title;
+                        }
+                    }
+                }
+            }
+            Line {
+                inset: 0px;
+            }
+            if root.extras.length > 0: HorizontalLayout {
+                vertical-stretch: 0;
+                padding-top: Tokens.space-medium;
+                padding-left: Tokens.space-large;
+                padding-right: Tokens.space-medium;
+                spacing: Tokens.space-large;
+                alignment: LayoutAlignment.start;
+                for extra[i] in root.extras: HorizontalLayout {
+                    height: Tokens.button-height;
+                    spacing: Tokens.space-small;
+                    if extra.choices.length > 0: Words {
+                        text: extra.name;
+                        quiet: true;
+                    }
+                    if extra.choices.length > 0: Rectangle {
+                        width: list.width;
+                        list := Dropdown {
+                            y: (parent.height - self.height) / 2;
+                            name: extra.name;
+                            choices: extra.choices;
+                            current: extra.current;
+                            picked(choice) => {
+                                root.extra-picked(i, choice);
+                            }
+                        }
+                    }
+                    if extra.choices.length == 0: Rectangle {
+                        width: tick.width;
+                        tick := Check {
+                            y: (parent.height - self.height) / 2;
+                            text: extra.name;
+                            on: extra.on;
+                            toggled(on) => {
+                                root.extra-turned(i, on);
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                vertical-stretch: 0;
+                padding: Tokens.space-medium;
+                padding-left: root.names ? Tokens.space-medium : Tokens.space-large;
+                spacing: Tokens.space-snug;
+                if root.names: Field {
+                    private property <int> chooses: root.chooses;
+                    horizontal-stretch: 1;
+                    hint: "Name";
+                    text <=> root.file-name;
+                    wrong: root.wrong-name;
+                    changed chooses => {
+                        self.take-focus();
+                        self.choose-part(0, root.until);
+                    }
+                    init => {
+                        if root.chooses > 0 {
+                            self.take-focus();
+                            self.choose-part(0, root.until);
+                        }
+                    }
+                    edited(text) => {
+                        root.named(text);
+                    }
+                    accepted(_) => {
+                        if root.ready {
+                            root.accepted();
+                        }
+                    }
+                }
+                if root.note != "": Small {
+                    text: root.note;
+                    vertical-alignment: center;
+                    horizontal-stretch: root.names ? 0 : 1;
+                }
+                if !root.names && root.note == "": Rectangle {
+                    horizontal-stretch: 1;
+                }
+                if root.kinds.length > 0: Rectangle {
+                    width: kind-list.width;
+                    height: Tokens.button-height;
+                    horizontal-stretch: 0;
+                    kind-list := Dropdown {
+                        y: (parent.height - self.height) / 2;
+                        name: "Kind";
+                        choices: root.kinds;
+                        current <=> root.kind;
+                        picked(i) => {
+                            root.kind-picked(i);
+                        }
+                    }
+                }
+                Rectangle {
+                    width: Tokens.space-small;
+                }
+                Button {
+                    text: "Cancel";
+                    clicked => {
+                        root.cancelled();
+                    }
+                }
+                Button {
+                    text: root.yes;
+                    main: true;
+                    enabled: root.ready;
+                    clicked => {
+                        root.accepted();
+                    }
+                }
+            }
+        }
+    }
+}

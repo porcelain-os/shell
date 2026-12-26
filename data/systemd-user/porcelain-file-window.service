@@ -1,0 +1,11 @@
+[Unit]
+Description=Opens the window for programs that open or save files
+PartOf=graphical-session.target
+After=graphical-session.target
+
+# Started by the bus for the first question. It ends by itself some time after the last one, and
+# gives up its name before that, which with Type=dbus would already count as its end.
+[Service]
+Type=exec
+ExecStart=/usr/bin/porcelain-files --portal
+Slice=session.slice

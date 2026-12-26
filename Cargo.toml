@@ -50,6 +50,7 @@ pangocairo = "0.22"
 resvg = { version = "0.45", default-features = false }
 # The Text Editor's text: a change costs the same anywhere in it. Only \n ends a line.
 ropey = { version = "1.6", default-features = false, features = ["simd"] }
+raw-window-handle = "0.6"
 rustix = { version = "1", features = ["time", "fs", "event", "param", "process", "termios", "net", "thread", "mount"] }
 # Files reads pictures with it, and when they were taken.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }

@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.porcelain
+Exec=/usr/bin/porcelain-files --portal
+SystemdService=porcelain-file-window.service

@@ -3740,11 +3740,14 @@ dependencies = [
  "porcelain-text",
  "porcelain-theme",
  "porcelain-ui",
+ "raw-window-handle",
  "rustix 1.1.6",
  "serde",
  "serde_json",
  "slint",
  "tiny-skia 0.12.0",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]
@@ -4548,6 +4551,7 @@ dependencies = [
  "i-slint-renderer-software",
  "once_cell",
  "pin-weak",
+ "raw-window-handle",
  "slint-macros",
  "vtable",
 ]
