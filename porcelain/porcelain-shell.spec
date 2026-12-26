@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.17.0
+Version:        0.18.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -209,6 +209,10 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Sat Dec 26 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.18.0-1
+- Files are opened and saved in our own window, for every program that asks the system
+- Settings shows the credits from the file that the system comes with
+
 * Sat Dec 26 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.17.0-1
 - Text Editor, our own: only the text, and a window for each file. Find and
   replace, old encodings, very large files. What isn't saved is there again
