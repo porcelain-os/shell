@@ -505,3 +505,67 @@ pub fn results(question: &Question, answer: Answer) -> PropMap {
     }
     results
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(method: &str, options: Vec<(&str, Box<dyn RefArg>)>) -> Question {
+        let options = options.into_iter();
+        let options = options.map(|(name, value)| (name.to_owned(), Variant(value)));
+        let nothing = String::new;
+        question(method, nothing(), nothing(), nothing(), &options.collect())
+    }
+
+    fn bytes(path: &str) -> Box<dyn RefArg> {
+        Box::new([path.as_bytes(), b"\0"].concat())
+    }
+
+    #[test]
+    fn a_file_that_is_saved_again_keeps_its_place_and_name() {
+        let question = asked(
+            "SaveFile",
+            vec![
+                ("current_file", bytes("/home/anna/Letters/Bob.txt")),
+                ("current_folder", bytes("/tmp")),
+                ("current_name", Box::new("Other.txt".to_owned())),
+            ],
+        );
+        let name = "Bob.txt".to_owned();
+        assert_eq!(question.what, What::Save { name });
+        assert_eq!(question.folder, Some(Raw("/home/anna/Letters".into())));
+    }
+
+    #[test]
+    fn a_type_can_come_without_a_choice_of_types() {
+        let rules = vec![(0u32, "*.png".to_owned()), (7, "what".to_owned())];
+        let only: Box<dyn RefArg> = Box::new(("Pictures".to_owned(), rules));
+        let question = asked("OpenFile", vec![("current_filter", only)]);
+        let rules = vec![Rule::Name("*.png".into())];
+        let name = "Pictures".to_owned();
+        assert_eq!(question.types, [Type { name, rules }]);
+        assert_eq!(question.what, What::Files { several: false });
+    }
+
+    #[test]
+    fn what_makes_no_sense_is_left_out() {
+        let question = asked(
+            "OpenFile",
+            vec![
+                ("current_folder", bytes("not/from/the/root")),
+                ("filters", Box::new("none".to_owned())),
+                ("choices", Box::new(3u32)),
+                ("multiple", Box::new("yes".to_owned())),
+            ],
+        );
+        assert_eq!(question.folder, None);
+        assert!(question.types.is_empty() && question.extras.is_empty());
+        assert_eq!(question.what, What::Files { several: false });
+    }
+
+    #[test]
+    fn lines_under_letters_are_gone() {
+        assert_eq!(plain("_Open"), "Open");
+        assert_eq!(plain("Save my__file"), "Save my_file");
+    }
+}
