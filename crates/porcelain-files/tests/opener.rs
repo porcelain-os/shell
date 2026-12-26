@@ -4,8 +4,11 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::{Desk, Screen};
+use porcelain_files::film::fetch::{Shop, Step};
 use slint::Model as _;
 use slint::platform::Key;
 
@@ -107,4 +110,61 @@ fn what_should_open_it() {
     screen.until("it is opened", |_| {
         noted(&desk, first).as_deref() == Some("another film")
     });
+
+    // The Viewer opens it from now on, but its decoder isn't there: it is asked for, and the video
+    // opens once it is.
+    fs::write(desk.home.join(".config/mimeapps.list"), "").unwrap();
+    app(&desk, "porcelain-viewer", "Viewer", "MimeType=video/mp4;");
+    desk.file(
+        ".local/share/applications/mimeinfo.cache",
+        "[MIME Cache]\nvideo/mp4=porcelain-viewer.desktop;\n",
+    );
+    for id in ["film", "movie"] {
+        fs::remove_file(
+            desk.home
+                .join(format!(".local/share/applications/{id}.desktop")),
+        )
+        .unwrap();
+    }
+    screen.files.app.decoder_from(Arc::new(Quick::default()));
+    open(&mut screen, "ferry.mp4");
+    screen.until("it asks for the decoder", |screen| {
+        screen.ui().get_getter_text() == "15 MB"
+    });
+    screen.wait(250);
+    if let Some(folder) = std::env::var_os("VIEWER_PICTURES") {
+        screen.save(&Path::new(&folder).join("decoder.png"));
+    }
+    assert_eq!(noted(&desk, "porcelain-viewer"), None);
+    screen.key(Key::Return);
+    screen.until("it is opened", |_| {
+        noted(&desk, "porcelain-viewer").as_deref() == Some("a film")
+    });
+    // The keyboard is back with the files.
+    screen.wait(250);
+    open(&mut screen, "train.mp4");
+    screen.until("it is opened at once", |_| {
+        noted(&desk, "porcelain-viewer").as_deref() == Some("another film")
+    });
+}
+
+/// Has the decoder right after it was asked for.
+#[derive(Default)]
+struct Quick(AtomicBool);
+
+impl Shop for Quick {
+    fn has_it(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+    fn size(&self) -> u64 {
+        15_000_000
+    }
+    fn fetch(&self, _: &AtomicBool, say: &mut dyn FnMut(Step)) {
+        say(Step::At(0.5));
+        self.0.store(true, Ordering::Relaxed);
+        say(Step::Done);
+    }
+    fn start(&self) -> Arc<dyn porcelain_video::Start> {
+        unreachable!()
+    }
 }

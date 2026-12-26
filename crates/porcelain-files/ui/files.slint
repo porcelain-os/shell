@@ -6,6 +6,7 @@ import {
 } from "@porcelain";
 
 import { Opener, Opening } from "opener.slint";
+import { Getter, GetterStep } from "getter.slint";
 
 // Something that is being copied, moved or deleted.
 export struct Work {
@@ -131,6 +132,12 @@ export component FilesWindow inherits PorcelainWindow {
     // Which app should open a file.
     in property <Opening> opening;
     callback opener-answered(app: int, always: bool);
+    // A video needs a decoder, which is downloaded once.
+    in property <GetterStep> getter-step;
+    in property <string> getter-text;
+    in property <float> getter-part;
+    callback getter-go;
+    callback getter-cancelled;
 
     public function show-menu(items: [MenuItem], x: length, y: length) -> int {
         return Menus.show(items, x, y, y, false);
@@ -153,6 +160,12 @@ export component FilesWindow inherits PorcelainWindow {
     }
     public function ask-opener() {
         opener.ask();
+    }
+    public function show-getter() {
+        getter.show();
+    }
+    public function hide-getter() {
+        getter.hide();
     }
     public function ask-sudo() {
         options.close();
@@ -741,6 +754,17 @@ export component FilesWindow inherits PorcelainWindow {
         opening: root.opening;
         answered(app, always) => {
             root.opener-answered(app, always);
+        }
+    }
+    getter := Getter {
+        step: root.getter-step;
+        text: root.getter-text;
+        part: root.getter-part;
+        go => {
+            root.getter-go();
+        }
+        cancelled => {
+            root.getter-cancelled();
         }
     }
     sudo-question := Dialog {

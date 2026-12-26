@@ -72,6 +72,10 @@ pub enum Told {
     Leftovers(Vec<PathBuf>),
     /// No app is set for it: these say that they open it.
     Unopened(PathBuf, Openers),
+    /// A video, and there is no decoder for it.
+    Needs(PathBuf),
+    /// How it goes with the decoder.
+    Getter(u64, crate::film::fetch::Step),
     /// All sticks that are in now.
     Sticks(Vec<Volume>),
     /// One that was asked for is open, or not.

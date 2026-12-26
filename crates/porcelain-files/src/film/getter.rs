@@ -20,7 +20,7 @@ pub trait Asks: Clone + Send + 'static {
 
 pub struct Getter<A: Asks> {
     pub shop: Arc<dyn Shop>,
-    asks: A,
+    pub asks: A,
     run: Cell<u64>,
     stop: RefCell<Arc<AtomicBool>>,
     then: RefCell<Option<Box<dyn FnOnce()>>>,

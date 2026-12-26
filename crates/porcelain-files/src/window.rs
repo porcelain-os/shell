@@ -31,6 +31,9 @@ use slint::{
     CloseRequestResponse, ComponentHandle, Model as _, ModelRc, SharedString, Timer, VecModel, Weak,
 };
 
+use crate::film::fetch::{self, Flathub, Shop};
+use crate::film::getter::{Asks, Getter};
+use crate::film::{self, is_film};
 use crate::looks::{Finder, Looks};
 use crate::model::Rows;
 use crate::openers::{self, Openers};
@@ -262,6 +265,33 @@ struct State {
     asks_password: Option<Control>,
 }
 
+/// The window that asks for the decoder.
+#[derive(Clone)]
+struct Asking {
+    window: Weak<ui::FilesWindow>,
+    tell: Sender<Told>,
+}
+
+impl Asks for Asking {
+    fn show(&self, step: ui::GetterStep, text: String, part: f32) {
+        if let Some(window) = self.window.upgrade() {
+            window.set_getter_step(step);
+            window.set_getter_text(text.into());
+            window.set_getter_part(part);
+            window.invoke_show_getter();
+        }
+    }
+    fn hide(&self) {
+        if let Some(window) = self.window.upgrade() {
+            window.invoke_hide_getter();
+        }
+    }
+    fn tell(&self, run: u64, step: fetch::Step) {
+        let _ = self.tell.send(Told::Getter(run, step));
+        teller(self.window.clone())();
+    }
+}
+
 pub struct App {
     window: Weak<ui::FilesWindow>,
     /// For what goes on after a callback, like a question.
@@ -274,6 +304,8 @@ pub struct App {
     /// One undoes after the other.
     undoing: Arc<Mutex<()>>,
     deleting: Deleting,
+    /// The decoder for videos.
+    getter: RefCell<Rc<Getter<Asking>>>,
     tell: Sender<Told>,
     told: Receiver<Told>,
     typing: Timer,
@@ -400,6 +432,13 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
         history: Arc::default(),
         undoing: Arc::default(),
         deleting: Deleting::default(),
+        getter: RefCell::new(Getter::new(
+            Arc::new(Flathub),
+            Asking {
+                window: window.as_weak(),
+                tell: tell.clone(),
+            },
+        )),
         tell,
         told,
         typing: Timer::default(),
@@ -604,6 +643,11 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
         app.sudo_changed();
     });
+    on!(on_getter_go, |app| {
+        let getter = app.getter.borrow().clone();
+        getter.go();
+    });
+    on!(on_getter_cancelled, |app| app.getter.borrow().cancel());
     on!(on_opener_answered, |app, which, always| app
         .opener_answered(which, always));
     on!(on_path_typed, |app, text| app.go_to(&text));
@@ -1763,6 +1807,7 @@ impl App {
 
     fn start_file(&self, path: PathBuf) {
         let (say, tell) = (self.tell.clone(), self.teller());
+        let shop = self.getter.borrow().shop.clone();
         thread::spawn(move || {
             let mut open = Command::new("gio");
             open.arg("open").arg(&path).stdin(Stdio::null());
@@ -1771,12 +1816,34 @@ impl App {
                 opened.is_ok_and(|status| status.success())
             };
             let found = openers::find(&path);
+            if film::opens(&found) && is_film(&path) && !shop.has_it() {
+                let _ = say.send(Told::Needs(path));
+                tell();
+                return;
+            }
             // With several and none of them set, the system would take any.
             if (found.apps.len() > 1 && !openers::is_set(&found.kind)) || !open() {
                 let _ = say.send(Told::Unopened(path, found));
                 tell();
             }
         });
+    }
+
+    /// A video, and no decoder yet: it opens as soon as that is here.
+    fn get_decoder(&self, path: PathBuf) {
+        let me = self.me.clone();
+        let getter = self.getter.borrow().clone();
+        getter.ask(move || {
+            if let Some(app) = me.upgrade() {
+                app.start_file(path);
+            }
+        });
+    }
+
+    /// Where the decoder comes from. In tests, from somewhere else.
+    pub fn decoder_from(&self, shop: Arc<dyn Shop>) {
+        let asking = self.getter.borrow().asks.clone();
+        *self.getter.borrow_mut() = Getter::new(shop, asking);
     }
 
     /// `others`: these are all apps there are, not those that say they open it.
@@ -2588,6 +2655,11 @@ impl App {
                 });
             }
             Told::Unopened(path, openers) => self.ask_opener(path, openers, false),
+            Told::Needs(path) => self.get_decoder(path),
+            Told::Getter(run, step) => {
+                let getter = self.getter.borrow().clone();
+                getter.told(run, step);
+            }
             Told::Clash(clash, again, reply) => {
                 if let Some(app) = self.me.upgrade() {
                     app.ask_clash(&clash, again, reply);

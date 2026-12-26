@@ -73,6 +73,12 @@ pub fn is_film(path: &Path) -> bool {
     ENDINGS.contains(&&*ending)
 }
 
+/// Whether the Viewer is what opens it.
+pub fn opens(openers: &Openers) -> bool {
+    let sure = openers.has_default || openers.apps.len() == 1;
+    sure && openers.apps.first().is_some_and(|app| app.id == ENTRY)
+}
+
 enum Told {
     Player(u64, Result<Box<Player>, Fault>),
     Openers(Openers),
