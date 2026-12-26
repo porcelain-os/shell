@@ -403,9 +403,10 @@ jobs:
           sudo podman build -t porcelain -f - rpm <<'EOF'
           FROM ghcr.io/porcelain-os/porcelain-os:latest
           COPY . /rpm/
-          # Its number is lower than that of the one in there, and nobody has signed it yet.
-          RUN dnf5 -y install --setopt=install_weak_deps=False sway wtype wlrctl grim dbus-daemon python3-gobject-base && \
-            rpm -U --nosignature --force --oldpackage $(find /rpm -name "*.rpm") && useradd -M -d /tmp -u 1000 anna
+          # Its number is lower than that of the one in there, and it may need more than that one did.
+          RUN dnf5 -y install --setopt=install_weak_deps=False --disablerepo=fedora-cisco-openh264 \
+              sway wtype wlrctl grim dbus-daemon python3-gobject-base $(find /rpm -name "*.rpm") && \
+            useradd -M -d /tmp -u 1000 anna && porcelain-files --version
           EOF
 
       - name: Open and save files

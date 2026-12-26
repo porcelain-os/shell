@@ -177,10 +177,10 @@ pub struct Look {
 }
 
 /// White on paper, and the brightest that is told apart, both in candela for a square meter.
-const PAPER: f32 = 203.;
-const BRIGHTEST: f32 = 1000.;
+const PAPER: f32 = 203.; // not a design value
+const BRIGHTEST: f32 = 1000.; // not a design value
 /// From here on, what is brighter is squeezed together so that it still fits on the screen.
-const KNEE: f32 = 0.6;
+const KNEE: f32 = 0.6; // not a design value
 
 impl Look {
     /// From brightness and the two colors, each from 0 to 1, to red, green and blue: three rows of

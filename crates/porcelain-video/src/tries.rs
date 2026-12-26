@@ -46,7 +46,8 @@ fn play(start: &dyn Start, video: &Path) -> anyhow::Result<()> {
     let opened = Room::open(start, &File::open(video)?);
     let (room, facts) = opened.map_err(|fault| anyhow::anyhow!("it doesn't open: {fault:?}"))?;
     let first = begin.elapsed();
-    room.line.set_read_timeout(Some(Duration::from_secs(60)))?;
+    let patience = Duration::from_secs(60); // not a design value
+    room.line.set_read_timeout(Some(patience))?;
     room.ask(Ask::From { start: 1, at: 0. })?;
     let (mut pictures, mut sound, mut peak) = (0u32, 0usize, 0f32);
     let end = loop {

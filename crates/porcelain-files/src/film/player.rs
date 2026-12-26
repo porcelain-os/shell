@@ -494,7 +494,8 @@ fn show(deck: &Arc<Deck>) {
             }
             Some(at) if at - now <= EARLY => {
                 // The end, while a picture is still missing for it.
-                let woken = deck.changed.wait_timeout(reel, Duration::from_millis(1));
+                let moment = Duration::from_millis(1); // not a design value
+                let woken = deck.changed.wait_timeout(reel, moment);
                 woken.unwrap_or_else(PoisonError::into_inner).0
             }
             _ => deck
