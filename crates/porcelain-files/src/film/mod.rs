@@ -98,6 +98,8 @@ struct State {
     /// It has to be drawn, because it is a new one or has another size.
     due: bool,
     glass: Option<Instant>,
+    /// Its first picture was on the screen. It plays from then on, not before anybody sees it.
+    seen: bool,
     /// It played before somebody took the line's thumb.
     held: Option<bool>,
     quiet: bool,
@@ -352,6 +354,7 @@ fn connect(window: &ui::FilmWindow, app: &Rc<App>) {
                 app.state.borrow_mut().due = true;
             }
             RenderingState::BeforeRendering => app.draw_by_chip(),
+            RenderingState::AfterRendering => app.seen(),
             _ => {}
         }
     });
@@ -419,6 +422,7 @@ impl App {
                 self.shape(&player.facts);
                 {
                     let mut state = self.state.borrow_mut();
+                    state.seen = false;
                     player.quiet(state.quiet);
                     state.facts = Some(player.facts);
                     state.player = Some(player);
@@ -479,8 +483,9 @@ impl App {
     /// Takes the picture that is due, and shows how far it is.
     fn look(&self) {
         let window = self.window();
-        let mut state = self.state.borrow_mut();
-        let state = &mut *state;
+        let mut first = false;
+        let mut guard = self.state.borrow_mut();
+        let state = &mut *guard;
         let Some(player) = &state.player else { return };
         let now = player.now();
         if let Some(frame) = player.picture() {
@@ -488,7 +493,8 @@ impl App {
             state.frame = Some(frame);
             state.due = true;
         }
-        let plays = state.held.unwrap_or(now.playing);
+        // The button doesn't change just because the first picture isn't there yet.
+        let plays = state.held.unwrap_or(now.playing) || (!state.seen && now.fault.is_none());
         window.set_playing(plays);
         if window.get_pill_shown() && !window.get_held() && player.going().is_none() {
             window.set_at(now.at as f32);
@@ -505,7 +511,6 @@ impl App {
         if due && has && !window.get_has_picture() {
             window.set_has_picture(true);
         }
-        let _ = state;
         if changed {
             let me = self.me.clone();
             Timer::single_shot(Duration::ZERO, move || {
@@ -523,6 +528,31 @@ impl App {
             }
             self.glass(&window, state, false);
         }
+        if matches!(&*self.way.borrow(), Way::Hand) {
+            first = !state.seen && has;
+        }
+        drop(guard);
+        if first {
+            // Nobody says when it was drawn.
+            self.seen();
+        }
+    }
+
+    /// The window was drawn.
+    fn seen(&self) {
+        let Ok(mut state) = self.state.try_borrow_mut() else {
+            return;
+        };
+        if state.seen || state.due || state.frame.is_none() {
+            return;
+        }
+        state.seen = true;
+        let me = self.me.clone();
+        Timer::single_shot(Duration::ZERO, move || {
+            if let Some(app) = me.upgrade() {
+                app.play(Some(true));
+            }
+        });
     }
 
     /// Where the picture is: as large as fits, in the middle, on whole pixels.

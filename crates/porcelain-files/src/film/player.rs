@@ -202,7 +202,7 @@ impl Drop for Player {
 }
 
 impl Player {
-    /// Opens it, which takes a moment, and begins. `news` is called when there is something new for
+    /// Opens it, which takes a moment, and shows its first picture, standing still. `news` is called when there is something new for
     /// the window. This is for a thread of its own, which stays until the player is gone: the
     /// decoder's room ends with the thread that opened it.
     pub fn run(
@@ -235,7 +235,7 @@ impl Player {
             room,
             reel: Mutex::new(Reel {
                 start: 1,
-                playing: true,
+                playing: false,
                 quiet: false,
                 ring: Ring::default(),
                 closed: false,
