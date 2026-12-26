@@ -1,6 +1,7 @@
 //! Files, Porcelain's file browser: the window around `porcelain-files-engine`.
 
 pub mod disks;
+pub mod film;
 mod looks;
 mod model;
 mod openers;

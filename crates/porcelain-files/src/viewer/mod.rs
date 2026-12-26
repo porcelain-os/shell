@@ -25,10 +25,10 @@ use slint::{
 };
 
 use crate::openers::{self, Openers};
-use crate::paper;
 use crate::properties::Of;
 use crate::sticks::{self, Keeper};
 use crate::ui;
+use crate::{film, paper};
 pub use copied::serve as hand_over;
 use levels::Levels;
 pub use loader::{Frame, Frames, Pixels, Source, Trouble};
@@ -201,23 +201,23 @@ pub struct Viewer {
 pub fn run(files: Vec<PathBuf>) -> anyhow::Result<()> {
     let files: Vec<_> = files.iter().map(|path| whole(path)).collect();
     anyhow::ensure!(!files.is_empty(), "which file?");
-    // Each document has its own window, and so do the pictures.
-    let (papers, files): (Vec<_>, Vec<_>) =
-        files.into_iter().partition(|path| paper::is_paper(path));
-    let mut papers = papers.into_iter();
-    let mine = if files.is_empty() {
-        papers.next()
-    } else {
-        None
-    };
-    for other in papers {
+    // Each document and each video has its own window, and so do the pictures.
+    let (alone, files): (Vec<_>, Vec<_>) = files
+        .into_iter()
+        .partition(|path| film::is_film(path) || paper::is_paper(path));
+    let mut alone = alone.into_iter();
+    let mine = if files.is_empty() { alone.next() } else { None };
+    for other in alone {
         let program = std::env::current_exe()?;
         if let Err(err) = Command::new(program).arg("--view").arg(&other).spawn() {
             log::warn!("can't open {}: {err}", other.display());
         }
     }
     if let Some(mine) = mine {
-        return paper::run(mine);
+        return match film::is_film(&mine) {
+            true => film::run(mine),
+            false => paper::run(mine),
+        };
     }
     let viewer = open(files, Arc::new(loader::Glycin), Arc::new(sticks::System))?;
     slint::set_xdg_app_id(APP_ID)?;

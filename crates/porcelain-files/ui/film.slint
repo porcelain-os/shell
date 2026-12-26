@@ -1,0 +1,245 @@
+// The Viewer for videos: the picture, and the buttons on glass over it.
+import {
+    PorcelainWindow, Art, Theme, Tokens, Middle, UprightLine, Words, Slider, Menus, MenuItem, Answer, State, Loader, Toasts, Touch,
+} from "@porcelain";
+import { Pill, PillButton } from "pill.slint";
+import { Getter, GetterStep } from "getter.slint";
+
+export component FilmWindow inherits PorcelainWindow {
+    in property <string> name: "Viewer";
+    // As large as it is shown, and where.
+    in property <image> picture;
+    in property <length> picture-x;
+    in property <length> picture-y;
+    in property <length> picture-width;
+    in property <length> picture-height;
+    in property <bool> has-picture;
+    in property <bool> playing;
+    in property <bool> has-sound;
+    in property <bool> quiet;
+    // In seconds. Some files don't say how long they are, and can't be gone through then.
+    in property <float> at;
+    in property <float> long;
+    in property <image> look;
+    in property <bool> whole;
+    in property <bool> opening;
+    in property <string> state-title;
+    in property <GetterStep> getter-step;
+    in property <string> getter-text;
+    in property <float> getter-part;
+
+    out property <length> pill-x: pill.x;
+    out property <length> pill-y: pill.y;
+    out property <length> pill-width: pill.width;
+    out property <length> pill-height: pill.height;
+    out property <bool> pill-shown: root.has-picture && (root.wanted || !root.playing || pill.hovered || root.held || root.by-keys || Menus.open);
+    out property <bool> held: line.held;
+
+    callback resized;
+    callback key(text: string, control: bool, shift: bool, alt: bool) -> bool;
+    callback act(what: string);
+    callback went(at: float);
+    callback holds(on: bool);
+    callback menu-asked(x: length, y: length);
+    callback menu-picked(ticket: int, index: int, inside: int);
+    callback getter-go;
+    callback getter-cancelled;
+    // Called from other threads.
+    callback news;
+    callback settings-changed;
+
+    public function take-focus() {
+        keys.focus();
+    }
+    public function show-menu(items: [MenuItem], x: length, y: length) -> int {
+        return Menus.show(items, x, y, y, false);
+    }
+    public function show-getter() {
+        getter.show();
+    }
+    public function hide-getter() {
+        getter.hide();
+    }
+    // After a key, as after moving the mouse.
+    public function show-pill() {
+        root.wanted = true;
+        rest.restart();
+    }
+
+    title: root.name;
+    preferred-width: 1000px; // not a design value
+    preferred-height: 563px; // not a design value
+    min-width: Tokens.dialog-width + Tokens.space-huge;
+    min-height: Tokens.dialog-width / 2;
+    forward-focus: keys;
+
+    private property <Answer> said: Menus.answer;
+    changed said => {
+        root.menu-picked(root.said.ticket, root.said.index, root.said.inside);
+    }
+    private property <length> above: root.height - pill.y - Tokens.notice-toast-bottom + Tokens.space-medium;
+    changed above => {
+        Toasts.lift = root.above;
+    }
+    init => {
+        Toasts.lift = root.above;
+    }
+    private property <bool> wanted: true;
+    private property <bool> by-keys: Theme.keyboard && !keys.has-focus && !getter.up;
+    private property <length> mouse-x;
+    private property <length> mouse-y;
+    changed width => {
+        root.resized();
+    }
+    changed height => {
+        root.resized();
+    }
+    changed held => {
+        root.holds(root.held);
+        // The arrow keys go on as before.
+        if !root.held {
+            keys.focus();
+        }
+        rest.restart();
+    }
+    changed pill-shown => {
+        root.resized();
+    }
+
+    rest := Timer {
+        interval: 2s; // not a design value
+        running: root.wanted;
+        triggered => {
+            root.wanted = false;
+        }
+    }
+
+    // The glass: niri blurs what's behind it. A film looks best on black.
+    Rectangle {
+        background: root.whole ? black : Theme.glass; // not a design value
+    }
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            return root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject;
+        }
+        if root.has-picture: Image {
+            x: root.picture-x;
+            y: root.picture-y;
+            width: root.picture-width;
+            height: root.picture-height;
+            source: root.picture;
+            image-fit: fill;
+            accessible-role: AccessibleRole.image;
+            accessible-label: root.name;
+        }
+        area := Touch {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: root.has-picture && !root.pill-shown ? MouseCursor.none : MouseCursor.default;
+            pointer-event(event) => {
+                self.noticed(event);
+                if self.mouse-x != root.mouse-x || self.mouse-y != root.mouse-y {
+                    root.mouse-x = self.mouse-x;
+                    root.mouse-y = self.mouse-y;
+                    root.show-pill();
+                }
+                if event.kind == PointerEventKind.down {
+                    keys.focus();
+                    if event.button == PointerEventButton.right {
+                        root.menu-asked(self.mouse-x, self.mouse-y);
+                    }
+                }
+            }
+            clicked => {
+                root.act("play");
+            }
+            // The two clicks before it cancelled each other out.
+            double-clicked => {
+                root.act("full-screen");
+            }
+        }
+        if root.opening: Middle {
+            width: 100%;
+            height: 100%;
+            HorizontalLayout {
+                alignment: center;
+                Loader { }
+            }
+        }
+        if root.state-title != "": State {
+            width: 100%;
+            height: 100%;
+            icon: "film";
+            title: root.state-title;
+        }
+        pill := Pill {
+            x: round((root.width - self.width) / 2 / 1px) * 1px;
+            y: root.height - self.height - (root.whole ? Tokens.space-huge : Tokens.space-large);
+            width: max(self.least, min(560px, root.width - 2 * Tokens.space-large)); // not a design value
+            visible: root.has-picture;
+            opacity: root.pill-shown ? 1 : 0;
+            animate opacity {
+                duration: root.pill-shown ? Theme.open : Tokens.motion-hover-out;
+            }
+            look: root.look;
+            PillButton {
+                icon: root.playing ? "pause" : "play";
+                name: root.playing ? "Pause" : "Play";
+                clicked => {
+                    root.act("play");
+                }
+            }
+            Words {
+                width: max(36px, self.preferred-width); // not a design value
+                text: Art.clock(root.at);
+                horizontal-alignment: right;
+            }
+            Middle {
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    padding-left: Tokens.space-small;
+                    padding-right: Tokens.space-small;
+                    line := Slider {
+                        name: "Position";
+                        enabled: root.long > 0;
+                        value: root.long > 0 ? clamp(root.at / root.long, 0, 1) : 0;
+                        changed-to(value) => {
+                            root.went(value * root.long);
+                        }
+                    }
+                }
+            }
+            if root.long > 0: Words {
+                width: max(36px, self.preferred-width); // not a design value
+                text: Art.clock(root.long);
+            }
+            UprightLine { }
+            if root.has-sound: PillButton {
+                icon: root.quiet ? "volume-x" : "volume-2";
+                name: root.quiet ? "Sound on" : "Sound off";
+                clicked => {
+                    root.act("quiet");
+                }
+            }
+            PillButton {
+                icon: root.whole ? "x" : "maximize-2";
+                name: root.whole ? "Leave full screen" : "Full screen";
+                clicked => {
+                    root.act("full-screen");
+                }
+            }
+        }
+    }
+    getter := Getter {
+        step: root.getter-step;
+        text: root.getter-text;
+        part: root.getter-part;
+        go => {
+            root.getter-go();
+        }
+        cancelled => {
+            root.getter-cancelled();
+        }
+    }
+}

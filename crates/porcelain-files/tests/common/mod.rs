@@ -11,6 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use porcelain_files::disks::DisksApp;
+use porcelain_files::film::Film;
 use porcelain_files::paper::Paper;
 use porcelain_files::properties::Properties;
 use porcelain_files::text::TextApp;
@@ -287,6 +288,26 @@ impl Open for TextApp {
     }
 }
 
+impl Open for Film {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let window = &self.window;
+        format!(
+            "“{}” {} of {} s, plays {}, picture {}, “{}” getter “{}”",
+            window.get_name(),
+            window.get_at(),
+            window.get_long(),
+            window.get_playing(),
+            window.get_has_picture(),
+            window.get_state_title(),
+            window.get_getter_text(),
+        )
+    }
+}
+
 impl Open for Paper {
     fn show(&self) {
         self.window.show().unwrap();
@@ -352,9 +373,9 @@ impl<W: Open> Screen<W> {
 
     /// One go of an event loop, which doesn't wait for anything.
     pub fn turn_once(&mut self) -> bool {
-        loop {
-            let task = self.tasks.lock().unwrap().pop_front();
-            let Some(task) = task else { break };
+        // Not what comes meanwhile: a video never stops to bring news.
+        let tasks = std::mem::take(&mut *self.tasks.lock().unwrap());
+        for task in tasks {
             task();
         }
         slint::platform::update_timers_and_animations();
