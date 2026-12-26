@@ -140,9 +140,9 @@ export component FilesPage inherits Page {
                 colspan: 3;
                 look: Look.flush;
                 asked := FileList {
-                    height: 132px;
+                    height: 144px;
                     columns: [{ name: "Size", width: Tokens.file-size-width, end: true }, { name: "Kind", width: Tokens.file-kind-width }];
-                    files: [{ name: "Holiday", folder: true, facts: ["12", "Folder"] }, { name: "Harbour.jpg", icon: "image", facts: ["3 MB", "JPEG picture"], chosen: true }, { name: "Letter.txt", icon: "file-text", facts: ["2 KB", "Text"], off: true }];
+                    files: [{ name: "Holiday", folder: true, facts: ["12 items", "Folder"] }, { name: "Harbour.jpg", icon: "image", facts: ["3 MB", "JPEG picture"], chosen: true }, { name: "Letter.txt", icon: "file-text", facts: ["2 KB", "Text"], off: true }];
                     chosen: 1;
                 }
             }
