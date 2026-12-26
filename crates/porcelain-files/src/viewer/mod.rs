@@ -7,8 +7,8 @@ use std::fs;
 use std::os::fd::AsFd as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -225,14 +225,20 @@ pub fn open(
     let (tell, told) = channel();
     // Before the window, which takes a moment, too.
     let first = files.first().cloned();
+    let ready = Arc::new(OnceLock::<Weak<ui::ViewerWindow>>::new());
     if let Some(first) = first.clone() {
-        let (source, tell) = (source.clone(), tell.clone());
+        let (source, tell, ready) = (source.clone(), tell.clone(), ready.clone());
         thread::spawn(move || {
             let (stamp, what) = read(&*source, &first, None);
             let _ = tell.send(Told::Read(first, stamp, what));
+            // Without a window yet, it finds this by itself.
+            if let Some(window) = ready.get() {
+                let _ = window.upgrade_in_event_loop(|window| window.invoke_news());
+            }
         });
     }
     let window = ui::ViewerWindow::new().context("can't open a window")?;
+    let _ = ready.set(window.as_weak());
     connect_kit(&window);
     show_settings(&window);
     let folder = match &files[..] {
@@ -597,6 +603,10 @@ impl App {
         match trouble {
             None => {
                 // The last one stays for a moment, so that nothing flickers.
+                if self.state.borrow().shown.is_none() {
+                    // What was said is about another one.
+                    window.set_state_title("".into());
+                }
                 let weak = self.me.clone();
                 self.slow.start(TimerMode::SingleShot, SLOW, move || {
                     let Some(app) = weak.upgrade() else { return };

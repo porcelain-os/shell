@@ -30,6 +30,9 @@ struct Film(Vec<(Pixels, Option<Duration>)>, usize);
 impl Source for Plain {
     fn open(&self, path: &Path) -> Result<Box<dyn Frames>, Trouble> {
         let bytes = fs::read(path).map_err(|_| Trouble::Unreadable)?;
+        if path.file_name().is_some_and(|name| name == "slow.png") {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
         let pixels = |picture: image::DynamicImage| {
             let picture = picture.into_rgba8();
             Pixels::clone_from_slice(picture.as_raw(), picture.width(), picture.height())
@@ -150,6 +153,7 @@ fn note(path: &Path) -> Option<u32> {
 #[test]
 fn viewer() {
     let desk = Desk::new();
+    what_takes_a_while(&desk);
     through_a_folder(&desk);
     larger_and_smaller(&desk);
     turns(&desk);
@@ -159,6 +163,18 @@ fn viewer() {
     what_moves(&desk);
     buttons_go(&desk);
     menu(&desk);
+}
+
+/// The window doesn't wait for it, and shows it once it's there.
+fn what_takes_a_while(desk: &Desk) {
+    let slow = picture(desk, "slow/slow.png", (600, 400));
+    let (mut screen, _) = show(desk, &[&slow]);
+    screen.until("it says that it's being read", |screen| {
+        screen.files.window.get_opening()
+    });
+    assert_eq!(zoom(&screen), "");
+    screen.until("it is shown", |screen| zoom(screen) == "100%");
+    assert!(!screen.files.window.get_opening());
 }
 
 fn through_a_folder(desk: &Desk) {
