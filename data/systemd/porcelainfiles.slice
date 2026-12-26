@@ -1,0 +1,5 @@
+[Unit]
+Description=Sudo mode in Files
+
+[Slice]
+MemoryMax=1G

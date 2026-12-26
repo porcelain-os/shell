@@ -2,6 +2,7 @@
 //! into /etc keeps the old one, and then no service may read it. So everything that gets a new place
 //! here also gets the label that is usual there.
 
+use crate::note::note;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::fs;
 use std::os::unix::ffi::OsStrExt as _;
@@ -60,8 +61,9 @@ pub fn load() {
         // 0 is for files.
         let known = open(0, null(), 0);
         if known.is_null() {
-            eprintln!(
-                "<4>the labels can't be read: {}",
+            note!(
+                4,
+                "the labels can't be read: {}",
                 std::io::Error::last_os_error()
             );
             return;

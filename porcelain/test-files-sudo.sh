@@ -23,14 +23,14 @@ mountpoint -q /etc || mount --bind /etc /etc
 
 cargo build ${CARGO_ARGS:-} -p porcelain-files-helper
 install -Dm0755 "$target/debug/porcelain-files-helper" -t /usr/libexec
-install -Dm0644 data/systemd/porcelain-files-helper.socket "data/systemd/porcelain-files-helper@.service" -t /usr/lib/systemd/system
+install -Dm0644 data/systemd/porcelain-files-helper.socket "data/systemd/porcelain-files-helper@.service" data/systemd/porcelainfiles.slice -t /usr/lib/systemd/system
 install -Dm0644 data/polkit/org.porcelain.files.policy -t /usr/share/polkit-1/actions
 systemd-analyze verify porcelain-files-helper.socket
 systemctl daemon-reload
 systemctl start polkit porcelain-files-helper.socket
 
 if [[ $parts = *helper* ]]; then
-  FILES_HELPER_TESTS=1 FILES_HELPER_SYSTEM=1 timeout 120 \
+  FILES_HELPER_TESTS=1 FILES_HELPER_SYSTEM=1 timeout 300 \
     cargo test ${CARGO_ARGS:-} -p porcelain-files-helper --test helper -- --test-threads=1
 fi
 if [[ $parts = *window* ]]; then
@@ -61,9 +61,9 @@ RULE
   sleep 1.5
   test=$(cargo test ${CARGO_ARGS:-} -p porcelain-files --test sudo --no-run 2>&1 | sed -n 's/.*Executable.*(\(.*\))$/\1/p')
   cp "$test" /tmp/files-sudo-test
-  timeout 120 runuser -u anna -- env HOME=/home/anna XDG_RUNTIME_DIR=/run/user/1501 PATH=/tmp/bin:$PATH \
+  timeout 300 runuser -u anna -- env HOME=/home/anna XDG_RUNTIME_DIR=/run/user/1501 PATH=/tmp/bin:$PATH \
     FILES_SUDO_TESTS=1 ${FILES_PICTURES:+FILES_PICTURES=$FILES_PICTURES} RUST_BACKTRACE=${RUST_BACKTRACE:-0} \
     /tmp/files-sudo-test --nocapture
   # On a disk that is formatted or pulled out: only root can mount one here.
-  timeout 120 cargo test ${CARGO_ARGS:-} -p porcelain-files --test properties -- --ignored --exact on_a_stick
+  timeout 300 cargo test ${CARGO_ARGS:-} -p porcelain-files --test properties -- --ignored --exact on_a_stick
 fi

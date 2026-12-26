@@ -10,7 +10,10 @@ mod words;
 pub use client::{
     Trouble, Way, about, allow, count, list, run, set_owner, set_rights, state, take_back, undo,
 };
-pub use words::{Answer, Ask, Order, Refusal, Say, State, Tell, Thing, read, write};
+pub use words::{
+    Answer, Ask, LONGEST, Order, Refusal, SHORT, Say, State, Tell, Thing, line_of, read,
+    read_up_to, write,
+};
 
 /// Where the system listens for Files.
 pub const SOCKET: &str = "/run/porcelain-files-helper.socket";

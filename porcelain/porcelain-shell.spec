@@ -109,7 +109,7 @@ install -Dpm0755 target/release/porcelain-settings -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings-daemon -t %{buildroot}%{_bindir}
 # The sudo mode of Files: always listening, never running unless it's asked.
 install -Dpm0755 target/release/porcelain-files-helper -t %{buildroot}%{_libexecdir}
-install -Dpm0644 data/systemd/porcelain-files-helper.socket "data/systemd/porcelain-files-helper@.service" -t %{buildroot}%{_unitdir}
+install -Dpm0644 data/systemd/porcelain-files-helper.socket "data/systemd/porcelain-files-helper@.service" data/systemd/porcelainfiles.slice -t %{buildroot}%{_unitdir}
 install -dm0755 %{buildroot}%{_unitdir}/sockets.target.wants
 ln -s ../porcelain-files-helper.socket %{buildroot}%{_unitdir}/sockets.target.wants/
 install -Dpm0644 data/polkit/org.porcelain.files.policy -t %{buildroot}%{_datadir}/polkit-1/actions
@@ -177,6 +177,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_libexecdir}/porcelain-files-helper
 %{_unitdir}/porcelain-files-helper.socket
 %{_unitdir}/porcelain-files-helper@.service
+%{_unitdir}/porcelainfiles.slice
 %{_unitdir}/sockets.target.wants/porcelain-files-helper.socket
 %{_datadir}/polkit-1/actions/org.porcelain.files.policy
 %{_unitdir}/porcelain-lockdown.service

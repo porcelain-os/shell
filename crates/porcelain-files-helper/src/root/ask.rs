@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use crate::note::note;
 use dbus::Message;
 use dbus::arg::{RefArg, Variant};
 use dbus::channel::Channel;
@@ -20,7 +21,7 @@ const LOOK: Duration = Duration::from_millis(200); // not a design value
 
 pub fn password(line: &UnixStream, process: i32, user: u32) -> Result<(), Refusal> {
     let broken = |error: &dyn std::fmt::Display| {
-        eprintln!("<3>the password can't be asked for: {error}");
+        note!(3, "the password can't be asked for: {error}");
         Refusal::Broken
     };
     let start = started(process).ok_or(Refusal::Dismissed)?;

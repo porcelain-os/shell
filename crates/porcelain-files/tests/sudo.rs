@@ -346,6 +346,17 @@ fn while_it_is_emptied(desk: &Desk) {
 }
 
 fn closed_folders(desk: &Desk) {
+    // Before it goes for good: also what only root sees in it.
+    let mut screen = list(desk, Path::new(ETC).join("mixed"));
+    choose(&mut screen, "closed");
+    screen.with(&[Key::Shift], Key::Delete);
+    screen.until("what is in it", |screen| {
+        let dialogs = screen.ui().global::<ui::Dialogs>();
+        dialogs.get_question().text == "2 files, 1 folder inside. This can't be undone."
+    });
+    screen.answer("Delete “closed” for good?", "Cancel");
+    screen.wait(300);
+    assert_eq!(screen.names(), ["closed", "free.txt"]);
     let closed = Path::new(ETC).join("mixed/closed");
     let mut screen = list(desk, &closed);
     screen.until("what's in it", |screen| {

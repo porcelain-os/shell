@@ -18,8 +18,8 @@ use std::time::Duration;
 use anyhow::Context as _;
 use porcelain_disks::{Disks, State as StickState, Trouble, Volume};
 use porcelain_files_engine::{
-    self as engine, Clash, Control, Done, Fault, History, OnClash, Order, Report, Step, Talk,
-    Trashed,
+    self as engine, Clash, Control, Count, Done, Fault, History, OnClash, Order, Report, Step,
+    Talk, Trashed,
 };
 use porcelain_files_helper::{self as helper, Refusal, Trouble as Refused, mode};
 use porcelain_theme::{file, space};
@@ -2222,7 +2222,8 @@ impl App {
             [first, ..] => delete_title(&first.item, trashed.len()),
             [] => return,
         };
-        self.ask_gone(title, move |app| {
+        let paths = trashed.iter().map(|one| one.item.clone()).collect();
+        self.ask_gone(title, paths, move |app| {
             let touches = work::folders(trashed.iter().map(|one| &*one.item));
             app.work(Deed::Delete, None, Some(touches), move |control, talk| {
                 sudo::run(Way::Empty(trashed.to_vec()), control, talk)
@@ -2233,7 +2234,8 @@ impl App {
     /// Without the Trash.
     fn ask_delete_here(self: &Rc<Self>, paths: Vec<PathBuf>) {
         let Some(first) = paths.first() else { return };
-        self.ask_gone(delete_title(first, paths.len()), move |app| {
+        let title = delete_title(first, paths.len());
+        self.ask_gone(title, paths.clone(), move |app| {
             let touches = work::folders(paths.iter().map(PathBuf::as_path));
             app.work(Deed::Delete, None, Some(touches), move |control, talk| {
                 sudo::run(Way::Delete(paths), control, talk)
@@ -2241,7 +2243,12 @@ impl App {
         });
     }
 
-    fn ask_gone(self: &Rc<Self>, title: String, delete: impl FnOnce(&Rc<App>) + 'static) {
+    fn ask_gone(
+        self: &Rc<Self>,
+        title: String,
+        paths: Vec<PathBuf>,
+        delete: impl FnOnce(&Rc<App>) + 'static,
+    ) {
         // Asking once is enough.
         if self.state.borrow().asking.is_some() {
             return;
@@ -2253,15 +2260,47 @@ impl App {
             &["Cancel", "Delete"],
         );
         question.buttons = buttons(&["Cancel", "Delete"], true);
+        let control = Control::new();
+        let counts = control.clone();
         self.ask(Ask {
             question,
             words: String::new(),
             then: Box::new(move |app, button, _| {
+                counts.stop();
                 if button == 1 {
                     delete(app);
                 }
             }),
         });
+        // Other people's things may be in there, also where only root can look.
+        let ticket = self
+            .state
+            .borrow()
+            .asking
+            .as_ref()
+            .map(|(ticket, _)| *ticket);
+        let (true, Some(ticket)) = (sudo::is_on(), ticket) else {
+            return;
+        };
+        let (say, tell) = (self.tell.clone(), self.teller());
+        thread::spawn(move || {
+            if let Ok(count) = sudo::count(&paths, &control, |_| {}) {
+                let _ = say.send(Told::Inside(ticket, count));
+                tell();
+            }
+        });
+    }
+
+    fn show_inside(&self, ticket: i32, count: &Count) {
+        let asks = matches!(&self.state.borrow().asking, Some((now, _)) if *now == ticket);
+        if !asks || count.files + count.folders + count.closed == 0 {
+            return;
+        }
+        let window = self.window();
+        let dialogs = window.global::<ui::Dialogs>();
+        let mut question = dialogs.get_question();
+        question.text = format!("{} inside. {}", words::inside(count), question.text).into();
+        dialogs.set_question(question);
     }
 
     fn ask_clash(self: &Rc<Self>, clash: &Clash, again: bool, reply: Sender<(OnClash, bool)>) {
@@ -2490,6 +2529,7 @@ impl App {
             }
             Told::Opened(stick, result) => self.stick_opened(&stick, result),
             Told::Ejected(sticks, result) => self.ejected(&sticks, result),
+            Told::Inside(ticket, count) => self.show_inside(ticket, &count),
             Told::Sudo(offers) => {
                 self.window().set_offers_sudo(offers);
                 self.sudo_changed();

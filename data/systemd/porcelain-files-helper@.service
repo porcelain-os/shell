@@ -24,5 +24,7 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service @mount
 SystemCallFilter=~@debug @keyring @module @reboot @swap @clock @raw-io
 KeyringMode=private
-MemoryMax=1G
+# This one, and all of them together.
+MemoryMax=512M
+Slice=porcelainfiles.slice
 TasksMax=32

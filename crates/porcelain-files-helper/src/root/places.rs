@@ -83,12 +83,18 @@ pub fn look(path: &Path) -> Result<(), Fault> {
     Ok(())
 }
 
-/// Something in this folder is going to change.
-pub fn into(folder: &Path) -> Result<(), Fault> {
+/// Something in this folder is going to change, or it is going to be made.
+pub fn open(folder: &Path) -> Result<(), Fault> {
     look(folder)?;
-    if CLOSED.iter().any(|closed| folder.starts_with(closed)) {
-        return Err(Fault::NotAllowed);
+    match CLOSED.iter().any(|closed| folder.starts_with(closed)) {
+        true => Err(Fault::NotAllowed),
+        false => Ok(()),
     }
+}
+
+/// The same for one that is there.
+pub fn into(folder: &Path) -> Result<(), Fault> {
+    open(folder)?;
     let disk = rustix::fs::statfs(folder)?.f_type as u32;
     if NO_DISKS.contains(&disk) {
         return Err(Fault::NotAllowed);

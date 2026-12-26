@@ -4,6 +4,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
+use crate::note::note;
 use porcelain_files_engine::{
     self as engine, Clash, Control, Done, Fault, Id, OnClash, Problem, Progress, RIGHTS, Report,
     Step, Talk, Trashed,
@@ -11,7 +12,7 @@ use porcelain_files_engine::{
 use porcelain_files_helper::{Order, Say, Thing, write};
 
 use crate::person::Person;
-use crate::places::{into, known, look, whole};
+use crate::places::{into, known, look, open, whole};
 
 /// As many names as the system's log gets for one order.
 const FEW: usize = 20;
@@ -47,23 +48,23 @@ pub fn run(
     if changes {
         engine::clean_up();
         // First, in case it doesn't get to the end.
-        eprintln!("<5>{person}: {title}");
+        note!(5, "{person}: {title}");
     }
     let say = act(order, control, &mut line).unwrap_or_else(Say::Failed);
     if changes {
         match &say {
-            Say::Failed(fault) => eprintln!("<5>{person}: {title}: {fault}"),
+            Say::Failed(fault) => note!(5, "{person}: {title}: {fault}"),
             Say::Ended(report) | Say::Undone(report, _) => {
                 let Report {
                     problems, ended, ..
                 } = report;
                 for one in problems.iter().take(FEW) {
-                    eprintln!("<5>{person}: {:?}: {}", one.path, one.fault);
+                    note!(5, "{person}: {:?}: {}", one.path, one.fault);
                 }
                 let ended = ended.as_ref().map_or("done".into(), Fault::to_string);
-                eprintln!("<5>{person}: {title}: {ended}, {} problems", problems.len());
+                note!(5, "{person}: {title}: {ended}, {} problems", problems.len());
             }
-            _ => eprintln!("<5>{person}: {title}: done"),
+            _ => note!(5, "{person}: {title}: done"),
         }
     }
     say
@@ -228,6 +229,8 @@ fn back(one: &Trashed) -> Result<(), Fault> {
 }
 
 fn there(folder: &Path) -> Result<(), Fault> {
+    // Also one that isn't there: it would be made.
+    open(folder)?;
     let mut folder = folder;
     // A link counts as there, and is refused.
     while folder.symlink_metadata().is_err() {

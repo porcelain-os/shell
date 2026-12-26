@@ -161,9 +161,10 @@ fn refused(report: Report) {
 
 /// Says anything to it, as this person, and hears the last word.
 fn say(user: u32, ask: &Ask) -> Option<Say> {
+    let words = helper::line_of(ask).unwrap();
     by(user, || {
         let mut line = UnixStream::connect(socket()).unwrap();
-        write(&mut line, ask).unwrap();
+        line.write_all(&words).unwrap();
         let mut from = BufReader::new(line.try_clone().unwrap());
         let mut last = None;
         while let Some(say) = read(&mut from).unwrap() {
@@ -479,6 +480,58 @@ fn the_trash_stays_theirs() {
         engine::delete_all(&all, &Control::new(), &mut Quiet)
     }));
     assert!(by(ANNA, engine::trashed).is_empty());
+}
+
+/// The trash is on another disk than /etc here. When only a part of the original can go, the copy
+/// is all there is of the rest.
+#[test]
+fn half_of_it_cant_go() {
+    let Some(_turn) = stage() else { return };
+    let etc = etc("half");
+    let trash = home("anna").join(".local/share/Trash");
+    let _ = fs::remove_dir_all(home("anna").join(".local"));
+    let names = ["a", "b", "c", "d", "e"];
+    let fixed = |path: &Path, on: bool| {
+        let how = if on { "+i" } else { "-i" };
+        let done = Command::new("chattr").arg(how).arg(path).status();
+        assert!(done.unwrap().success());
+    };
+    // Whichever is removed first, in one of the two something else goes before it.
+    for stays in ["a", "e"] {
+        let _ = fs::remove_dir_all(etc.join("box"));
+        for name in names {
+            file(etc.join("box").join(name), name, 0, 0o600);
+        }
+        fixed(&etc.join("box").join(stays), true);
+        let report = anna(Way::Trash(vec![etc.join("box")]));
+        fixed(&etc.join("box").join(stays), false);
+        assert_eq!(report.problems.len(), 1, "{report:?}");
+        let all = by(ANNA, engine::trashed);
+        let whole = names.iter().all(|name| etc.join("box").join(name).exists());
+        assert_eq!(all.len(), usize::from(!whole), "{report:?}");
+        for one in &all {
+            assert_eq!(one.from.as_deref(), Some(&*etc.join("box")));
+            for name in names {
+                assert_eq!(fs::read_to_string(one.item.join(name)).unwrap(), name);
+            }
+        }
+        // And the other way.
+        for one in all {
+            fs::remove_dir_all(etc.join("box")).unwrap();
+            fixed(&one.item.join(stays), true);
+            let report = anna(Way::PutBack(vec![one.clone()]));
+            fixed(&one.item.join(stays), false);
+            assert_eq!(report.problems.len(), 1, "{report:?}");
+            let at = match names.iter().all(|name| one.item.join(name).exists()) {
+                true => one.item.clone(),
+                false => etc.join("box"),
+            };
+            for name in names {
+                assert_eq!(fs::read_to_string(at.join(name)).unwrap(), name);
+            }
+        }
+        fs::remove_dir_all(&trash).unwrap();
+    }
 }
 
 /// A disk that belongs to root, like a stick from another Linux: it has its own trash there.
@@ -920,6 +973,204 @@ impl Talk for Watch<'_> {
     }
 }
 
+/// Any program of Anna's can write a note that says where something in the Trash comes from. It
+/// gets nowhere that a copy wouldn't, and what it is about stays in the Trash.
+#[test]
+fn forged_notes() {
+    let Some(_turn) = stage() else { return };
+    let etc = etc("notes");
+    file(etc.join("taken"), "root's", 0, 0o600);
+    fs::create_dir_all("/boot/loader").unwrap();
+    let away = folder(home("kid").join("notes"), KID);
+    let link = etc.join("link");
+    symlink(&away, &link).unwrap();
+    let trash = home("anna").join(".local/share/Trash");
+    let _ = fs::remove_dir_all(&trash);
+    for part in ["", "files", "info"] {
+        let one = folder(trash.join(part), ANNA);
+        fs::set_permissions(one, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let note = |from: &str| {
+        file(trash.join("files/x"), "anna's", ANNA, 0o644);
+        let words = format!("[Trash Info]\nPath={from}\nDeletionDate=2026-12-25T12:00:00\n");
+        file(trash.join("info/x.trashinfo"), &words, ANNA, 0o644);
+        let all = by(ANNA, engine::trashed);
+        assert!(all.len() <= 1);
+        all
+    };
+    let before = (things(&etc), things(Path::new("/boot")), things(&away));
+    let up = etc.join("../../boot/loader/x");
+    for from in [
+        "/boot/loader/x",
+        "/boot/new/x",
+        "/sysroot/x",
+        "/ostree/x",
+        "/efi/EFI/x",
+        "/proc/x",
+        "/sys/fs/cgroup/x",
+        "/dev/shm/x",
+        link.join("x").to_str().unwrap(),
+        link.join("new/x").to_str().unwrap(),
+        up.to_str().unwrap(),
+        "x",
+        "../../../../../../etc/files-test/notes/x",
+        "/etc/files-test/notes/%0a%00x",
+    ] {
+        // Some of them aren't even taken for a note.
+        for one in note(from) {
+            let report = anna(Way::PutBack(vec![one]));
+            assert!(
+                report.placed.is_empty() && report.done.is_nothing(),
+                "{from}: {report:?}"
+            );
+            assert!(
+                report.ended.is_some() || !report.problems.is_empty(),
+                "{from}"
+            );
+        }
+        assert!(trash.join("files/x").exists(), "{from}");
+        for closed in ["/sysroot", "/ostree", "/efi"] {
+            assert!(
+                !Path::new(closed).join("x").exists() && !Path::new(closed).join("EFI").exists()
+            );
+        }
+        let now = (things(&etc), things(Path::new("/boot")), things(&away));
+        assert_eq!(now, before, "{from}");
+    }
+    // Something is there already. It stays as it is, and this one gets a number.
+    let taken = etc.join("taken");
+    let all = note(taken.to_str().unwrap());
+    assert_eq!(all.len(), 1);
+    fine(anna(Way::PutBack(all)));
+    assert_eq!(fs::read_to_string(&taken).unwrap(), "root's");
+    assert_eq!(whose(&taken), (0, 0o600));
+    let second = etc.join("taken (2)");
+    assert_eq!(fs::read_to_string(&second).unwrap(), "anna's");
+    assert_eq!(whose(&second), (ANNA, 0o644));
+    assert!(!trash.join("files/x").exists());
+    // And where it may, it works.
+    let all = note("/etc/files-test/notes/new/x");
+    fine(anna(Way::PutBack(all)));
+    assert_eq!(fs::read_to_string(etc.join("new/x")).unwrap(), "anna's");
+}
+
+/// What someone sends never begins an entry of its own in the system's log.
+#[test]
+fn the_log() {
+    let Some(_turn) = stage() else { return };
+    if std::env::var_os("FILES_HELPER_SYSTEM").is_none() {
+        return;
+    }
+    let etc = etc("log");
+    let mark = format!("fake{}", std::process::id());
+    let name = format!("a\n<0>{mark} one\r{mark} two\u{1b}[2K\u{202e}");
+    fine(anna(Way::Folder(etc.clone(), OsStr::new(&name).into())));
+    fine(anna(Way::Delete(vec![etc.join(&name)])));
+    let request = format!("{{\"Do\":{{\"x\\n<0>{mark} three\":1}}}}\n");
+    // So long that systemd would make two entries of it.
+    let long = format!("{{\"Do\":{{\"{}{mark} four\":1}}}}\n", " ".repeat(49_100));
+    for request in [request, long] {
+        by(ANNA, || {
+            let mut line = UnixStream::connect(socket()).unwrap();
+            line.write_all(request.as_bytes()).unwrap();
+            let _ = std::io::Read::read_to_end(&mut line, &mut Vec::new());
+        });
+    }
+    thread::sleep(Duration::from_millis(500));
+    let log = Command::new("journalctl")
+        .args([
+            "-q",
+            "--no-pager",
+            "-o",
+            "json",
+            "-t",
+            "porcelain-files-helper",
+        ])
+        .output()
+        .unwrap();
+    let log = String::from_utf8(log.stdout).unwrap();
+    let mut entries = 0;
+    for entry in log.lines().filter(|entry| entry.contains(&mark)) {
+        entries += 1;
+        let entry: serde_json::Value = serde_json::from_str(entry).unwrap();
+        // Anything else than text comes as numbers.
+        let words = entry["MESSAGE"].as_str().expect("plain text");
+        assert!(!words.chars().any(char::is_control), "{words:?}");
+        assert!(!words.trim_start().starts_with(&mark), "{words:?}");
+        assert_ne!(entry["PRIORITY"], "0", "{words:?}");
+    }
+    assert!(entries >= 5, "{log}");
+}
+
+/// Nobody can fill its memory, or keep others from it.
+#[test]
+fn too_much() {
+    let Some(_turn) = stage() else { return };
+    // Short paths, so there are as many as can be.
+    let fake = |count: usize| -> Vec<Thing> {
+        let id = Thing::at(Path::new("/etc")).unwrap().id;
+        let path = PathBuf::from("/etc/x");
+        vec![Thing { path, id }; count]
+    };
+    let one = serde_json::to_vec(&fake(1)).unwrap().len() as u64;
+    let some = |bytes: u64| Ask::Do(Order::Delete(fake((bytes / one) as usize)));
+    // More than they may say, though nothing is allowed to them anyway.
+    let no = say(KID, &some(helper::LONGEST / 2));
+    assert!(
+        matches!(no, Some(Say::Refused(Refusal::NotAnAdministrator))),
+        "{no:?}"
+    );
+    // From here on, the kid has as many lines open as they get.
+    let mut hold = Vec::new();
+    if std::env::var_os("FILES_HELPER_SYSTEM").is_some() {
+        by(KID, || {
+            hold.extend((0..60).filter_map(|_| UnixStream::connect(socket()).ok()));
+        });
+    }
+    // As much as fits. All of it is wrong, so it says so.
+    let much = say(ANNA, &some(helper::LONGEST - 100));
+    let Some(Say::Ended(report)) = much else {
+        panic!("no answer")
+    };
+    assert_eq!(report.problems.len() as u64, (helper::LONGEST - 100) / one);
+    // And more than that.
+    let end = by(ANNA, || {
+        let mut line = UnixStream::connect(socket()).unwrap();
+        let piece = vec![b' '; 1 << 20];
+        for _ in 0..=helper::LONGEST >> 20 {
+            line.write_all(&piece).unwrap();
+        }
+        line.write_all(b"\n").unwrap();
+        read::<Say>(&mut BufReader::new(line)).unwrap()
+    });
+    assert!(
+        matches!(end, Some(Say::Refused(Refusal::TooMuch))),
+        "{end:?}"
+    );
+    assert!(helper::line_of(&some(helper::LONGEST * 2)).is_err());
+    // Answers that nobody asked for go nowhere.
+    let etc = etc("much");
+    by(ANNA, || {
+        let mut line = UnixStream::connect(socket()).unwrap();
+        let into = etc.clone();
+        let from = vec![Thing::at(Path::new("/etc/hostname")).unwrap()];
+        write(&mut line, &Ask::Do(Order::Copy { from, into })).unwrap();
+        for _ in 0..10_000 {
+            // It may be through by now.
+            if write(&mut line, &Tell::Clash(OnClash::Skip)).is_err() {
+                break;
+            }
+        }
+    });
+    // Whoever says nothing is sent away.
+    let start = Instant::now();
+    let quiet = by(ANNA, || UnixStream::connect(socket()).unwrap());
+    let _ = std::io::Read::read_to_end(&mut &quiet, &mut Vec::new());
+    let waited = start.elapsed();
+    assert!(waited < Duration::from_secs(20), "{waited:?}");
+    drop(hold);
+}
+
 #[test]
 fn stopping_and_asking() {
     let Some(_turn) = stage() else { return };
@@ -929,7 +1180,6 @@ fn stopping_and_asking() {
     for n in 0..40 {
         file(from.join(n.to_string()), &"x".repeat(8 << 20), ANNA, 0o644);
     }
-    let whole = things(&from);
     let parts = |folder: &Path| {
         let all: Vec<_> = fs::read_dir(folder)
             .unwrap()
@@ -991,15 +1241,29 @@ fn stopping_and_asking() {
         assert_eq!(things(&etc).get(path), Some(one));
     }
     // Stopped, hung up on, and killed. Every time all originals are there, and no half copy is left.
+    // Root's own, out of /etc, as well: that is another disk here.
+    let roots = Path::new("/etc/files-test/big").to_path_buf();
+    let _ = fs::remove_dir_all(&roots);
+    for n in 0..20 {
+        file(roots.join(n.to_string()), &"y".repeat(8 << 20), 0, 0o600);
+    }
+    let out = home("anna").join("out");
+    let ways = [
+        (false, &from, &etc, ANNA),
+        (true, &from, &etc, ANNA),
+        (true, &roots, &out, 0),
+    ];
     for way in ["stop", "hang up", "kill"] {
-        for moves in [false, true] {
-            let _ = fs::remove_dir_all(&etc);
-            fs::create_dir_all(&etc).unwrap();
+        for (moves, from, etc, owner) in ways {
+            let whole = things(from);
+            assert_eq!(whose(&from.join("1")).0, owner);
+            let _ = fs::remove_dir_all(etc);
+            fs::create_dir_all(etc).unwrap();
             let order = |from: Vec<Thing>, into| match moves {
                 true => Order::Move { from, into },
                 false => Order::Copy { from, into },
             };
-            let ask = Ask::Do(order(vec![Thing::at(&from).unwrap()], etc.clone()));
+            let ask = Ask::Do(order(vec![Thing::at(from).unwrap()], etc.clone()));
             let (before, mut works) = (last(), 0);
             // Open until the end, or it would notice that and tidy up before it is killed.
             let line = by(ANNA, || {
@@ -1012,7 +1276,7 @@ fn stopping_and_asking() {
                     thread::sleep(Duration::from_millis(1));
                     works = last();
                 }
-                while parts(&etc) == 0 {
+                while parts(etc) == 0 {
                     write(&mut line, &Tell::Pause(false)).unwrap();
                     thread::sleep(Duration::from_millis(2));
                     write(&mut line, &Tell::Pause(true)).unwrap();
@@ -1040,14 +1304,16 @@ fn stopping_and_asking() {
             }
             drop(line);
             if way == "kill" {
-                assert!(parts(&etc) > 0, "it was too late");
+                assert!(parts(etc) > 0, "it was too late");
                 // The next time.
                 fine(anna(Way::Folder(etc.clone(), OsStr::new("next").into())));
             }
-            assert_eq!(parts(&etc), 0, "{way}, moves: {moves}");
-            assert_eq!(things(&from), whole, "{way}, moves: {moves}");
+            assert_eq!(parts(etc), 0, "{way}, moves: {moves}");
+            assert_eq!(things(from), whole, "{way}, moves: {moves}");
             assert!(!etc.join("big").exists(), "{way}, moves: {moves}");
         }
     }
+    fs::remove_dir_all(&roots).unwrap();
+    let _ = fs::remove_dir_all(&out);
     fs::remove_dir_all(&from).unwrap();
 }

@@ -10,8 +10,10 @@ use porcelain_files_engine::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// The longest line. A hundred thousand paths fit in.
-const LONGEST: u64 = 64 << 20; // not a design value
+/// The longest order. Some hundred thousand paths fit in.
+pub const LONGEST: u64 = 64 << 20; // not a design value
+/// The longest from someone who may only ask whether they may, and for all that comes later.
+pub const SHORT: u64 = 64 << 10; // not a design value
 
 /// A file or folder, and which one it was when it was shown. If another one has its name by now,
 /// nothing happens to that.
@@ -110,6 +112,8 @@ pub enum Refusal {
     Dismissed,
     /// There is no window that could ask for the password.
     NoWindow,
+    /// More than it takes in one go.
+    TooMuch,
     /// Something isn't as it should be on this computer. The system's log says what.
     Broken,
 }
@@ -144,12 +148,39 @@ pub fn write(to: &mut impl Write, what: &impl Serialize) -> io::Result<()> {
     to.write_all(&line)
 }
 
-/// `None` when the other side is gone.
-pub fn read<T: DeserializeOwned>(from: &mut impl BufRead) -> io::Result<Option<T>> {
+/// The line for what Files asks. The helper doesn't wait for it to be made, so this comes before
+/// the connection. One that is too long would be sent back anyway.
+pub fn line_of(ask: &Ask) -> io::Result<Vec<u8>> {
     let mut line = Vec::new();
-    from.by_ref().take(LONGEST).read_until(b'\n', &mut line)?;
+    write(&mut line, ask)?;
+    if line.len() as u64 > LONGEST {
+        return Err(too_long());
+    }
+    Ok(line)
+}
+
+fn too_long() -> io::Error {
+    io::Error::new(io::ErrorKind::FileTooLarge, "That's too much at once")
+}
+
+/// `None` when the other side is gone. An answer says more than its order: where things were, and
+/// where they are now.
+pub fn read<T: DeserializeOwned>(from: &mut impl BufRead) -> io::Result<Option<T>> {
+    read_up_to(from, 8 * LONGEST)
+}
+
+/// The same, with a limit of its own.
+pub fn read_up_to<T: DeserializeOwned>(
+    from: &mut impl BufRead,
+    most: u64,
+) -> io::Result<Option<T>> {
+    let mut line = Vec::new();
+    from.by_ref().take(most).read_until(b'\n', &mut line)?;
     if line.is_empty() {
         return Ok(None);
+    }
+    if line.len() as u64 == most && line.last() != Some(&b'\n') {
+        return Err(too_long());
     }
     if line.pop() != Some(b'\n') {
         return Err(io::ErrorKind::UnexpectedEof.into());

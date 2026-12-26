@@ -7,8 +7,9 @@ ListenStream=/run/porcelain-files-helper.socket
 SocketMode=0666
 # Each action has a helper of its own.
 Accept=yes
-MaxConnections=64
+# For each person, so nobody keeps the others from it.
 MaxConnectionsPerSource=16
+MaxConnections=256
 
 [Install]
 WantedBy=sockets.target

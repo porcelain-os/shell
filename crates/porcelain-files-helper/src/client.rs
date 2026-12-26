@@ -1,7 +1,7 @@
 //! Files' side. Everything here waits, so it never runs on the thread that draws the window.
 
 use std::ffi::OsStr;
-use std::io::{self, BufRead, BufReader, ErrorKind};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,7 +11,7 @@ use porcelain_files_engine::{
     self as engine, About, Control, Count, Done, Entry, Fault, OnClash, Report, Talk, Trashed,
 };
 
-use crate::words::{Answer, Ask, Order, Refusal, Say, State, Tell, Thing, read, write};
+use crate::words::{Answer, Ask, Order, Refusal, Say, State, Tell, Thing, line_of, read, write};
 
 /// How soon the helper hears that something was stopped or paused.
 const LOOK: Duration = Duration::from_millis(100); // not a design value
@@ -34,6 +34,9 @@ impl From<Trouble> for Fault {
     fn from(trouble: Trouble) -> Self {
         match trouble {
             Trouble::Fault(fault) => fault,
+            Trouble::Refused(Refusal::TooMuch) => {
+                Fault::Other(io::Error::other("That's too much at once"))
+            }
             Trouble::Refused(_) => Fault::NotAllowed,
             Trouble::Gone(error) => Fault::Other(error),
         }
@@ -61,8 +64,9 @@ struct Line {
 impl Line {
     fn open(ask: &Ask) -> io::Result<Self> {
         let at = env::var_os("PORCELAIN_FILES_HELPER").map_or(crate::SOCKET.into(), PathBuf::from);
+        let line = line_of(ask)?;
         let mut to = UnixStream::connect(at)?;
-        write(&mut to, ask)?;
+        to.write_all(&line)?;
         let from = BufReader::new(to.try_clone()?);
         Ok(Self { to, from })
     }
