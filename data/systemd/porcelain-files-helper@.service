@@ -12,7 +12,7 @@ StateDirectoryMode=0700
 UMask=0022
 # It changes files wherever it is asked to, so those aren't closed off. Everything else is.
 # SYS_ADMIN is only for turning off links in the first moment. The helper gives it up itself.
-CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_LEASE CAP_SYS_ADMIN CAP_SETPCAP
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_LEASE CAP_SYS_ADMIN CAP_SETPCAP
 NoNewPrivileges=yes
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX

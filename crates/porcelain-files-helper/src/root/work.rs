@@ -135,9 +135,15 @@ fn act(order: Order, control: &Control, line: &mut Line) -> Result<Say, Fault> {
             inside,
         } => {
             whole(&path)?;
-            // Never what lets a program run as its owner.
+            // Never what lets a program run as its owner, unless it is like that already.
             if mode & !RIGHTS != 0 {
-                return Err(Fault::NotAllowed);
+                let now = engine::about(&path)?;
+                if now.id() != seen.id() {
+                    return Err(Fault::Changed);
+                }
+                if mode & !RIGHTS & !now.mode != 0 {
+                    return Err(Fault::NotAllowed);
+                }
             }
             let mut left = 0;
             if inside {

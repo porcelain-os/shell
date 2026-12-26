@@ -38,6 +38,8 @@ pub fn lock() -> io::Result<()> {
         | CapabilitySet::DAC_OVERRIDE
         | CapabilitySet::DAC_READ_SEARCH
         | CapabilitySet::FOWNER
+        // A folder keeps that what is made in it gets its group. Linux would take that away.
+        | CapabilitySet::FSETID
         | CapabilitySet::LEASE;
     for one in CapabilitySet::all().difference(keeps).iter() {
         // This Linux may not know all of them.

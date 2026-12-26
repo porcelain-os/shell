@@ -63,9 +63,8 @@ struct Line {
 
 impl Line {
     fn open(ask: &Ask) -> io::Result<Self> {
-        let at = env::var_os("PORCELAIN_FILES_HELPER").map_or(crate::SOCKET.into(), PathBuf::from);
         let line = line_of(ask)?;
-        let mut to = UnixStream::connect(at)?;
+        let mut to = UnixStream::connect(socket())?;
         to.write_all(&line)?;
         let from = BufReader::new(to.try_clone()?);
         Ok(Self { to, from })
@@ -104,6 +103,23 @@ impl Line {
         self.to.set_read_timeout(None)?;
         self.next()
     }
+}
+
+fn socket() -> PathBuf {
+    env::var_os("PORCELAIN_FILES_HELPER").map_or(crate::SOCKET.into(), PathBuf::from)
+}
+
+/// Whether there is any use in asking: the helper is on this computer, and the person was an
+/// administrator when they logged in. It costs nothing. Only the helper knows for certain.
+pub fn may_offer() -> bool {
+    // SAFETY: the number is copied before anything else can ask for a group.
+    let administrators = unsafe {
+        libc::getgrnam(c"wheel".as_ptr())
+            .as_ref()
+            .map(|it| it.gr_gid)
+    };
+    let ours = rustix::process::getgroups().unwrap_or_default();
+    administrators.is_some_and(|id| ours.iter().any(|one| one.as_raw() == id)) && socket().exists()
 }
 
 fn odd<T>() -> Answer<T> {

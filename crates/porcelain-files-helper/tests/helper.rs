@@ -633,6 +633,30 @@ fn where_it_never_works() {
         assert!(matches!(result, Err(Trouble::Fault(Fault::NotAllowed))));
     }
     assert_eq!(whose(&ours), (0, 0o644));
+    // What has it already keeps it, and gets no more of it. Like the folder of the system's log.
+    let log = etc.join("log");
+    fs::create_dir(&log).unwrap();
+    std::os::unix::fs::chown(&log, Some(0), Some(KID)).unwrap();
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o2755)).unwrap();
+    let about = engine::about(&log).unwrap();
+    let give = |mode| {
+        by(ANNA, || {
+            helper::set_rights(&log, &about, mode, false, &Control::new())
+        })
+    };
+    give(0o2750).unwrap();
+    assert_eq!(whose(&log), (0, 0o2750));
+    assert!(matches!(
+        give(0o6750),
+        Err(Trouble::Fault(Fault::NotAllowed))
+    ));
+    give(0o755).unwrap();
+    assert_eq!(whose(&log), (0, 0o755));
+    // Not even if it had it when someone looked.
+    assert!(matches!(
+        give(0o2755),
+        Err(Trouble::Fault(Fault::NotAllowed))
+    ));
 }
 
 /// Someone who doesn't use our side of it, but says what they like.

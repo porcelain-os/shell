@@ -1,0 +1,33 @@
+import { ListRow, Line, Toggle } from "@porcelain";
+import { Page, Group } from "page.slint";
+import { Settings } from "state.slint";
+
+export component FilesPage inherits Page {
+    Group {
+        note: Settings.sudo-failed ? "It didn't work" : "";
+        ListRow {
+            text: "Allow sudo mode";
+            // It asks for the password. Until that is given, it stays off.
+            Toggle {
+                name: "Allow sudo mode";
+                enabled: !Settings.sudo-asks;
+                on <=> Settings.sudo-allowed;
+                toggled(on) => {
+                    Settings.allow-sudo(on);
+                }
+            }
+        }
+        Line { }
+        ListRow {
+            text: "Always start in sudo mode";
+            Toggle {
+                name: "Always start in sudo mode";
+                enabled: Settings.sudo-allowed && !Settings.sudo-asks;
+                on <=> Settings.sudo-always;
+                toggled(on) => {
+                    Settings.always-sudo(on);
+                }
+            }
+        }
+    }
+}

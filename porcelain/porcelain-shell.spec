@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.15.0
+Version:        0.16.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -67,8 +67,6 @@ Requires:       util-linux
 Requires:       xkeyboard-config
 # The names of the graphics chips, for About.
 Requires:       hwdata
-# Asks for the password before the sudo mode of Files.
-Requires:       polkit
 # What the Terminal commands run. Everything else they need is in every system with systemd.
 Requires:       curl
 Requires:       glib2
@@ -201,6 +199,18 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Sat Dec 26 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.16.0-1
+- A window asks for the administrator's password when something needs it, for
+  the whole system. While it is open, no other program sees the keys
+- Files: sudo mode, to change files of the system and of other people. An
+  administrator gives their password once. A small program does each action as
+  root and ends; the window never runs as root. Only for Files, not the Terminal
+- Properties: in sudo mode, the owner and the group can be changed
+- Settings, Files: allow sudo mode or take that back, and always start in it
+- Cancel in the password window isn't an error in Disks and Files
+- Bigger apps in the dock, with a smaller dot under those that are open
+- help in the Terminal ends with our commands. They used to scroll away
+
 * Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.15.0-1
 - Emptying the Trash: it is empty at once, however much is in it, and what was
   in it is removed in the background. The bar goes by what is really removed.

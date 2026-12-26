@@ -358,7 +358,6 @@ fn way(folder: &Path) -> String {
     }
 }
 
-/// The name of a user or a group, or its number if it has none.
 /// Everyone on this computer, or all groups, with their numbers.
 fn everyone(group: bool) -> Vec<(String, u32)> {
     let mut all = Vec::new();
@@ -388,6 +387,7 @@ fn everyone(group: bool) -> Vec<(String, u32)> {
     all
 }
 
+/// The name of a user or a group, or its number if it has none.
 fn who(id: u32, group: bool) -> String {
     let mut room = vec![0; 1 << 14];
     // SAFETY: each writes into what it gets, as large as it is told, and the name is read before
