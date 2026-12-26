@@ -65,7 +65,8 @@ fn ask(
         bus.process(Duration::from_secs(3600))?;
         match told.try_recv() {
             Ok((0, paths)) => return Ok(paths),
-            Ok(_) => return Ok(Vec::new()),
+            Ok((1, _)) => return Ok(Vec::new()),
+            Ok(_) => anyhow::bail!("the system's window for files failed"),
             Err(_) => {}
         }
     }
