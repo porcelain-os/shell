@@ -1,0 +1,514 @@
+// The Text Editor: a window with nothing but the text, or with a tab for each file.
+import {
+    PorcelainWindow, Theme, Tokens, Colors, Joined, IconChoice, Tabs, Toolbar, StatusBar, Line, Finder, Banner, Kind, Menus, MenuItem,
+    Answer, Scroller, Small, State, Dialogs, Toasts, Touch,
+} from "@porcelain";
+
+// Letters in the text, from the top left corner of what is shown.
+export struct TextRow {
+    x: length,
+    y: length,
+    text: string,
+}
+
+// A color behind letters: 0 chosen, 1 found, 2 the one that was just found.
+export struct TextMark {
+    x: length,
+    y: length,
+    width: length,
+    kind: int,
+}
+
+export struct TextEmoji {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    image: image,
+}
+
+export struct TextNumber {
+    y: length,
+    text: string,
+}
+
+component Paper inherits Rectangle {
+    in property <[TextRow]> rows;
+    in property <[TextMark]> marks;
+    in property <[TextRow]> over;
+    in property <[TextEmoji]> emoji;
+    in property <[TextNumber]> numbers;
+    in property <length> numbers-width;
+    in property <string> font;
+    in property <length> size;
+    in property <length> row-height;
+    in property <bool> has-caret;
+    in property <length> caret-x;
+    in property <length> caret-y;
+    in property <string> spoken;
+    in property <bool> locked;
+    // Kept free at the right, for buttons over the text.
+    in property <length> aside;
+    // The scroll bar: how high everything is, and how far down it is.
+    in property <length> all;
+    in property <length> seen;
+    in property <length> down;
+    out property <length> text-width: paper.width;
+    out property <length> text-height: root.height;
+    out property <bool> typing: input.has-focus;
+    out property <length> text-x: root.absolute-position.x + paper.x;
+    out property <length> text-y: root.absolute-position.y;
+    callback resized;
+    callback key(text: string, control: bool, shift: bool, alt: bool) -> bool;
+    callback typed(text: string);
+    callback scrolled(sideways: length, down: length, control: bool);
+    callback pressed(x: length, y: length, shift: bool);
+    callback dragged(x: length, y: length);
+    callback released;
+    callback pasted-here(x: length, y: length);
+    callback asked(x: length, y: length);
+    callback gone-to(part: float);
+    callback focused(on: bool);
+    public function take-focus() {
+        input.focus();
+    }
+    // The caret can be seen at once after every key.
+    public function wake() {
+        root.blinks = 0;
+        root.dark = false;
+    }
+    private property <int> blinks;
+    private property <bool> dark;
+    // Whole pixels are somewhere else on another screen.
+    private property <float> scale: 1px / 1phx;
+    changed scale => {
+        root.resized();
+    }
+    clip: true;
+    forward-focus: input;
+
+    if root.numbers-width > 0px: Rectangle {
+        x: Tokens.space-large;
+        width: root.numbers-width;
+        for number in root.numbers: Text {
+            x: 0px;
+            y: number.y;
+            width: 100%;
+            height: root.row-height;
+            text: number.text;
+            font-family: root.font;
+            font-size: Tokens.font-small;
+            color: Colors.secondary-text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    touch := Touch {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: MouseCursor.text;
+        private property <bool> held;
+        pointer-event(event) => {
+            self.noticed(event);
+            if event.kind == PointerEventKind.down {
+                input.focus();
+                if event.button == PointerEventButton.left {
+                    self.held = true;
+                    root.pressed(self.mouse-x - paper.x, self.mouse-y, event.modifiers.shift);
+                } else if event.button == PointerEventButton.middle {
+                    root.pasted-here(self.mouse-x - paper.x, self.mouse-y);
+                } else if event.button == PointerEventButton.right {
+                    root.asked(self.mouse-x - paper.x, self.mouse-y);
+                }
+            } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                if self.held {
+                    self.held = false;
+                    root.released();
+                }
+            }
+        }
+        moved => {
+            if self.held {
+                root.dragged(self.mouse-x - paper.x, self.mouse-y);
+            }
+        }
+        scroll-event(event) => {
+            root.scrolled(event.delta-x, event.delta-y, event.modifiers.control);
+            return accept;
+        }
+        // Held above or below the text, it goes on.
+        Timer {
+            interval: 40ms; // not a design value
+            running: touch.held && (touch.mouse-y < 0px || touch.mouse-y > root.height);
+            triggered => {
+                root.scrolled(0px, touch.mouse-y < 0px ? min(-1 * touch.mouse-y, 3 * root.row-height) : -1 * min(touch.mouse-y - root.height, 3 * root.row-height), false);
+                root.dragged(touch.mouse-x - paper.x, touch.mouse-y);
+            }
+        }
+    }
+    paper := Rectangle {
+        x: Tokens.space-large + (root.numbers-width > 0px ? root.numbers-width + Tokens.space-medium : 0px);
+        width: root.width - self.x - max(Tokens.space-large, root.aside);
+        changed width => {
+            root.resized();
+        }
+        changed height => {
+            root.resized();
+        }
+        Rectangle {
+            // Accents and the caret at the very edge aren't cut off.
+            x: -1 * Tokens.space-small;
+            width: paper.width + 2 * Tokens.space-small;
+            clip: true;
+            Rectangle {
+                x: Tokens.space-small;
+                width: paper.width;
+                for mark in root.marks: Rectangle {
+                    x: mark.x;
+                    y: mark.y;
+                    width: mark.width;
+                    height: root.row-height;
+                    border-radius: mark.kind == 0 ? 0px : Tokens.space-tight;
+                    background: mark.kind == 2 ? Colors.ink : Colors.selection;
+                }
+                for row in root.rows: Text {
+                    x: row.x;
+                    y: row.y;
+                    height: root.row-height;
+                    text: row.text;
+                    font-family: root.font;
+                    font-size: root.size;
+                    color: Colors.text;
+                    vertical-alignment: center;
+                }
+                for row in root.over: Text {
+                    x: row.x;
+                    y: row.y;
+                    height: root.row-height;
+                    text: row.text;
+                    font-family: root.font;
+                    font-size: root.size;
+                    color: Colors.ink-text;
+                    vertical-alignment: center;
+                }
+                for one in root.emoji: Image {
+                    x: one.x;
+                    y: one.y;
+                    width: one.width;
+                    height: one.height;
+                    source: one.image;
+                }
+                if root.has-caret && input.has-focus && input.preedit-text == "": Rectangle {
+                    x: root.caret-x;
+                    y: root.caret-y;
+                    width: 1px;
+                    height: root.row-height;
+                    background: Colors.text;
+                    visible: !root.dark;
+                }
+                Timer {
+                    interval: Tokens.dock-caret-blink;
+                    running: input.has-focus && root.blinks < Tokens.dock-caret-blinks * 2;
+                    triggered => {
+                        root.blinks += 1;
+                        root.dark = !root.dark && root.blinks < Tokens.dock-caret-blinks * 2;
+                    }
+                }
+                // Behind letters that are still being put together, as in Japanese.
+                Rectangle {
+                    x: input.x;
+                    y: input.y;
+                    width: input.preferred-width;
+                    height: root.row-height;
+                    background: Colors.solid;
+                    visible: input.preedit-text != "";
+                }
+                // Takes the keys, and shows only what is being put together. It is empty otherwise.
+                input := TextInput {
+                    x: root.has-caret ? root.caret-x : 0px;
+                    y: root.has-caret ? root.caret-y : 0px;
+                    width: max(1px, self.preferred-width);
+                    height: root.row-height;
+                    font-family: root.font;
+                    font-size: root.size;
+                    color: Colors.text;
+                    text-cursor-width: self.preedit-text == "" ? 0px : 1px;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accessible-role: AccessibleRole.text-input;
+                    accessible-label: "Text";
+                    accessible-value: root.spoken;
+                    accessible-read-only: root.locked;
+                    key-pressed(event) => {
+                        return root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject;
+                    }
+                    edited => {
+                        if self.text != "" {
+                            root.typed(self.text);
+                            self.text = "";
+                        }
+                    }
+                    changed has-focus => {
+                        root.wake();
+                        root.focused(self.has-focus);
+                    }
+                }
+            }
+        }
+    }
+    // Only its bar: the text itself is as long as what can be seen.
+    bar := Scroller {
+        x: root.width - self.width;
+        width: Tokens.scroll-width + 2 * Tokens.scroll-inset;
+        content-height: root.all * root.height / max(root.seen, 1px);
+        private property <length> set: -1 * root.down * root.height / max(root.seen, 1px);
+        changed set => {
+            self.at = self.set;
+        }
+        changed at => {
+            if abs((self.at - self.set) / 1px) > 1 {
+                root.gone-to(-1 * self.at / max(self.content-height - self.height, 1px));
+            }
+        }
+    }
+}
+
+export component TextWindow inherits PorcelainWindow {
+    in property <string> name: "Untitled";
+    // Tabs are on: the files of this window, and what is known about the open one.
+    in property <bool> has-tabs;
+    in property <[string]> tabs;
+    in-out property <int> tab;
+    in property <string> count;
+    in property <string> place;
+
+    in property <[TextRow]> rows;
+    in property <[TextMark]> marks;
+    in property <[TextRow]> over;
+    in property <[TextEmoji]> emoji;
+    in property <[TextNumber]> numbers;
+    in property <length> numbers-width;
+    in property <string> font: Tokens.font-family;
+    in property <length> size: Tokens.font-interface;
+    in property <length> row-height: 21px; // not a design value
+    in property <bool> has-caret;
+    in property <length> caret-x;
+    in property <length> caret-y;
+    in property <string> spoken;
+    in property <bool> locked;
+    in property <length> all;
+    in property <length> seen;
+    in property <length> down;
+    in property <bool> opening;
+
+    in-out property <bool> finds;
+    in-out property <string> find;
+    in-out property <string> with;
+    in property <int> found;
+    in property <int> found-at;
+
+    in property <string> note;
+    in property <bool> note-care;
+    in property <string> note-action;
+    in-out property <bool> note-closed;
+
+    out property <length> text-width: paper.text-width;
+    out property <length> text-height: paper.text-height;
+    out property <length> text-x: paper.text-x;
+    out property <length> text-y: paper.text-y;
+
+    callback resized <=> paper.resized;
+    callback key <=> paper.key;
+    callback typed <=> paper.typed;
+    callback scrolled <=> paper.scrolled;
+    callback pressed <=> paper.pressed;
+    callback dragged <=> paper.dragged;
+    callback released <=> paper.released;
+    callback pasted-here <=> paper.pasted-here;
+    callback asked <=> paper.asked;
+    callback gone-to <=> paper.gone-to;
+    callback focused <=> paper.focused;
+    callback act(what: string);
+    callback menu-asked(x: length, y: length, up: length);
+    callback menu-picked(ticket: int, index: int, inside: int);
+    callback searched(text: string);
+    callback exact-changed(on: bool);
+    callback stepped(way: int);
+    callback replaced(all: bool);
+    callback note-acted;
+    callback went(index: int);
+    callback closed(index: int);
+    // Called from other threads.
+    callback news;
+    callback settings-changed;
+
+    public function wake() {
+        paper.wake();
+    }
+    public function take-focus() {
+        paper.take-focus();
+    }
+    public function find-focus() {
+        finder.take-focus();
+    }
+    public function show-menu(items: [MenuItem], x: length, y: length, up: length, to-left: bool) -> int {
+        return Menus.show(items, x, y, up, to-left);
+    }
+
+    title: root.name;
+    preferred-width: 900px; // not a design value
+    preferred-height: 594px; // not a design value
+    min-width: Tokens.dialog-width;
+    min-height: Tokens.dialog-width / 2;
+    forward-focus: paper;
+
+    private property <Answer> said: Menus.answer;
+    changed said => {
+        root.menu-picked(root.said.ticket, root.said.index, root.said.inside);
+    }
+    private property <length> buttons-width: 2 * Tokens.button-joined-width + Tokens.space-medium;
+
+    // The glass: niri blurs what's behind it.
+    Rectangle {
+        background: Theme.glass;
+    }
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        // From the fields above the text.
+        key-pressed(event) => {
+            if event.text == Key.Escape && root.finds {
+                root.act("find-close");
+                return accept;
+            }
+            if event.modifiers.control || event.text == Key.F3 {
+                return root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            if root.has-tabs: Toolbar {
+                Tabs {
+                    horizontal-stretch: 1;
+                    tabs: root.tabs;
+                    current <=> root.tab;
+                    picked(i) => {
+                        root.went(i);
+                    }
+                    added => {
+                        root.act("new-tab");
+                    }
+                    closed(i) => {
+                        root.closed(i);
+                    }
+                }
+                tools := Joined {
+                    stay: true;
+                    items: [
+                        { icon: "save", name: "Save" },
+                        { icon: "search", name: "Find", on: root.finds },
+                        { icon: "more-horizontal", name: "Menu" },
+                    ];
+                    clicked(i) => {
+                        if i == 0 {
+                            root.act("save");
+                        } else if i == 1 {
+                            root.act("find-toggle");
+                        } else {
+                            root.menu-asked(tools.absolute-position.x + tools.width, tools.absolute-position.y + tools.height + Tokens.space-tight, tools.absolute-position.y);
+                        }
+                    }
+                }
+            }
+            if root.has-tabs: Line { }
+            VerticalLayout {
+                padding: root.finds ? Tokens.space-medium : 0px;
+                padding-top: root.finds ? (root.has-tabs ? Tokens.space-medium : Tokens.space-small) : 0px;
+                padding-right: root.finds ? (root.has-tabs ? Tokens.space-medium : root.buttons-width + Tokens.space-medium) : 0px;
+                vertical-stretch: 0;
+                finder := Finder {
+                    height: root.finds ? self.preferred-height : 0px;
+                    visible: root.finds;
+                    text <=> root.find;
+                    with <=> root.with;
+                    found: root.found;
+                    at: root.found-at;
+                    has-exact: true;
+                    exact-changed(on) => {
+                        root.exact-changed(on);
+                    }
+                    searched(text) => {
+                        root.searched(text);
+                    }
+                    stepped(way) => {
+                        root.stepped(way);
+                    }
+                    replaced(all) => {
+                        root.replaced(all);
+                    }
+                }
+            }
+            if root.finds: Line { }
+            if root.note != "" && !root.note-closed: VerticalLayout {
+                padding: Tokens.space-medium;
+                padding-bottom: 0px;
+                padding-top: root.has-tabs || root.finds ? Tokens.space-medium : Tokens.space-small;
+                padding-right: root.has-tabs || root.finds ? Tokens.space-medium : root.buttons-width + Tokens.space-medium;
+                Banner {
+                    kind: root.note-care ? Kind.care : Kind.info;
+                    title: root.note;
+                    action: root.note-action;
+                    closed <=> root.note-closed;
+                    acted => {
+                        root.note-acted();
+                    }
+                }
+            }
+            paper := Paper {
+                vertical-stretch: 1;
+                rows: root.rows;
+                marks: root.marks;
+                over: root.over;
+                emoji: root.emoji;
+                numbers: root.numbers;
+                numbers-width: root.numbers-width;
+                font: root.font;
+                size: root.size;
+                row-height: root.row-height;
+                has-caret: root.has-caret && !root.locked;
+                caret-x: root.caret-x;
+                caret-y: root.caret-y;
+                spoken: root.spoken;
+                locked: root.locked;
+                all: root.all;
+                seen: root.seen;
+                down: root.down;
+                aside: root.has-tabs ? 0px : root.buttons-width + Tokens.space-medium;
+            }
+            if root.has-tabs: Line { }
+            if root.has-tabs: StatusBar {
+                text: root.count;
+                note: root.place;
+            }
+        }
+        if root.opening: State {
+            width: 100%;
+            height: 100%;
+            icon: "file-text";
+            title: "Opening";
+        }
+        if !root.has-tabs: Joined {
+            x: root.width - self.width - Tokens.space-medium;
+            y: Tokens.space-small;
+            stay: true;
+            items: [{ icon: "search", name: "Find", on: root.finds }, { icon: "more-horizontal", name: "Menu" }];
+            clicked(i) => {
+                if i == 0 {
+                    root.act("find-toggle");
+                } else {
+                    root.menu-asked(self.absolute-position.x + self.width, self.absolute-position.y + self.height + Tokens.space-tight, self.absolute-position.y);
+                }
+            }
+        }
+    }
+}

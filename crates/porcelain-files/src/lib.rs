@@ -8,6 +8,7 @@ pub mod places;
 pub mod properties;
 pub mod sticks;
 mod sudo;
+pub mod text;
 mod window;
 mod words;
 mod work;

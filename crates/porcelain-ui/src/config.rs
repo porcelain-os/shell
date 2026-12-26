@@ -14,6 +14,7 @@
 //!   },
 //!   "dock": { "pinned": ["foot", "porcelain-settings"] },
 //!   "files": { "always_sudo": false },
+//!   "text_editor": { "tabs": false },
 //!   "input": {
 //!     "mouse": { "natural_scroll": false, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false },
 //!     "touchpad": {
@@ -53,6 +54,7 @@ use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::apps;
 use crate::theme::Appearance;
 
 /// The wallpapers of light and dark mode, from the OS image, and Porcelain's logo.
@@ -66,7 +68,8 @@ pub const ABOUT: &str = "Porcelain settings. Change a value and save: it applies
     (fades instead of slides), true or false. displays: resolution (\"WIDTHxHEIGHT\", one of \
     \"available\"), refresh_rate (optional) and scale (1.0 = 100%, 1.25, 1.5, 2.0...) for each \
     display. dock: pinned apps, by the name of their .desktop file. files: always_sudo \
-    (starts in sudo mode, once that was allowed). input: mouse and touchpad \
+    (starts in sudo mode, once that was allowed). text_editor: tabs (files open in tabs, not \
+    in a window each). input: mouse and touchpad \
     (speed -1.0 to 1.0, scroll_speed 1.0 = normal, right_click: corner or two_fingers) and keyboard (layouts, by xkb name, up to 4; \
     none keeps the one chosen when installing; switch_shortcut: super_space, alt_shift, \
     caps_lock or none; repeat_delay in milliseconds, repeat_rate per second). night_light: \
@@ -91,6 +94,8 @@ pub struct Settings {
     pub night_light: NightLight,
     #[serde(default)]
     pub power: Power,
+    #[serde(default)]
+    pub text_editor: TextEditor,
 }
 
 fn about() -> String {
@@ -108,6 +113,7 @@ impl Default for Settings {
             input: Input::default(),
             night_light: NightLight::default(),
             power: Power::default(),
+            text_editor: TextEditor::default(),
         }
     }
 }
@@ -164,6 +170,14 @@ fn default_pinned() -> Vec<String> {
 pub struct Files {
     /// It starts in sudo mode, once an administrator allowed that with their password.
     pub always_sudo: bool,
+}
+
+/// The Text Editor.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextEditor {
+    /// Files open in tabs, and not in a window each.
+    pub tabs: bool,
 }
 
 /// Mouse, touchpad and keyboard. niri's `SetInput` request takes it as it is.
@@ -544,9 +558,33 @@ pub fn path() -> PathBuf {
 pub fn load() -> anyhow::Result<Settings> {
     let path = path();
     match fs::read_to_string(&path) {
-        Ok(text) => parse(&text).with_context(|| format!("{} isn't valid", path.display())),
+        Ok(text) => {
+            let mut settings =
+                parse(&text).with_context(|| format!("{} isn't valid", path.display()))?;
+            follow_apps(&mut settings.dock.pinned, apps::is_installed);
+            Ok(settings)
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
         Err(err) => Err(err).with_context(|| format!("can't read {}", path.display())),
+    }
+}
+
+/// Apps that another one replaced: its place in the dock is the new one's, unless someone installed
+/// the old one again.
+fn follow_apps(pinned: &mut Vec<String>, installed: impl Fn(&str) -> bool) {
+    const REPLACED: [(&str, &str); 1] = [("org.gnome.TextEditor", "porcelain-text-editor")];
+    for (old, new) in REPLACED {
+        let Some(at) = pinned.iter().position(|id| id == old) else {
+            continue;
+        };
+        if installed(old) || !installed(new) {
+            continue;
+        }
+        if pinned.iter().any(|id| id == new) {
+            pinned.remove(at);
+        } else {
+            pinned[at] = new.into();
+        }
     }
 }
 
@@ -634,6 +672,33 @@ mod tests {
         let settings = parse("{}").unwrap();
         assert_eq!(settings, Settings::default());
         assert_eq!(settings.dock.pinned, ["foot", "porcelain-settings"]);
+    }
+
+    #[test]
+    fn a_replaced_app_keeps_its_place_in_the_dock() {
+        let old = ["foot", "org.gnome.TextEditor", "firefox"].map(str::to_owned);
+        let mut pinned = old.to_vec();
+        follow_apps(&mut pinned, |id| id == "porcelain-text-editor");
+        assert_eq!(pinned, ["foot", "porcelain-text-editor", "firefox"]);
+        follow_apps(&mut pinned, |_| true);
+        assert_eq!(pinned, ["foot", "porcelain-text-editor", "firefox"]);
+        // Both are there, or neither: it means what it says.
+        for all in [true, false] {
+            let mut pinned = old.to_vec();
+            follow_apps(&mut pinned, |_| all);
+            assert_eq!(pinned, old);
+        }
+    }
+
+    #[test]
+    fn text_opens_in_windows_unless_tabs_are_on() {
+        assert!(!parse("{}").unwrap().text_editor.tabs);
+        assert!(
+            parse(r#"{"text_editor":{"tabs":true}}"#)
+                .unwrap()
+                .text_editor
+                .tabs
+        );
     }
 
     #[test]

@@ -91,7 +91,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         name: match key {
             "foot" => "Terminal",
             "porcelain-settings" => "Settings",
-            "org.gnome.TextEditor" => "Text Editor",
+            "porcelain-text-editor" => "Text Editor",
             _ => "Unknown app",
         }
         .into(),
@@ -103,7 +103,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         tiles: vec![
             tile("foot", Icon::Terminal, true),
             tile("porcelain-settings", Icon::Settings, false),
-            tile("org.gnome.TextEditor", Icon::Edit3, false),
+            tile("porcelain-text-editor", Icon::Edit3, false),
         ]
         .into_iter()
         .chain(options.icons.iter().map(|file| Tile {
@@ -259,9 +259,9 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
                 &["display"],
             ),
             sample(
-                "org.gnome.TextEditor",
+                "porcelain-text-editor",
                 "Text Editor",
-                "org.gnome.TextEditor",
+                "porcelain-text-editor",
                 &["notes", "txt"],
             ),
         ]

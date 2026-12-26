@@ -132,13 +132,13 @@ pointer() { # mouse or touchpad, whether usual scrolling is "natural"
   press Left
   say "$1: scrolls the usual way" ".input.$1.natural_scroll" "$2"
 }
-page 4
+page 5
 pointer mouse false
 press Tab space
 say "mouse: left-handed" .input.mouse.left_handed true
 picture mouse
 
-page 5
+page 6
 pointer touchpad true
 press Tab space
 say "touchpad: no tapping" .input.touchpad.tap_to_click false
@@ -155,11 +155,11 @@ say "two fingers: nothing is left-handed" .input.touchpad.left_handed false
 # Unless another touchpad has real buttons.
 can "$all | .touchpad_buttons = true"
 sleep 0.6
-page 5
+page 6
 press Tab Tab Tab Tab Tab Tab Tab space
 say "touchpad: left-handed" .input.touchpad.left_handed true
 can "$all"
-page 5
+page 6
 press Tab Tab Tab Tab Tab Left
 say "touchpad: right click in the corner" .input.touchpad.right_click '"corner"'
 say "the mouse stays as it was" .input.mouse.speed "$(jq -n -- -1.0)"
@@ -172,7 +172,7 @@ follows() { # what niri must say, if it can
   for _ in $(seq 30); do [ "$(names)" = "$1" ] && return; sleep 0.1; done
   fail "niri has $(names), not $1"
 }
-page 6
+page 7
 say "the installer's language stays" .input.keyboard.layouts null
 press Tab Return
 wtype "czech qw"
@@ -191,7 +191,7 @@ explained() { # how many times
   echo "explained $1 of 3 times: ok"
 }
 explained 1
-page 6
+page 7
 explained 2
 press Tab Tab Tab Tab
 picture engine-key-icon
@@ -199,9 +199,9 @@ press Return
 picture engine-key
 cmp -s "$pictures/engine-key-icon.png" "$pictures/engine-key.png" && fail "nothing explains the Engine key"
 press Escape
-page 6
+page 7
 explained 3
-page 6
+page 7
 explained 3
 press Tab Tab Tab Tab Return Down Return
 say "Alt + Shift" .input.keyboard.switch_shortcut '"alt_shift"'
@@ -219,14 +219,14 @@ press Tab End
 say "fastest repeat" .input.keyboard.repeat_rate 45
 press Home
 say "slowest repeat" .input.keyboard.repeat_rate 5
-page 6
+page 7
 press Tab Delete
 # (Moving one needs a held key or button, which no virtual device here can do.)
 say "removed a language" .input.keyboard.layouts '[{"layout":"cz","variant":"qwerty"}]'
 follows '["Czech (QWERTY)"]'
 picture keyboard-one
 
-page 7
+page 8
 press Tab Return Down Down Down Return
 say "screen on battery" .power.battery.screen_off 30
 say "sleep moves along" .power.battery.sleep 30
@@ -241,21 +241,27 @@ picture power
 
 # Pages that would do nothing aren't there. The open one goes when its touchpad does, and the
 # mouse's opens.
-page 5
+page 6
 can "$all | .right_click = false"
 sleep 0.6
 press Tab Tab Tab Tab Tab space
 say "real buttons: no right click to choose" .input.touchpad.ignore_while_typing true
-page 5
+page 6
 can "$all | .touchpad = false"
 sleep 0.6
 press Tab Tab Tab Tab space
 say "unplugged: the mouse's page opened" .input.mouse.left_handed false
 say "unplugged: the touchpad's settings stay" .input.touchpad.left_handed true
 can '.input = false'
-page 3
+page 4
 press Tab Return Up Return
-say "older niri: Power comes after Dock" '.power.battery.screen_off' 15
+say "older niri: Power comes after Files" '.power.battery.screen_off' 15
+
+page 3
+press Tab space
+say "Text Editor: tabs" .text_editor.tabs true
+press space
+say "Text Editor: a window for each file" .text_editor.tabs false
 
 # Sudo mode in Files: only where its helper is, and for an administrator.
 export PORCELAIN_FILES_HELPER=$dir/helper
@@ -283,7 +289,7 @@ picture files-allowed
 press Tab space
 say "Files: always in sudo mode" .files.always_sudo true
 picture files-always
-press Shift_L Tab Tab space
+press Shift_L Tab Tab Tab space
 sleep 0.8
 picture files-taken-back
 same() { cmp -s "$pictures/$1.png" "$pictures/$2.png"; }

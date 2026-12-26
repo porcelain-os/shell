@@ -46,8 +46,7 @@ fn glyph(icon: &str) -> Option<Icon> {
         "porcelain-settings" => Some(Icon::Settings),
         "porcelain-files" => Some(Icon::Folder),
         "porcelain-disks" => Some(Icon::HardDrive),
-        // Text Editor, until Porcelain has its own.
-        "org.gnome.TextEditor" => Some(Icon::Edit3),
+        "porcelain-text-editor" => Some(Icon::Edit3),
         _ => None,
     }
 }
@@ -85,6 +84,12 @@ fn data_dirs() -> Vec<PathBuf> {
             .map(PathBuf::from),
     );
     dirs
+}
+
+/// Whether there is such an app, by desktop entry id.
+pub fn is_installed(id: &str) -> bool {
+    let file = format!("applications/{id}.desktop");
+    data_dirs().iter().any(|dir| dir.join(&file).is_file())
 }
 
 /// Every visible app, by desktop entry id. Earlier data dirs win.
@@ -301,7 +306,7 @@ mod tests {
             Picture::Glyph(Icon::Terminal)
         );
         assert_eq!(
-            picture(Some("org.gnome.TextEditor")),
+            picture(Some("porcelain-text-editor")),
             Picture::Glyph(Icon::Edit3)
         );
         assert_eq!(

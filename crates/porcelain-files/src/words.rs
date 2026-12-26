@@ -60,7 +60,7 @@ fn three(bytes: u64) -> String {
 }
 
 /// "3,840,112"
-fn thousands(number: u64) -> String {
+pub fn thousands(number: u64) -> String {
     let digits = number.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {

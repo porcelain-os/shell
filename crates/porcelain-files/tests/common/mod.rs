@@ -12,12 +12,13 @@ use std::time::{Duration, Instant};
 
 use porcelain_files::disks::DisksApp;
 use porcelain_files::properties::Properties;
+use porcelain_files::text::TextApp;
 use porcelain_files::{Files, ui};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
 };
 use slint::platform::{
-    EventLoopProxy, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
+    Clipboard, EventLoopProxy, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
 };
 use slint::{
     ComponentHandle as _, LogicalPosition, Model as _, PhysicalSize, PlatformError, SharedString,
@@ -30,6 +31,8 @@ struct Still {
     start: Instant,
     last: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>,
     tasks: Tasks,
+    /// What was copied, and what was only chosen.
+    clipboards: RefCell<[Option<String>; 2]>,
 }
 
 struct Proxy(Tasks);
@@ -52,6 +55,14 @@ impl Platform for Still {
     }
     fn duration_since_start(&self) -> Duration {
         self.start.elapsed()
+    }
+    fn set_clipboard_text(&self, text: &str, which: Clipboard) {
+        let which = usize::from(which == Clipboard::SelectionClipboard);
+        self.clipboards.borrow_mut()[which] = Some(text.into());
+    }
+    fn clipboard_text(&self, which: Clipboard) -> Option<String> {
+        let which = usize::from(which == Clipboard::SelectionClipboard);
+        self.clipboards.borrow()[which].clone()
     }
     fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
         Some(Box::new(Proxy(self.tasks.clone())))
@@ -93,6 +104,7 @@ impl Desk {
             start: Instant::now(),
             last: Rc::clone(&last),
             tasks: tasks.clone(),
+            clipboards: RefCell::default(),
         }))
         .expect("no other platform yet");
         Self {
@@ -257,6 +269,19 @@ impl Open for Properties {
         let dialogs = self.window.global::<ui::Dialogs>();
         let asks = dialogs.get_open().then(|| dialogs.get_question());
         format!("{facts:?} question: {asks:?}")
+    }
+}
+
+impl Open for TextApp {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let dialogs = self.window.global::<ui::Dialogs>();
+        let asks = dialogs.get_open().then(|| dialogs.get_question());
+        let rows: Vec<_> = self.window.get_rows().iter().map(|row| row.text).collect();
+        format!("“{}” {rows:?} question: {asks:?}", self.window.get_name())
     }
 }
 

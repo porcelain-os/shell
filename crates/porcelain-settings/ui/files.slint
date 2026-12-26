@@ -3,7 +3,7 @@ import { Page, Group } from "page.slint";
 import { Settings } from "state.slint";
 
 export component FilesPage inherits Page {
-    Group {
+    if Settings.sudo-offered: Group {
         note: Settings.sudo-failed ? "It didn't work" : "";
         ListRow {
             text: "Allow sudo mode";
@@ -26,6 +26,19 @@ export component FilesPage inherits Page {
                 on <=> Settings.sudo-always;
                 toggled(on) => {
                     Settings.always-sudo(on);
+                }
+            }
+        }
+    }
+    Group {
+        name: "Text Editor";
+        ListRow {
+            text: "Tabs";
+            Toggle {
+                name: "Tabs in Text Editor";
+                on <=> Settings.text-tabs;
+                toggled(on) => {
+                    Settings.set-text-tabs(on);
                 }
             }
         }

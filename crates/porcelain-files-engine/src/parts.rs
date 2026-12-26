@@ -37,6 +37,12 @@ pub struct Part {
     gone: bool,
 }
 
+impl Default for Parts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Parts {
     pub fn new() -> Self {
         static COUNT: AtomicU64 = AtomicU64::new(0);

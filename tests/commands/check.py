@@ -454,7 +454,7 @@ def close(app):
 
 
 def open_():
-    editor, terminal, files = "org.gnome.TextEditor", "foot", "porcelain-files"
+    editor, terminal, files = "porcelain-text-editor", "foot", "porcelain-files"
     user("echo hello > note.txt; mkdir -p folder")
     start = time.monotonic()
     result = user("open note.txt")

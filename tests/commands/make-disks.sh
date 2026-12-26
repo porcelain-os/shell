@@ -21,11 +21,13 @@ cp "$work/registry.conf" /etc/containers/registries.conf.d/commands-test.conf
 podman run -d --name registry --net=host docker.io/library/registry:2 > /dev/null
 # git comes with the image from the version that has the commands. The other two are for a battery
 # that isn't there (power.py).
+# An image from before 0.17 still has the old text editor, which would open the text files.
 cat > "$work/Containerfile" <<CONF
 FROM $base
 COPY registry.conf /etc/containers/registries.conf.d/commands-test.conf
 COPY shell.rpm /tmp/shell.rpm
-RUN dnf5 -y install --setopt=install_weak_deps=False git-core umockdev python3-gobject-base /tmp/shell.rpm && dnf5 clean all && rm /tmp/shell.rpm
+RUN dnf5 -y install --setopt=install_weak_deps=False git-core umockdev python3-gobject-base /tmp/shell.rpm \\
+  && { ! rpm -q gnome-text-editor || dnf5 -y remove gnome-text-editor; } && dnf5 clean all && rm /tmp/shell.rpm
 CONF
 podman build -t localhost:5000/porcelain:old "$work"
 cat > "$work/Containerfile" <<'CONF'
