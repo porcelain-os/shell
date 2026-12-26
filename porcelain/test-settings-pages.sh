@@ -239,6 +239,23 @@ say "sleep on the charger" .power.charger.sleep 120
 say "the battery's times stay" .power.battery '{"screen_off":30,"sleep":60}'
 picture power
 
+# The credits come from a file of the system. Without one there is nothing to open.
+credits=/usr/share/porcelain/credits
+if [ ! -e "$credits" ] && [ "$(id -u)" = 0 ]; then
+  page 9
+  picture about-without-credits
+  mkdir -p "${credits%/*}"
+  printf '// A note\n# Built on\nniri: The window system\n\n# People\nAnna: Logo\nBen\n' > "$credits"
+  page 9
+  picture about
+  cmp -s "$pictures/about.png" "$pictures/about-without-credits.png" && fail "About: no Credits"
+  press Tab Return
+  picture credits
+  cmp -s "$pictures/about.png" "$pictures/credits.png" && fail "Credits didn't open"
+  rm "$credits"
+  echo "Credits: ok"
+fi
+
 # Pages that would do nothing aren't there. The open one goes when its touchpad does, and the
 # mouse's opens.
 page 6

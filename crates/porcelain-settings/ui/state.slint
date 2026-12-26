@@ -57,6 +57,12 @@ export struct Detail {
     values: [string],
 }
 
+// Who and what Porcelain is made with, under one heading.
+export struct Credits {
+    name: string,
+    rows: [Detail],
+}
+
 export global Settings {
     // Appearance. What is on now is in the kit's Theme.
     callback set-dark(on: bool);
@@ -135,5 +141,6 @@ export global Settings {
     // About
     in property <string> version;
     in property <[Detail]> details;
+    in property <[Credits]> credits;
     pure callback logo(size: length, scale: float) -> image;
 }
