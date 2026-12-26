@@ -21,7 +21,7 @@ pub fn check(name: &OsStr) -> Result<(), Fault> {
 }
 
 /// `name` first, then with a number: `photo.jpg`, `photo (2).jpg`, `photo (3).jpg`...
-pub(crate) fn numbered(name: &OsStr, folder: bool) -> impl Iterator<Item = OsString> {
+pub fn numbered(name: &OsStr, folder: bool) -> impl Iterator<Item = OsString> {
     let bytes = name.as_bytes().to_vec();
     let (stem, ending) = if folder {
         (bytes.len(), bytes.len())

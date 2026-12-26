@@ -20,6 +20,7 @@ use rustix::event::{PollFd, PollFlags, poll};
 use slint::{ComponentHandle, Model as _, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 
 use crate::controls::{Controls, Pointer};
+use crate::credits;
 use crate::hints;
 use crate::pages::{self, Times};
 use crate::pictures::{self, Pictures};
@@ -799,7 +800,7 @@ fn local_time() -> TimeOfDay {
 fn read_about(window: &ui::SettingsWindow) {
     let weak = window.as_weak();
     let spawned = thread::Builder::new().name("about".into()).spawn(move || {
-        let about = porcelain_ui::about::read();
+        let (about, credits) = (porcelain_ui::about::read(), credits::read());
         let _ = in_window(&weak, move |window| {
             let page = window.global::<ui::Settings>();
             page.set_version(about.version.into());
@@ -807,6 +808,16 @@ fn read_about(window: &ui::SettingsWindow) {
                 ui::Detail {
                     name: name.into(),
                     values: words(&values),
+                }
+            })));
+            page.set_credits(list(credits.into_iter().map(|group| {
+                let rows = group.rows.into_iter().map(|(name, what)| ui::Detail {
+                    name: name.into(),
+                    values: words(&[what]),
+                });
+                ui::Credits {
+                    name: group.name.into(),
+                    rows: list(rows.collect::<Vec<_>>()),
                 }
             })));
         });

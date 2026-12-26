@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.17.0
+Version:        0.18.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -132,6 +132,11 @@ install -Dpm0644 data/sysusers/porcelain-password.conf -t %{buildroot}%{_sysuser
 install -Dpm0644 data/systemd-user/porcelain-password.service -t %{buildroot}%{_userunitdir}
 install -dm0755 %{buildroot}%{_userunitdir}/graphical-session.target.wants
 ln -s ../porcelain-password.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/
+# The window that programs open and save files with. Which one the system asks for that is up to
+# niri's list (niri-portals.conf).
+install -Dpm0644 data/portal/porcelain.portal -t %{buildroot}%{_datadir}/xdg-desktop-portal/portals
+install -Dpm0644 data/dbus/org.freedesktop.impl.portal.desktop.porcelain.service -t %{buildroot}%{_datadir}/dbus-1/services
+install -Dpm0644 data/systemd-user/porcelain-file-window.service -t %{buildroot}%{_userunitdir}
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
 install -Dpm0644 data/porcelain-{disks,files,text-editor}.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-{disks,files,text-editor}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
@@ -171,6 +176,9 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_libexecdir}/porcelain-password-window
 %{_sysusersdir}/porcelain-password.conf
 %{_userunitdir}/porcelain-password.service
+%{_userunitdir}/porcelain-file-window.service
+%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.porcelain.service
+%{_datadir}/xdg-desktop-portal/portals/porcelain.portal
 %{_userunitdir}/graphical-session.target.wants/porcelain-password.service
 %{_libexecdir}/porcelain-files-helper
 %{_unitdir}/porcelain-files-helper.socket
@@ -201,6 +209,10 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Sat Dec 26 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.18.0-1
+- Files are opened and saved in our own window, for every program that asks the system
+- Settings shows the credits from the file that the system comes with
+
 * Sat Dec 26 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.17.0-1
 - Text Editor, our own: only the text, and a window for each file. Find and
   replace, old encodings, very large files. What isn't saved is there again

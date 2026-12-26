@@ -231,6 +231,8 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
   comes before the screen's time, so neither setting is without effect.
 - About: the version, the computer (its name, device, processor, graphics, memory, storage, and
   the day the system is from), and Credits. What isn't known is left out.
+  The credits are the file `CREDITS` in the porcelain-os repository, which the system has as
+  `/usr/share/porcelain/credits`.
 
 Nothing is there only for show. A page or a row that would do nothing on this computer isn't
 there (`src/pages.rs`), going by the daemon's status below: no Touchpad page without a touchpad,

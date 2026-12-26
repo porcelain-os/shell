@@ -17,6 +17,8 @@ use crate::looks::Looks;
 use crate::pane::{Place, Shown};
 use crate::{ui, words};
 
+/// Whether something can't be chosen.
+type Off = Rc<dyn Fn(&Entry) -> bool>;
 type Counts = Arc<Mutex<Vec<(OsString, u64)>>>;
 
 pub struct Rows {
@@ -32,6 +34,7 @@ pub struct Rows {
     to_count: Sender<(OsString, PathBuf)>,
     counted: Counts,
     looks: Rc<Looks>,
+    off: RefCell<Option<Off>>,
     notify: ModelNotify,
 }
 
@@ -74,6 +77,7 @@ impl Rows {
             to_count,
             counted,
             looks,
+            off: RefCell::default(),
             notify: ModelNotify::default(),
         }
     }
@@ -124,6 +128,32 @@ impl Rows {
         let came = (0..count).filter(|&row| self.path(row).is_some_and(|it| paths.contains(&it)));
         for row in came.collect::<Vec<_>>() {
             self.notify.row_changed(row);
+        }
+    }
+
+    /// Fades those that can't be chosen, and lets go of them.
+    pub fn fade(&self, off: Option<Off>) {
+        self.off.replace(off);
+        self.keep(|entry| !self.is_off(entry));
+        self.notify.reset();
+    }
+
+    pub fn is_off(&self, entry: &Entry) -> bool {
+        self.off.borrow().as_ref().is_some_and(|off| off(entry))
+    }
+
+    /// Lets go of the chosen ones that aren't so.
+    pub fn keep(&self, so: impl Fn(&Entry) -> bool) {
+        let rows = self.chosen_rows();
+        let shown = self.shown.borrow();
+        let mut chosen = self.chosen.borrow_mut();
+        let mut fewer = false;
+        for row in rows.into_iter().filter(|&row| !so(shown.entry(row))) {
+            fewer |= chosen.remove(shown.key(row));
+        }
+        drop((shown, chosen));
+        if fewer {
+            self.notify.reset();
         }
     }
 
@@ -304,6 +334,7 @@ impl Model for Rows {
             note: size.into(),
             facts: ModelRc::new(VecModel::from(facts)),
             chosen: self.chosen.borrow().contains(key),
+            off: self.is_off(entry),
         })
     }
 

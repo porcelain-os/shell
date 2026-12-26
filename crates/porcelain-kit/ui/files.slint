@@ -22,6 +22,8 @@ export struct File {
     // A small picture of what is in it, if there is one.
     picture: image,
     has-picture: bool,
+    // Not of the kind that is asked for.
+    off: bool,
 }
 
 // A heading after "Name". Usual widths are `Tokens.file-date-width`, `file-size-width` and
@@ -350,9 +352,14 @@ export component Files inherits LongList {
             private property <File> file: root.files[self.i];
             private property <string> picture-name: self.file.icon != "" ? self.file.icon : self.file.folder ? "folder" : "file";
             private property <bool> was-chosen;
+            // One that is off fades and stays still. What says where the keyboard is doesn't fade.
+            private property <float> strength: self.file.off ? Tokens.control-disabled : 1;
+            private property <bool> lights: self.has-hover && !self.file.off;
+            private property <bool> held: self.pressed && !self.file.off;
             width: 100%;
             height: 100%;
             accessible-role: AccessibleRole.list-item;
+            accessible-enabled: !self.file.off;
             accessible-label: self.file.name;
             accessible-description: self.file.note;
             accessible-item-index: self.i;
@@ -400,14 +407,15 @@ export component Files inherits LongList {
                 shown: touch.i == root.current && keys.has-focus && Theme.keyboard;
             }
             if !root.as-list: Rectangle {
+                opacity: touch.strength;
                 if !touch.file.has-picture: Icon {
                     width: 100%;
                     y: round((name-of.y - Tokens.space-snug - self.size - (root.larger - (root.picture - Tokens.file-picture)) / 2) / 1px) * 1px;
                     height: self.size;
                     name: touch.picture-name;
                     size: root.picture;
-                    lit: touch.has-hover;
-                    pressed: touch.pressed;
+                    lit: touch.lights;
+                    pressed: touch.held;
                 }
                 if touch.file.has-picture: Rectangle {
                     x: (parent.width - self.width) / 2;
@@ -431,21 +439,22 @@ export component Files inherits LongList {
                     name: touch.file.name;
                     small: true;
                     lines: root.compact ? 1 : 2;
-                    lit: touch.has-hover;
+                    lit: touch.lights;
                 }
             }
             if root.as-list: HorizontalLayout {
+                opacity: touch.strength;
                 padding-left: Tokens.space-medium;
                 padding-right: root.in-columns ? Tokens.space-small : Tokens.space-medium;
                 spacing: root.in-columns ? Tokens.space-snug : Tokens.menu-row-icon-gap;
                 Icon {
                     name: touch.picture-name;
-                    lit: touch.has-hover;
-                    pressed: touch.pressed;
+                    lit: touch.lights;
+                    pressed: touch.held;
                 }
                 FileName {
                     name: touch.file.name;
-                    lit: touch.has-hover;
+                    lit: touch.lights;
                     horizontal-stretch: 1;
                 }
                 if !root.in-columns && root.columns.length == 0: Small {

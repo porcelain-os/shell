@@ -233,6 +233,11 @@ pub fn kind_of_disk(on_it: impl AsFd) -> u32 {
     rustix::fs::fstatfs(on_it).map_or(0, |stat| stat.f_type as u32)
 }
 
+/// Whether names there can't have all letters, as on most sticks. Windows wants it that way.
+pub fn holds_fewer_names(folder: &Path) -> bool {
+    File::open(folder).is_ok_and(|folder| matches!(kind_of_disk(folder), FAT | EXFAT))
+}
+
 /// Whether empty stretches of a file take no room there. The others fill them with zeros in one
 /// go, which can take minutes, can't be stopped and doesn't say how far it is.
 pub fn leaves_out(disk: &File) -> bool {

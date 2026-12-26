@@ -355,6 +355,50 @@ jobs:
           name: password-window
           path: pictures/*.png
 
+  # Programs open and save files through the system's real portal, in the published Porcelain OS with
+  # this package. So niri's list, and who answers it, are what people have.
+  portal:
+    needs: rpm
+    name: Opening and saving files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: porcelain-shell-rpm-x86_64
+          path: rpm
+
+      - name: Install this package in Porcelain OS
+        run: |
+          # The image needs more room than there is.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          # Podman, as the image has more layers than Docker can put another on top of.
+          sudo podman build -t porcelain -f - rpm <<'EOF'
+          FROM ghcr.io/porcelain-os/porcelain-os:latest
+          COPY . /rpm/
+          # Its number is lower than that of the one in there, and nobody has signed it yet.
+          RUN dnf5 -y install --setopt=install_weak_deps=False sway wtype wlrctl grim dbus-daemon python3-gobject-base && \
+            rpm -U --nosignature --force --oldpackage $(find /rpm -name "*.rpm") && useradd -M -d /tmp -u 1000 anna
+          EOF
+
+      - name: Open and save files
+        run: |
+          mkdir pictures && chmod 777 pictures
+          # GTK's window loads its icons in a sandbox, which Ubuntu doesn't let programs make.
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          sudo podman run --rm --privileged --user 1000 --shm-size 1g -v "$PWD:/repo:ro" -v "$PWD/pictures:/pictures" \
+            localhost/porcelain /repo/porcelain/test-pick.sh /usr/bin/porcelain-files /pictures
+
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: opening-and-saving
+          path: pictures/*.png
+
   # What the Terminal commands really do, in the published Porcelain OS with this package, in a
   # virtual machine. x86 only: GitHub's arm64 runners have no KVM.
   commands:
@@ -441,7 +485,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, files, sudo, sticks, partitions, rpm, password, commands]
+    needs: [test, files, sudo, sticks, partitions, rpm, password, portal, commands]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
