@@ -11,6 +11,7 @@ use porcelain_files_engine::{
 };
 use porcelain_files_helper::{State, Trouble as Refused};
 
+use crate::openers::Openers;
 use crate::words;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +70,8 @@ pub enum Told {
     Ended(u64, Report),
     /// What was cut off in the middle of being deleted, the last time.
     Leftovers(Vec<PathBuf>),
+    /// No app is set for it: these say that they open it.
+    Unopened(PathBuf, Openers),
     /// All sticks that are in now.
     Sticks(Vec<Volume>),
     /// One that was asked for is open, or not.

@@ -3,6 +3,7 @@
 pub mod disks;
 mod looks;
 mod model;
+mod openers;
 mod pane;
 pub mod pick;
 pub mod places;
@@ -10,6 +11,7 @@ pub mod properties;
 pub mod sticks;
 mod sudo;
 pub mod text;
+pub mod viewer;
 mod window;
 mod words;
 mod work;

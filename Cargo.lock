@@ -3748,6 +3748,7 @@ dependencies = [
  "tiny-skia 0.12.0",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-wlr",
 ]
 
 [[package]]

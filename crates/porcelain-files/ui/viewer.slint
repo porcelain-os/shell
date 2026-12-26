@@ -1,0 +1,301 @@
+// The Viewer: the picture has the whole window, and a pill of buttons floats over it while the mouse
+// moves.
+import {
+    PorcelainWindow, Theme, Tokens, Colors, Middle, IconButton, UprightLine, Words, OverGlass, Menus, MenuItem, Answer, State, Loader, Toasts, Touch,
+} from "@porcelain";
+
+component Pill inherits Rectangle {
+    in property <image> look;
+    in property <string> zoom;
+    in property <bool> several;
+    in property <bool> first;
+    in property <bool> last;
+    in property <bool> whole;
+    in property <bool> has-picture;
+    in property <bool> can-trash;
+    out property <bool> hovered: over.has-hover;
+    callback act(what: string);
+    width: inside.preferred-width;
+    height: Tokens.file-toolbar-height;
+    OverGlass {
+        width: 100%;
+        height: 100%;
+        radius: Tokens.radius-control;
+        own-look: true;
+        look: root.look;
+    }
+    // A click beside a button isn't one on the picture.
+    over := TouchArea {
+        width: 100%;
+        height: 100%;
+        inside := HorizontalLayout {
+            height: 100%;
+            padding-left: Tokens.space-medium;
+            padding-right: Tokens.space-medium;
+            spacing: Tokens.space-tight;
+            if root.several: Middle {
+                IconButton {
+                    icon: "chevron-left";
+                    name: "Previous";
+                    enabled: !root.first;
+                    clicked => {
+                        root.act("previous");
+                    }
+                }
+            }
+            if root.several: Middle {
+                IconButton {
+                    icon: "chevron-right";
+                    name: "Next";
+                    enabled: !root.last;
+                    clicked => {
+                        root.act("next");
+                    }
+                }
+            }
+            if root.several: UprightLine { }
+            Middle {
+                IconButton {
+                    icon: "zoom-out";
+                    name: "Smaller";
+                    enabled: root.has-picture;
+                    clicked => {
+                        root.act("smaller");
+                    }
+                }
+            }
+            Words {
+                width: 42px; // not a design value
+                text: root.zoom;
+                horizontal-alignment: center;
+            }
+            Middle {
+                IconButton {
+                    icon: "zoom-in";
+                    name: "Larger";
+                    enabled: root.has-picture;
+                    clicked => {
+                        root.act("larger");
+                    }
+                }
+            }
+            UprightLine { }
+            Middle {
+                IconButton {
+                    icon: "rotate-cw";
+                    name: "Rotate";
+                    enabled: root.has-picture;
+                    clicked => {
+                        root.act("rotate");
+                    }
+                }
+            }
+            Middle {
+                IconButton {
+                    icon: "trash-2";
+                    name: "Move to Trash";
+                    enabled: root.can-trash;
+                    clicked => {
+                        root.act("trash");
+                    }
+                }
+            }
+            Middle {
+                IconButton {
+                    icon: root.whole ? "x" : "maximize-2";
+                    name: root.whole ? "Leave full screen" : "Full screen";
+                    clicked => {
+                        root.act("full-screen");
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ViewerWindow inherits PorcelainWindow {
+    in property <string> name: "Viewer";
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <length> picture-x;
+    in property <length> picture-y;
+    in property <length> picture-width;
+    in property <length> picture-height;
+    // So large that its pixels are shown as squares.
+    in property <bool> squares;
+    // The picture moves to its next place instead of jumping there.
+    in property <bool> glides;
+    in property <bool> can-move;
+    in property <string> zoom;
+    in property <image> look;
+    in property <bool> several;
+    in property <bool> first;
+    in property <bool> last;
+    in property <bool> can-trash;
+    in property <bool> whole;
+    in property <bool> opening;
+    in property <string> state-icon;
+    in property <string> state-title;
+
+    out property <length> pill-x: pill.x;
+    out property <length> pill-y: pill.y;
+    out property <length> pill-width: pill.width;
+    out property <length> pill-height: pill.height;
+    out property <bool> pill-shown: root.wanted || pill.hovered || root.by-keys || Menus.open;
+
+    callback resized;
+    callback key(text: string, control: bool, shift: bool, alt: bool) -> bool;
+    callback act(what: string);
+    callback moved(x: length, y: length);
+    callback scrolled(x: length, y: length, sideways: length, down: length, control: bool);
+    callback toggled(x: length, y: length);
+    callback menu-asked(x: length, y: length);
+    callback menu-picked(ticket: int, index: int, inside: int);
+    // Called from other threads.
+    callback news;
+    callback settings-changed;
+
+    public function take-focus() {
+        keys.focus();
+    }
+    public function show-menu(items: [MenuItem], x: length, y: length) -> int {
+        return Menus.show(items, x, y, y, false);
+    }
+
+    title: root.name;
+    preferred-width: 900px; // not a design value
+    preferred-height: 600px; // not a design value
+    min-width: Tokens.dialog-width + Tokens.space-huge;
+    min-height: Tokens.dialog-width / 2;
+    forward-focus: keys;
+
+    private property <Answer> said: Menus.answer;
+    changed said => {
+        root.menu-picked(root.said.ticket, root.said.index, root.said.inside);
+    }
+    // Messages come up over the buttons, not on them.
+    private property <length> above: root.height - pill.y - Tokens.notice-toast-bottom + Tokens.space-medium;
+    changed above => {
+        Toasts.lift = root.above;
+    }
+    init => {
+        Toasts.lift = root.above;
+    }
+    private property <bool> wanted: true;
+    private property <bool> by-keys: Theme.keyboard && !keys.has-focus;
+    private property <length> mouse-x;
+    private property <length> mouse-y;
+    private property <length> held-x;
+    private property <length> held-y;
+    changed width => {
+        root.resized();
+    }
+    changed height => {
+        root.resized();
+    }
+    changed pill-width => {
+        root.resized();
+    }
+
+    rest := Timer {
+        interval: 2s; // not a design value
+        running: root.wanted;
+        triggered => {
+            root.wanted = false;
+        }
+    }
+
+    // The glass: niri blurs what's behind it. In full screen a picture looks best on black.
+    Rectangle {
+        background: root.whole ? black : Theme.glass; // not a design value
+    }
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            return root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject;
+        }
+        area := Touch {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: root.whole && !root.pill-shown ? MouseCursor.none : !root.can-move ? MouseCursor.default : self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+            pointer-event(event) => {
+                self.noticed(event);
+                if self.mouse-x != root.mouse-x || self.mouse-y != root.mouse-y {
+                    root.mouse-x = self.mouse-x;
+                    root.mouse-y = self.mouse-y;
+                    root.wanted = true;
+                    rest.restart();
+                }
+                if event.kind == PointerEventKind.down {
+                    keys.focus();
+                    root.held-x = self.mouse-x;
+                    root.held-y = self.mouse-y;
+                    if event.button == PointerEventButton.right {
+                        root.menu-asked(self.mouse-x, self.mouse-y);
+                    }
+                }
+            }
+            moved => {
+                root.moved(self.mouse-x - root.held-x, self.mouse-y - root.held-y);
+                root.held-x = self.mouse-x;
+                root.held-y = self.mouse-y;
+            }
+            double-clicked => {
+                root.toggled(self.mouse-x, self.mouse-y);
+            }
+            scroll-event(event) => {
+                root.scrolled(self.mouse-x, self.mouse-y, event.delta-x, event.delta-y, event.modifiers.control);
+                return accept;
+            }
+        }
+        if root.has-picture: Image {
+            x: root.picture-x;
+            y: root.picture-y;
+            width: root.picture-width;
+            height: root.picture-height;
+            source: root.picture;
+            image-fit: fill;
+            image-rendering: root.squares ? ImageRendering.pixelated : ImageRendering.smooth;
+            accessible-role: AccessibleRole.image;
+            accessible-label: root.name;
+            private property <duration> takes: root.glides ? Theme.move : 0ms;
+            animate x, y, width, height {
+                duration: self.takes;
+                easing: Tokens.motion-glide;
+            }
+        }
+        if root.opening: Middle {
+            width: 100%;
+            height: 100%;
+            HorizontalLayout {
+                alignment: center;
+                Loader { }
+            }
+        }
+        if root.state-title != "": State {
+            width: 100%;
+            height: 100%;
+            icon: root.state-icon;
+            title: root.state-title;
+        }
+        pill := Pill {
+            x: round((root.width - self.width) / 2 / 1px) * 1px;
+            y: root.height - self.height - (root.whole ? Tokens.space-huge : Tokens.space-large);
+            opacity: root.pill-shown ? 1 : 0;
+            animate opacity {
+                duration: root.pill-shown ? Theme.open : Tokens.motion-hover-out;
+            }
+            look: root.look;
+            zoom: root.zoom;
+            several: root.several;
+            first: root.first;
+            last: root.last;
+            whole: root.whole;
+            has-picture: root.has-picture;
+            can-trash: root.can-trash;
+            act(what) => {
+                root.act(what);
+            }
+        }
+    }
+}

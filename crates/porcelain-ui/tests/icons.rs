@@ -40,6 +40,7 @@ const ALL: [(Icon, &str); 36] = [
     (Icon::Folder, "feather/folder"),
     (Icon::HardDrive, "feather/hard-drive"),
     (Icon::Edit3, "feather/edit-3"),
+    (Icon::Eye, "feather/eye"),
     (Icon::Search, "feather/search"),
     (Icon::Square, "feather/square"),
     (Icon::Monitor, "feather/monitor"),

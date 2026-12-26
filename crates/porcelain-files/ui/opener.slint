@@ -1,0 +1,82 @@
+// "What should open it?", for a file that no app is set for.
+import { Tokens, Card, Check, Dialog, DialogButton, ListRow, Middle, Radio, Scroller } from "@porcelain";
+
+export struct Opening {
+    title: string,
+    // The names of the apps. Empty: there is none, and other ones can be asked for.
+    apps: [string],
+    // One more row, for every other app.
+    others: bool,
+    // Like "Always for MP4".
+    always: string,
+}
+
+export component Opener inherits Rectangle {
+    in property <Opening> opening;
+    // Which app, or -1 for the other ones, or -2 for nothing.
+    callback answered(app: int, always: bool);
+    private property <bool> none: root.opening.apps.length == 0;
+    private property <int> rows: root.opening.apps.length + (root.opening.others ? 1 : 0);
+    private property <int> chosen;
+    private property <bool> always: true;
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    visible: dialog.open;
+    public function ask() {
+        root.chosen = 0;
+        root.always = true;
+        dialog.open = true;
+    }
+    dialog := Dialog {
+        title: root.opening.title;
+        buttons: root.none ? [{ text: "Other apps" }, { text: "Close", main: true }] : [{ text: "Cancel" }, { text: "Open", main: true }];
+        answered(button) => {
+            if root.none {
+                root.answered(button == 0 ? -1 : -2, false);
+            } else if button != 1 {
+                root.answered(-2, false);
+            } else {
+                root.answered(root.chosen < root.opening.apps.length ? root.chosen : -1, root.always);
+            }
+        }
+        if !root.none: VerticalLayout {
+            spacing: Tokens.space-medium;
+            Card {
+                // More than fit are scrolled, and half a row says so.
+                height: min(root.rows, 5.5) * Tokens.settings-row-height; // not a design value
+                clip: true;
+                Scroller {
+                    width: 100%;
+                    height: 100%;
+                    content-height: root.rows * Tokens.settings-row-height;
+                    for row in root.rows: ListRow {
+                        y: row * Tokens.settings-row-height;
+                        width: 100%;
+                        text: row < root.opening.apps.length ? root.opening.apps[row] : "Other apps";
+                        presses: true;
+                        clicked => {
+                            root.chosen = row;
+                        }
+                        Middle {
+                            Radio {
+                                value: row;
+                                chosen <=> root.chosen;
+                                takes-focus: false;
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Check {
+                    text: root.opening.always;
+                    on <=> root.always;
+                    enabled: root.chosen < root.opening.apps.length;
+                }
+            }
+        }
+    }
+}

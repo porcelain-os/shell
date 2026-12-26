@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use porcelain_files::disks::DisksApp;
 use porcelain_files::properties::Properties;
 use porcelain_files::text::TextApp;
+use porcelain_files::viewer::Viewer;
 use porcelain_files::{Files, ui};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
@@ -282,6 +283,27 @@ impl Open for TextApp {
         let asks = dialogs.get_open().then(|| dialogs.get_question());
         let rows: Vec<_> = self.window.get_rows().iter().map(|row| row.text).collect();
         format!("“{}” {rows:?} question: {asks:?}", self.window.get_name())
+    }
+}
+
+impl Open for Viewer {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let window = &self.window;
+        format!(
+            "“{}” {} {}x{} “{}” several {} first {} last {}",
+            window.get_name(),
+            window.get_zoom(),
+            window.get_picture_width(),
+            window.get_picture_height(),
+            window.get_state_title(),
+            window.get_several(),
+            window.get_first(),
+            window.get_last(),
+        )
     }
 }
 

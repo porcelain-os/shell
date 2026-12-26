@@ -32,6 +32,7 @@ use slint::{
 
 use crate::looks::{Finder, Looks};
 use crate::model::Rows;
+use crate::openers::{self, Openers};
 use crate::pane::{self, Pane, Place};
 use crate::places::{self, Spot};
 use crate::properties::Of;
@@ -246,6 +247,8 @@ struct State {
     next: u64,
     asks: VecDeque<Ask>,
     asking: Option<(i32, Then)>,
+    /// The file that waits for an app to be picked, and those there are.
+    opening: Option<(PathBuf, Openers)>,
     /// These are chosen as soon as they are there.
     wanted: Option<(PathBuf, Vec<OsString>)>,
     menu: (i32, Vec<Option<Act>>),
@@ -381,6 +384,7 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
             next: 0,
             asks: VecDeque::new(),
             asking: None,
+            opening: None,
             wanted: None,
             menu: (0, Vec::new()),
             menu_spot: None,
@@ -596,6 +600,8 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
         app.sudo_changed();
     });
+    on!(on_opener_answered, |app, which, always| app
+        .opener_answered(which, always));
     on!(on_path_typed, |app, text| app.go_to(&text));
     on!(on_clicked, |app, c, i, more, range| {
         app.clicked(c as usize, i as usize, more, range)
@@ -1752,21 +1758,79 @@ impl App {
     }
 
     fn start_file(&self, path: PathBuf) {
-        let weak = self.window.clone();
-        let name = path.file_name().unwrap_or_default();
-        let name = name.to_string_lossy().into_owned();
-        let run = move || {
+        let (say, tell) = (self.tell.clone(), self.teller());
+        thread::spawn(move || {
             let mut open = Command::new("gio");
             open.arg("open").arg(&path).stdin(Stdio::null());
-            let opened = open.stdout(Stdio::null()).stderr(Stdio::null()).status();
-            if !opened.is_ok_and(|status| status.success()) {
+            let mut open = || {
+                let opened = open.stdout(Stdio::null()).stderr(Stdio::null()).status();
+                opened.is_ok_and(|status| status.success())
+            };
+            let found = openers::find(&path);
+            // With several and none of them set, the system would take any.
+            if (found.apps.len() > 1 && !openers::is_set(&found.kind)) || !open() {
+                let _ = say.send(Told::Unopened(path, found));
+                tell();
+            }
+        });
+    }
+
+    /// `others`: these are all apps there are, not those that say they open it.
+    fn ask_opener(&self, path: PathBuf, openers: Openers, others: bool) {
+        let window = self.window();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let apps: Vec<SharedString> = openers.apps.iter().map(|app| (&*app.name).into()).collect();
+        let kind = path.extension().filter(|_| !openers.kind.is_empty());
+        let kind = kind.map(|ending| ending.to_string_lossy().to_uppercase());
+        window.set_opening(ui::Opening {
+            title: match apps.is_empty() {
+                true => format!("No app here opens “{name}”"),
+                false => format!("What should open “{name}”?"),
+            }
+            .into(),
+            others: !others && !apps.is_empty(),
+            apps: ModelRc::new(VecModel::from(apps)),
+            always: match kind {
+                Some(kind) => format!("Always for {kind}"),
+                None => "Always for this kind".into(),
+            }
+            .into(),
+        });
+        self.state.borrow_mut().opening = Some((path, openers));
+        window.invoke_ask_opener();
+    }
+
+    fn opener_answered(&self, which: i32, always: bool) {
+        let Some((path, mut openers)) = self.state.borrow_mut().opening.take() else {
+            return;
+        };
+        if which == -1 {
+            openers.apps = openers::all();
+            // The question closes first.
+            let app = self.me.clone();
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                if let Some(app) = app.upgrade() {
+                    app.ask_opener(path, openers, true);
+                }
+            });
+            return;
+        }
+        let picked = usize::try_from(which).ok();
+        let Some(app) = picked.and_then(|which| openers.apps.get(which)).cloned() else {
+            return;
+        };
+        let weak = self.window.clone();
+        thread::spawn(move || {
+            if always && !openers.kind.is_empty() {
+                openers::always(&openers.kind, &app.id);
+            }
+            if !openers::start(&app.id, &[path]) {
                 let _ = weak.upgrade_in_event_loop(move |window| {
                     let toasts = window.global::<ui::Toasts>();
-                    toasts.invoke_say(format!("No app opens “{name}”").into(), "".into());
+                    toasts.invoke_say(format!("{} didn't start", app.name).into(), "".into());
                 });
             }
-        };
-        thread::spawn(run);
+        });
     }
 
     /// Goes to the file whose name starts like this.
@@ -2517,6 +2581,7 @@ impl App {
                     engine::finish(&left, control, talk)
                 });
             }
+            Told::Unopened(path, openers) => self.ask_opener(path, openers, false),
             Told::Clash(clash, again, reply) => {
                 if let Some(app) = self.me.upgrade() {
                     app.ask_clash(&clash, again, reply);

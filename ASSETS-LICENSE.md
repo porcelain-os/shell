@@ -17,8 +17,9 @@ itself, without written permission from Porcelain OS.
 ## Other people's work in this repository
 
 - **Feather icons** (feathericons.com): `icons/feather`, the icons drawn from them by `crates/porcelain-ui`
-  and `crates/porcelain-kit`, and the icons of Settings, Files and Text Editor,
-  `data/porcelain-settings.svg`, `data/porcelain-files.svg` and `data/porcelain-text-editor.svg`.
+  and `crates/porcelain-kit`, and the icons of Settings, Files, Text Editor and Viewer,
+  `data/porcelain-settings.svg`, `data/porcelain-files.svg`, `data/porcelain-text-editor.svg` and
+  `data/porcelain-viewer.svg`.
   © 2013-2023 Cole Bemis, MIT license: [LICENSES/feather.txt](LICENSES/feather.txt).
 - **Lucide icons** (lucide.dev): `icons/lucide`, and the icons drawn from them (wired network, keyboard,
   mouse, touchpad, match case). © Lucide Icons and

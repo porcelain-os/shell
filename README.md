@@ -329,6 +329,21 @@ sockets in `$XDG_RUNTIME_DIR/porcelain/text-editor`, so a file that is open alre
 - It never writes as root. A file that only the system can change is read only, with "Save a copy".
 - Tabs are off; `text_editor.tabs` in the settings turns them on.
 
+## Viewer
+
+`porcelain-files --view files...`, a part of the program of Files, too. Its app id is
+`porcelain-viewer`. With one file, the arrows go through the pictures beside it.
+
+- Pictures are read by [glycin](https://gitlab.gnome.org/GNOME/glycin): a small program for each kind,
+  in a bubblewrap without the network and without the person's files. Glycin's way without one is never
+  used. What comes back is checked before anything is drawn, and nothing takes more than 500 MB.
+- The library is only opened with the first picture. Files itself starts without it.
+- The next and the previous picture are read ahead, as large as the window needs them.
+- Turning a JPEG changes only the note which side is up, so nothing is lost. Other kinds are turned
+  while they are open.
+- The glass under the buttons is worked out from the picture for every step, since the window can't
+  see through itself.
+
 ## The settings daemon
 
 Besides passing settings on, it does what needs someone there all the time. It sleeps until
@@ -455,6 +470,8 @@ Night light, Mouse, Touchpad, Keyboard, Power and Files pages with the keyboard,
 settings file says after each.
 `porcelain/test-text.sh target/release/porcelain-files` writes in the Text Editor, saves, opens its
 menu, and ends it in the middle of a sentence to see that the text comes back.
+`porcelain/test-viewer.sh target/release/porcelain-files` opens pictures in the Viewer with the real
+loaders, looks at the colors on the screen, and checks that a loader has no network.
 `porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off and the
 computer "sleep", with stand-ins for logind and UPower (see the script for what it needs). CI runs
 all of them.

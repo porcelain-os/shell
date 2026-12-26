@@ -47,6 +47,7 @@ fn glyph(icon: &str) -> Option<Icon> {
         "porcelain-files" => Some(Icon::Folder),
         "porcelain-disks" => Some(Icon::HardDrive),
         "porcelain-text-editor" => Some(Icon::Edit3),
+        "porcelain-viewer" => Some(Icon::Eye),
         _ => None,
     }
 }

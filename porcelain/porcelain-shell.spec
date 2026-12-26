@@ -63,6 +63,10 @@ Requires:       ntfsprogs
 Requires:       xfsprogs
 # UDisks2 calls its eject.
 Requires:       util-linux
+# What the Viewer reads pictures with, each in a locked room of its own.
+Requires:       bubblewrap
+Requires:       glycin-libs >= 2.2
+Requires:       glycin-loaders
 # The names of the keyboard layouts.
 Requires:       xkeyboard-config
 # The names of the graphics chips, for About.
@@ -138,8 +142,8 @@ install -Dpm0644 data/portal/porcelain.portal -t %{buildroot}%{_datadir}/xdg-des
 install -Dpm0644 data/dbus/org.freedesktop.impl.portal.desktop.porcelain.service -t %{buildroot}%{_datadir}/dbus-1/services
 install -Dpm0644 data/systemd-user/porcelain-file-window.service -t %{buildroot}%{_userunitdir}
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
-install -Dpm0644 data/porcelain-{disks,files,text-editor}.desktop -t %{buildroot}%{_datadir}/applications
-install -Dpm0644 data/porcelain-{disks,files,text-editor}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
+install -Dpm0644 data/porcelain-{disks,files,text-editor,viewer}.desktop -t %{buildroot}%{_datadir}/applications
+install -Dpm0644 data/porcelain-{disks,files,text-editor,viewer}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 # Red Hat Display's weights, corrected so Medium text gets the Medium face.
@@ -200,11 +204,13 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_datadir}/applications/porcelain-disks.desktop
 %{_datadir}/applications/porcelain-files.desktop
 %{_datadir}/applications/porcelain-text-editor.desktop
+%{_datadir}/applications/porcelain-viewer.desktop
 %{_datadir}/applications/porcelain-settings.desktop
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-disks.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-files.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-text-editor.svg
+%{_datadir}/icons/hicolor/scalable/apps/porcelain-viewer.svg
 %{_datadir}/fontconfig/conf.avail/62-porcelain-redhat-weights.conf
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 

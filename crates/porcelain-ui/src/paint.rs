@@ -173,6 +173,7 @@ pub enum Icon {
     HardDrive,
     /// Text Editor's icon in the dock.
     Edit3,
+    Eye,
     Search,
     /// An app without an icon.
     Square,
@@ -826,6 +827,12 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.dot(10., 16.);
         }
         Icon::Edit3 => p.path("M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"),
+        Icon::Eye => {
+            p.path("M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z");
+            p.move_to(15., 12.);
+            p.arc_to(3., false, true, 9., 12.);
+            p.arc_to(3., false, true, 15., 12.);
+        }
         Icon::Search => {
             p.move_to(19., 11.);
             p.arc_to(8., false, true, 3., 11.);
