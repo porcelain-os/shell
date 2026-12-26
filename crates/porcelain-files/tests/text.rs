@@ -302,6 +302,17 @@ fn keeps(desk: &Desk) {
 }
 
 fn asks(desk: &Desk) {
+    // It ends in the middle of saving, over the old text because that has two names.
+    let path = desk.file("Long.txt", "long ".repeat(2_000_000));
+    fs::hard_link(&path, desk.home.join("Second.txt")).unwrap();
+    let mut screen = show(desk, &[&path], false);
+    screen.write("a ");
+    screen.files.window.invoke_act("save".into());
+    screen.files.app.end();
+    let now = fs::read_to_string(&path).unwrap();
+    assert!(now.starts_with("a long") && now.len() == 10_000_002);
+    assert!(left_behind(desk).is_empty());
+    drop(screen);
     let path = desk.file("Asks.txt", "x");
     let mut screen = show(desk, &[&path], false);
     screen.write("y");
@@ -379,7 +390,30 @@ fn has_tabs(desk: &Desk) {
     question(&mut screen);
     answer(&mut screen, 0);
     assert_eq!(screen.files.window.get_tabs().row_count(), 2);
+    // What is written while a tab is saved to be closed isn't lost with it.
     screen.write("b");
+    screen.ctrl('w');
+    question(&mut screen);
+    let dialogs = screen.files.window.global::<ui::Dialogs>();
+    dialogs.invoke_reply(2);
+    // Now it is being saved, but the window hasn't heard yet that it is done.
+    slint::platform::update_timers_and_animations();
+    screen.files.window.invoke_typed("late ".into());
+    assert_eq!(question(&mut screen), "Save “B”?");
+    assert_eq!(screen.files.window.get_tabs().row_count(), 2);
+    assert_eq!(fs::read_to_string(&b).unwrap(), "a bsecond two");
+    answer(&mut screen, 1);
+    assert_eq!(rows(&screen), ["a blate second two"]);
+    // Asked for twice in a row, the second one counts, too.
+    screen.files.window.invoke_act("save".into());
+    screen.files.window.invoke_typed("er ".into());
+    screen.files.window.invoke_act("save".into());
+    screen.until("both are saved", |screen| {
+        !name(screen).ends_with('•')
+            && fs::read_to_string(&b).is_ok_and(|now| now == "a blate er second two")
+    });
+    assert!(left_behind(desk).is_empty());
+    screen.write("d");
     // Both are asked about at once, and saved one after the other.
     screen.ctrl('1');
     screen.write("c ");

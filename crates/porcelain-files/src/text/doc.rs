@@ -8,11 +8,20 @@ use porcelain_text::file::{self, Encoding, Ending, Opened, Stamp};
 use porcelain_text::kept::{Note, Place};
 use porcelain_text::{Changed, Chosen, How, Rope, Text};
 
+use super::Then;
 use super::view::View;
 
-/// Where its unsaved text is kept. Whoever writes there holds it, so nothing is written after it
-/// was given up.
-type Keeps = Arc<Mutex<Option<Place>>>;
+/// Where its unsaved text is kept. Whoever writes there holds it.
+type Keeps = Arc<Mutex<Kept>>;
+
+#[derive(Default)]
+enum Kept {
+    #[default]
+    Nowhere,
+    In(Place),
+    /// It is saved, or nobody wants it. Who comes later with an older text writes nothing.
+    GivenUp,
+}
 
 pub struct Doc {
     pub id: u64,
@@ -32,6 +41,8 @@ pub struct Doc {
     /// The line at the top was closed.
     pub note_closed: bool,
     pub saving: bool,
+    /// Asked for while it was being saved: it is saved once more, there.
+    pub(super) again: Option<(PathBuf, Then)>,
     place: Keeps,
     /// The version that is kept, and whether another is being written.
     kept: Option<u64>,
@@ -52,17 +63,28 @@ pub struct Keep {
     rope: Rope,
 }
 
+/// Whoever is on the way there writes nothing anymore. What changes from now on gets a new place.
+fn give_up(place: &mut Keeps) {
+    let old = std::mem::take(place);
+    let mut old = old.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Kept::In(place) = std::mem::replace(&mut *old, Kept::GivenUp) {
+        place.forget();
+    }
+}
+
 impl Keep {
-    /// Writes it. Says how long that took.
-    pub fn run(self) -> std::io::Result<Duration> {
+    /// Writes it. Says how long that took, or nothing if nobody wants it anymore.
+    pub fn run(self) -> std::io::Result<Option<Duration>> {
         let start = Instant::now();
         let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
-        let place = match &mut *place {
-            Some(place) => place,
-            none => none.insert(Place::new()?),
+        if let Kept::Nowhere = *place {
+            *place = Kept::In(Place::new()?);
+        }
+        let Kept::In(place) = &*place else {
+            return Ok(None);
         };
         place.keep(&self.note, &self.rope)?;
-        Ok(start.elapsed())
+        Ok(Some(start.elapsed()))
     }
 }
 
@@ -82,6 +104,7 @@ impl Doc {
             changed_outside: false,
             note_closed: false,
             saving: false,
+            again: None,
             place: Keeps::default(),
             kept: None,
             keeping: false,
@@ -99,7 +122,7 @@ impl Doc {
         doc.path = note.path();
         (doc.encoding, doc.ending, doc.stamp) = (note.encoding, note.ending, note.stamp);
         doc.kept = Some(doc.text.version());
-        doc.place = Arc::new(Mutex::new(Some(place)));
+        doc.place = Arc::new(Mutex::new(Kept::In(place)));
         if let Some(path) = &doc.path {
             doc.read_only = file::is_read_only(path);
             let now = Stamp::at(path);
@@ -263,9 +286,42 @@ impl Doc {
     /// It is in the file, or nobody wants it.
     pub fn forget(&mut self) {
         self.kept = None;
-        let place = self.place.lock();
-        if let Some(place) = place.unwrap_or_else(PoisonError::into_inner).take() {
-            place.forget();
-        }
+        give_up(&mut self.place);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use porcelain_text::kept;
+
+    use super::*;
+
+    #[test]
+    fn what_is_given_up_does_not_come_back() {
+        let state = std::env::temp_dir().join(format!("text-doc-{}", std::process::id()));
+        // SAFETY: no other test here reads it.
+        unsafe { std::env::set_var("XDG_STATE_HOME", &state) };
+        let keep = |place: &Keeps| Keep {
+            doc: 0,
+            version: 0,
+            place: place.clone(),
+            note: Note::default(),
+            rope: Rope::from_str("secret"),
+        };
+        let mut place = Keeps::default();
+        // These two were on their way: one before there was a file, one after.
+        let first = keep(&place);
+        give_up(&mut place);
+        assert!(first.run().unwrap().is_none());
+        assert!(keep(&place).run().unwrap().is_some());
+        let second = keep(&place);
+        give_up(&mut place);
+        assert!(second.run().unwrap().is_none());
+        assert!(kept::left().is_empty());
+        // What is written after that is kept again.
+        assert!(keep(&place).run().unwrap().is_some());
+        drop(place);
+        assert_eq!(kept::left().len(), 1);
+        std::fs::remove_dir_all(state).unwrap();
     }
 }

@@ -140,10 +140,9 @@ impl App {
             "s" if shift => self.act(Act::SaveAs),
             "s" => self.act(Act::Save),
             "w" => {
-                let at = self.state.borrow().at;
                 let several = self.state.borrow().docs.len() > 1;
                 match several {
-                    true => self.close_tab(at),
+                    true => self.close_tab(self.id()),
                     false => self.close_or_ask(true),
                 }
             }

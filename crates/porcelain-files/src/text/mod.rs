@@ -215,6 +215,8 @@ pub struct App {
     models: Models,
     tell: Sender<Told>,
     told: Receiver<Told>,
+    /// What is being written right now.
+    saves: RefCell<Vec<thread::JoinHandle<()>>>,
     keeps: Timer,
     counts: Timer,
     /// Says when something in the files' folders changes.
@@ -348,6 +350,7 @@ pub fn open(start: Start, tabs: bool) -> anyhow::Result<Option<TextApp>> {
         models,
         tell,
         told,
+        saves: RefCell::default(),
         keeps: Timer::default(),
         counts: Timer::default(),
         folders: folders.ok().map(Arc::new),
@@ -484,7 +487,12 @@ fn connect(window: &ui::TextWindow, app: &Rc<App>) {
     on!(on_replaced, |app, all| app.replace(all));
     on!(on_note_acted, |app| app.note_acted());
     on!(on_went, |app, i| app.go_to_tab(i as usize));
-    on!(on_closed, |app, i| app.close_tab(i as usize));
+    on!(on_closed, |app, i| {
+        let id = app.state.borrow().docs.get(i as usize).map(|doc| doc.id);
+        if let Some(id) = id {
+            app.close_tab(id);
+        }
+    });
     on!(on_news, |app| app.news());
     on!(on_settings_changed, |app| {
         show_settings(&app.window());
@@ -1077,16 +1085,16 @@ impl App {
     }
 
     fn save(self: &Rc<Self>, id: u64, then: Then) {
-        let Some((path, read_only, stamp)) =
-            self.doc(id, |doc| (doc.path.clone(), doc.read_only, doc.stamp))
-        else {
+        let look = |doc: &mut Doc| (doc.path.clone(), doc.read_only, doc.stamp, doc.saving);
+        let Some((path, read_only, stamp, saving)) = self.doc(id, look) else {
             return;
         };
         let Some(path) = path.filter(|_| !read_only) else {
             return self.save_as(id, then);
         };
         let now = Stamp::at(&path);
-        if now.is_some() && now != stamp {
+        // While it is being saved, it is us who change it.
+        if now.is_some() && now != stamp && !saving {
             let name = self.doc(id, |doc| doc.name()).unwrap_or_default();
             return self.ask(Ask {
                 title: format!("Save over “{name}”?"),
@@ -1104,7 +1112,11 @@ impl App {
 
     fn write(self: &Rc<Self>, id: u64, path: PathBuf, then: Then) {
         let Some(Some((rope, version, encoding, ending, keep))) = self.doc(id, |doc| {
-            if doc.saving || doc.opening {
+            if doc.opening {
+                return None;
+            }
+            if doc.saving {
+                doc.again = Some((path.clone(), then));
                 return None;
             }
             doc.saving = true;
@@ -1118,7 +1130,7 @@ impl App {
             return;
         };
         let tell = self.teller();
-        thread::spawn(move || {
+        let save = thread::spawn(move || {
             let (doc, mut keep) = (keep.doc, Some(keep));
             // If the power goes while it is written over the old one, this is what is left.
             let saved = file::save(&rope, &path, encoding, ending, || {
@@ -1131,6 +1143,9 @@ impl App {
             }
             tell(Told::Saved(id, version, path, saved, then));
         });
+        let mut saves = self.saves.borrow_mut();
+        saves.retain(|save| !save.is_finished());
+        saves.push(save);
     }
 
     fn hear(self: &Rc<Self>, told: Told) {
@@ -1152,7 +1167,7 @@ impl App {
             }
             Told::Opened(id, path, Err(trouble)) => self.not_opened(id, &path, &trouble),
             Told::Saved(id, version, path, Ok(stamp), then) => {
-                self.doc(id, |doc| {
+                let again = self.doc(id, |doc| {
                     doc.saving = false;
                     doc.text.was_saved(version);
                     doc.path = Some(whole(&path));
@@ -1162,18 +1177,23 @@ impl App {
                     if doc.text.is_saved() {
                         doc.forget();
                     }
+                    doc.again.take()
                 });
                 self.watch();
                 self.keep_soon();
                 self.show();
+                if let Some((path, then)) = again.flatten() {
+                    return self.write(id, path, then);
+                }
                 match then {
                     Then::Stay => {}
-                    Then::CloseTab => self.close_doc(id),
+                    // Asks again if something was written meanwhile.
+                    Then::CloseTab => self.close_tab(id),
                     Then::CloseWindow => self.close_or_ask(false),
                 }
             }
             Told::Saved(id, _, path, Err(trouble), then) => {
-                self.doc(id, |doc| doc.saving = false);
+                self.doc(id, |doc| (doc.saving, doc.again) = (false, None));
                 self.not_saved(id, path, trouble, then);
             }
             Told::Kept(id, version, took) => {
@@ -1383,8 +1403,22 @@ impl App {
     }
 
     /// The window has gone. What isn't saved, because nobody was asked, is kept.
-    fn end(&self) {
+    pub fn end(&self) {
+        // A file mustn't stay half written.
+        for save in self.saves.take() {
+            let _ = save.join();
+        }
         let mut state = self.state.borrow_mut();
+        for told in self.told.try_iter() {
+            if let Told::Saved(id, version, _, Ok(_), _) = told
+                && let Some(doc) = state.docs.iter_mut().find(|doc| doc.id == id)
+            {
+                doc.text.was_saved(version);
+                if doc.text.is_saved() {
+                    doc.forget();
+                }
+            }
+        }
         for doc in state.docs.iter_mut().filter(|doc| doc.wants_keeping()) {
             if let Err(err) = doc.keep().run() {
                 log::warn!("can't keep what isn't saved: {err}");
@@ -1430,15 +1464,14 @@ impl App {
         self.window().invoke_take_focus();
     }
 
-    fn close_tab(self: &Rc<Self>, at: usize) {
-        self.go_to_tab(at);
-        let id = self.id();
-        let (unsaved, name) = self
-            .doc(id, |doc| (doc.is_unsaved(), doc.name()))
-            .unwrap_or_default();
-        if !unsaved {
+    /// Closes it if nothing gets lost, and otherwise asks.
+    fn close_tab(self: &Rc<Self>, id: u64) {
+        let look = |doc: &mut Doc| doc.is_unsaved().then(|| doc.name());
+        let Some(name) = self.doc(id, look).flatten() else {
             return self.close_doc(id);
-        }
+        };
+        let at = self.state.borrow().docs.iter().position(|doc| doc.id == id);
+        self.go_to_tab(at.unwrap_or_default());
         self.ask(Ask {
             title: format!("Save “{name}”?"),
             text: String::new(),
@@ -1757,7 +1790,7 @@ fn keep_now(keep: doc::Keep, tell: &impl Fn(Told)) {
     if let Err(err) = &took {
         log::warn!("can't keep what isn't saved: {err}");
     }
-    tell(Told::Kept(doc, version, took.ok()));
+    tell(Told::Kept(doc, version, took.ok().flatten()));
 }
 
 /// The line with the caret, for who can't see it.
