@@ -388,7 +388,9 @@ jobs:
       - name: Open and save files
         run: |
           mkdir pictures && chmod 777 pictures
-          sudo podman run --rm --user 1000 --shm-size 1g -v "$PWD:/repo:ro" -v "$PWD/pictures:/pictures" \
+          # GTK's window loads its icons in a sandbox, which Ubuntu doesn't let programs make.
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          sudo podman run --rm --privileged --user 1000 --shm-size 1g -v "$PWD:/repo:ro" -v "$PWD/pictures:/pictures" \
             localhost/porcelain /repo/porcelain/test-pick.sh /usr/bin/porcelain-files /pictures
 
       - if: always()
