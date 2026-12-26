@@ -1,0 +1,20 @@
+[package]
+name = "porcelain-files-helper"
+description = "What Porcelain's Files may do outside the user's own folders, once an administrator allowed it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+porcelain-files-engine.workspace = true
+dbus.workspace = true
+libc.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "porcelain-files-helper"
+path = "src/root/main.rs"

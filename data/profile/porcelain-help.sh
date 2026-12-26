@@ -2,8 +2,9 @@
 if [ -n "${BASH_VERSION-}" ] && [ "${-#*i}" != "$-" ]; then
     help() {
         if [ $# = 0 ]; then
-            /usr/libexec/porcelain-commands help && echo
-            builtin help
+            # Ours last: bash's list is longer than the window, and what comes first scrolls away.
+            builtin help && echo
+            /usr/libexec/porcelain-commands help
         else
             /usr/libexec/porcelain-commands help "$@" || builtin help "$@"
         fi

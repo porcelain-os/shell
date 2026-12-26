@@ -1,0 +1,37 @@
+[package]
+name = "porcelain-password"
+description = "Asks for a password when something needs an administrator"
+build = "build.rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# Slint needs a newer Rust than the rest of the shell.
+rust-version = "1.95"
+
+# Two programs, so that the one that always runs is tiny and never has a password.
+[[bin]]
+name = "porcelain-password"
+path = "src/bin/listener.rs"
+
+[[bin]]
+name = "porcelain-password-window"
+path = "src/bin/window.rs"
+
+[dependencies]
+porcelain-kit.workspace = true
+porcelain-theme.workspace = true
+anyhow.workspace = true
+calloop.workspace = true
+calloop-wayland-source.workspace = true
+dbus.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+slint = { workspace = true, features = ["renderer-software"] }
+smithay-client-toolkit.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+
+[build-dependencies]
+porcelain-kit-build.workspace = true

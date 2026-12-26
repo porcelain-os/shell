@@ -8,6 +8,7 @@ import { AppearancePage } from "appearance.slint";
 import { DisplaysPage } from "displays.slint";
 import { NightLightPage } from "night-light.slint";
 import { DockPage } from "dock.slint";
+import { FilesPage } from "files.slint";
 import { MousePage, TouchpadPage } from "pointers.slint";
 import { KeyboardPage, AddLanguagePage } from "keyboard.slint";
 import { PowerPage } from "power.slint";
@@ -90,6 +91,7 @@ export component SettingsWindow inherits PorcelainWindow {
                 if root.open == "Displays": DisplaysPage { }
                 if root.open == "Night light": NightLightPage { }
                 if root.open == "Dock": DockPage { }
+                if root.open == "Files": FilesPage { }
                 if root.open == "Mouse": MousePage { }
                 if root.open == "Touchpad": TouchpadPage { }
                 if root.open == "Keyboard": KeyboardPage {

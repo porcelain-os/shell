@@ -10,6 +10,7 @@ use rustix::io::Errno;
 use crate::copy::{Copier, Taken, remove_taken, unchanged};
 use crate::job::Teller;
 use crate::parts::Parts;
+use crate::person::{self, Owner};
 use crate::space::Space;
 use crate::sys::{self, Id, Mark};
 use crate::{
@@ -47,6 +48,7 @@ pub fn rename(path: &Path, new: &OsStr) -> Result<Done, Fault> {
         }
         result => result?,
     }
+    person::placed(&to);
     Ok(Done::one(Step::Moved {
         from: path.to_path_buf(),
         to,
@@ -63,6 +65,7 @@ pub fn new_folder(folder: &Path, name: &OsStr) -> Result<(PathBuf, Done), Fault>
             Err(error) if is_taken(&error) => continue,
             result => result?,
         }
+        person::like_its_folder(&path);
         let step = Step::Made {
             path: path.clone(),
             mark: Mark::at(&path)?,
@@ -371,6 +374,7 @@ impl<'a> Work<'a> {
         let other_disk = meta.dev() != self.device;
         let before = self.teller.now.clone();
         let part = self.parts.next(into);
+        let owner = Owner::of(&File::open(into)?, moves);
         let mut copier = Copier {
             teller: &mut self.teller,
             space: &mut self.space,
@@ -380,6 +384,7 @@ impl<'a> Work<'a> {
             leaves_out: self.leaves_out,
             missed: false,
             depth: 0,
+            owner,
         };
         let copied = copier.copy(from, &part.path);
         let missed = copier.missed;
@@ -426,6 +431,7 @@ impl<'a> Work<'a> {
             let old = trash::trash(&to)?;
             match sys::place(what, &to) {
                 Ok(()) => {
+                    person::placed(&to);
                     self.report.done.steps.push(Step::Trashed(old));
                     return Ok(to);
                 }
@@ -442,7 +448,10 @@ impl<'a> Work<'a> {
         for name in name::numbered(name, folder) {
             let to = into.join(name);
             match sys::place(what, &to) {
-                Ok(()) => return Ok(to),
+                Ok(()) => {
+                    person::placed(&to);
+                    return Ok(to);
+                }
                 Err(error) if is_taken(&error) => {}
                 Err(error) => {
                     return Err(match Errno::from_io_error(&error) {
@@ -524,6 +533,7 @@ impl<'a> Work<'a> {
 
     pub fn make_folder(path: &Path, mode: u32) -> Result<Step, Fault> {
         fs::DirBuilder::new().mode(mode).create(path)?;
+        person::like_its_folder(path);
         Ok(Step::Made {
             path: path.to_path_buf(),
             mark: Mark::at(path)?,

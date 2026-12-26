@@ -3694,7 +3694,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-commands"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3710,7 +3710,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-disks"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "dbus",
  "env_logger",
@@ -3720,7 +3720,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-files"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3731,6 +3731,7 @@ dependencies = [
  "log",
  "porcelain-disks",
  "porcelain-files-engine",
+ "porcelain-files-helper",
  "porcelain-kit",
  "porcelain-kit-build",
  "porcelain-theme",
@@ -3744,20 +3745,34 @@ dependencies = [
 
 [[package]]
 name = "porcelain-files-engine"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "chrono",
  "libc",
  "md-5",
  "rustix 1.1.6",
+ "serde",
+ "serde_json",
  "sha1",
  "sha2",
  "unicode-normalization",
 ]
 
 [[package]]
+name = "porcelain-files-helper"
+version = "0.16.0"
+dependencies = [
+ "dbus",
+ "libc",
+ "porcelain-files-engine",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "porcelain-gallery"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "chrono",
  "porcelain-kit",
@@ -3768,7 +3783,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-kit"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "kurbo 0.13.2",
  "parley",
@@ -3780,15 +3795,35 @@ dependencies = [
 
 [[package]]
 name = "porcelain-kit-build"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "porcelain-theme",
  "slint-build",
 ]
 
 [[package]]
+name = "porcelain-password"
+version = "0.16.0"
+dependencies = [
+ "anyhow",
+ "calloop 0.14.5",
+ "calloop-wayland-source 0.4.2",
+ "dbus",
+ "libc",
+ "porcelain-kit",
+ "porcelain-kit-build",
+ "porcelain-theme",
+ "serde",
+ "serde_json",
+ "slint",
+ "smithay-client-toolkit 0.21.1",
+ "wayland-client",
+ "wayland-protocols",
+]
+
+[[package]]
 name = "porcelain-settings"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -3797,6 +3832,7 @@ dependencies = [
  "libc",
  "log",
  "porcelain-disks",
+ "porcelain-files-helper",
  "porcelain-kit",
  "porcelain-kit-build",
  "porcelain-ui",
@@ -3812,7 +3848,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-shell"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -3837,7 +3873,7 @@ version = "0.1.0"
 
 [[package]]
 name = "porcelain-ui"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "cairo-rs",

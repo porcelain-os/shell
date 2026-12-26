@@ -147,10 +147,11 @@ pub fn plain(trouble: &Trouble) -> String {
     text.into()
 }
 
-/// Why it doesn't open: the title and the text. Nothing for one that is out again.
+/// Why it doesn't open: the title and the text. Nothing for one that is out again, or that someone
+/// gave no password for.
 pub fn why_closed(name: &str, trouble: &Trouble) -> Option<(String, String)> {
     let text = match trouble {
-        Trouble::Gone => return None,
+        Trouble::Gone | Trouble::Stopped => return None,
         Trouble::Unknown => "It's empty, or its format isn't known here.".into(),
         trouble => plain(trouble),
     };
@@ -230,6 +231,9 @@ mod tests {
         assert_eq!(who(&["bash", "vlc"]), "bash and vlc are using it.");
         assert_eq!(why_kept("“A”", &Trouble::Gone), None);
         assert_eq!(why_closed("A", &Trouble::Gone), None);
+        assert_eq!(why_closed("A", &Trouble::Stopped), None);
+        // Nobody may think that it can be taken out.
+        assert!(why_kept("“A”", &Trouble::Stopped).is_some());
         let raw = Trouble::Other("bad option".into());
         let says = "It didn't work: bad option";
         assert_eq!(why_closed("A", &raw).unwrap().1, says);

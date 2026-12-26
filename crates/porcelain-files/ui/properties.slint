@@ -1,6 +1,6 @@
 // The Properties window: what is known about a file, a folder, several of them or a disk.
 import {
-    PorcelainWindow, Theme, Tokens, Colors, Scroller, Segments, Segment, Icon, IconButton, Field, Large, Words, Small, Dropdown, Facts, Fact,
+    PorcelainWindow, Theme, Tokens, Colors, Scroller, Segments, Segment, Icon, IconButton, Field, Large, Words, Small, Dropdown, Facts, Fact, Suggest,
     Line, Toggle, Check, Button, Middle, Dots, Parts, Bar,
 } from "@porcelain";
 
@@ -79,6 +79,49 @@ component Sum inherits HorizontalLayout {
     }
 }
 
+// Whom it belongs to, by name or number.
+component Whose inherits HorizontalLayout {
+    in property <string> name;
+    in-out property <string> text;
+    in property <[string]> found;
+    in property <bool> enabled;
+    in property <bool> wrong;
+    out property <bool> typing: field.typing;
+    callback edited(text: string);
+    callback typed(text: string);
+    callback left;
+    height: Tokens.menu-field-height;
+    Words {
+        text: root.name;
+        quiet: true;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+    }
+    field := Suggest {
+        width: Tokens.menu-width;
+        icon: "";
+        clears: false;
+        text <=> root.text;
+        found: root.found;
+        enabled: root.enabled;
+        wrong: root.wrong;
+        edited(text) => {
+            root.edited(text);
+        }
+        picked(text) => {
+            root.typed(text);
+        }
+        accepted(text) => {
+            root.typed(text);
+        }
+        changed typing => {
+            if !self.typing {
+                root.left();
+            }
+        }
+    }
+}
+
 export component PropertiesWindow inherits PorcelainWindow {
     in property <string> heading;
     in property <[Segment]> tabs;
@@ -108,6 +151,16 @@ export component PropertiesWindow inherits PorcelainWindow {
     in-out property <bool> some-hidden;
 
     in property <[Fact]> owners;
+    // In sudo mode it can be given to others.
+    in property <bool> may-own;
+    in-out property <string> owner;
+    in-out property <string> group;
+    in property <bool> wrong-owner;
+    in property <bool> wrong-group;
+    in property <[string]> people;
+    in property <[string]> groups;
+    out property <bool> types-owner;
+    out property <bool> types-group;
     // Three for the owner, three for the group, three for all others.
     in property <[bool]> rights;
     // Counts up when these were looked at again, also when they are as before.
@@ -140,6 +193,10 @@ export component PropertiesWindow inherits PorcelainWindow {
     callback right(index: int, on: bool);
     callback octal-typed(text: string);
     callback everything-inside;
+    callback owner-edited(text: string, group: bool);
+    callback owner-typed(text: string, group: bool);
+    callback owner-left;
+    callback owner-inside;
     callback compare-typed(text: string);
     callback show-in-disks;
     callback closed;
@@ -336,8 +393,58 @@ export component PropertiesWindow inherits PorcelainWindow {
                 }
                 if root.page == "Permissions": VerticalLayout {
                     spacing: Tokens.space-medium;
-                    Facts {
+                    if !root.may-own: Facts {
                         facts: root.owners;
+                    }
+                    if root.may-own: Whose {
+                        name: "Owner";
+                        text <=> root.owner;
+                        found: root.people;
+                        enabled: !root.applying;
+                        wrong: root.wrong-owner;
+                        changed typing => {
+                            root.types-owner = self.typing;
+                        }
+                        edited(text) => {
+                            root.owner-edited(text, false);
+                        }
+                        typed(text) => {
+                            root.owner-typed(text, false);
+                        }
+                        left => {
+                            root.types-owner = false;
+                            root.owner-left();
+                        }
+                    }
+                    if root.may-own: Whose {
+                        name: "Group";
+                        text <=> root.group;
+                        found: root.groups;
+                        enabled: !root.applying;
+                        wrong: root.wrong-group;
+                        changed typing => {
+                            root.types-group = self.typing;
+                        }
+                        edited(text) => {
+                            root.owner-edited(text, true);
+                        }
+                        typed(text) => {
+                            root.owner-typed(text, true);
+                        }
+                        left => {
+                            root.types-group = false;
+                            root.owner-left();
+                        }
+                    }
+                    if root.may-own && root.folder: HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: "Apply to everything inside";
+                            enabled: !root.applying;
+                            clicked => {
+                                root.owner-inside();
+                            }
+                        }
                     }
                     Line {
                         inset: 0px;

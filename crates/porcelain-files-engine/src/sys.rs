@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::ffi::{CString, OsString};
-use std::fs::{self, File, FileType, Metadata};
+use std::fs::{self, File, Metadata};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd as _, OwnedFd};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
@@ -18,11 +18,12 @@ use rustix::fs::{
     unlinkat,
 };
 use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
 
 use crate::fault::Fault;
 
 /// Which file it is, whatever it is called.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Id {
     device: u64,
     number: u64,
@@ -47,10 +48,11 @@ impl Id {
 }
 
 /// To know a thing again later, for undo.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
     id: Id,
-    kind: FileType,
+    /// As the system numbers it: a file, a folder or a link.
+    kind: u32,
     size: u64,
     /// In seconds.
     modified: i64,
@@ -61,7 +63,7 @@ impl Mark {
         let meta = fs::symlink_metadata(path)?;
         Ok(Self {
             id: Id::of(&meta),
-            kind: meta.file_type(),
+            kind: meta.mode() & libc::S_IFMT,
             size: meta.size(),
             modified: meta.mtime(),
         })
@@ -73,7 +75,7 @@ impl Mark {
     pub fn is_still_at(&self, path: &Path) -> io::Result<bool> {
         let now = Self::at(path)?;
         let same = now.size == self.size && now.modified.abs_diff(self.modified) <= 2;
-        Ok(now.kind == self.kind && (now.id == self.id || same || now.kind.is_dir()))
+        Ok(now.kind == self.kind && (now.id == self.id || same || now.kind == libc::S_IFDIR))
     }
 }
 
@@ -198,6 +200,11 @@ fn place_by_hand(from: &Path, to: &Path) -> io::Result<()> {
             let _ = fs::remove_file(to);
         }
     })
+}
+
+/// A real one, not a link to one.
+pub fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
 }
 
 /// Whether we may add to and take from this folder.

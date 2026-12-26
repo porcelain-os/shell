@@ -49,7 +49,7 @@ fn the_window() {
     let desk = Desk::new();
     // Only this one, to run them side by side.
     let only = std::env::var("FILES_TEST_STEP").ok();
-    let steps: [(&str, Step); 24] = [
+    let steps: [(&str, Step); 25] = [
         ("going around", going_around),
         ("choosing", choosing),
         ("columns", columns),
@@ -70,6 +70,7 @@ fn the_window() {
         ("all of them", everything),
         ("Ctrl+Backspace", ctrl_backspace),
         ("view options", view_options),
+        ("view options in the trash", options_in_trash),
         ("icon size", icon_size),
         ("typing a path", typing_a_path),
         ("deleting for good", deleting_for_good),
@@ -1316,6 +1317,61 @@ fn view_options(desk: &Desk) {
     assert!(screen.names().contains(&"ant".to_owned()));
     let ui = screen.ui();
     assert!(ui.get_hidden() && ui.get_compact() && !ui.get_endings() && !ui.get_folders_first());
+}
+
+fn options_in_trash(desk: &Desk) {
+    let old = [
+        ("b.jpg", 30),
+        (".secret.txt", 20),
+        ("a.txt", 10),
+        ("Folder/x", 1),
+    ];
+    for (name, size) in old {
+        desk.file(&format!("Old/{name}"), vec![b'a'; size]);
+    }
+    for name in ["b.jpg", ".secret.txt", "a.txt", "Folder"] {
+        trash(&desk.home.join("Old").join(name)).unwrap();
+    }
+    let mut screen = list(desk, &desk.home);
+    let places = screen.ui().get_places();
+    let at = places
+        .iter()
+        .position(|place| place.text == "Trash")
+        .unwrap();
+    screen.ui().invoke_went(at as i32);
+    // Emptying takes all of it, so nothing in there is left out.
+    let all = ["Folder", ".secret.txt", "a.txt", "b.jpg"];
+    let sorted = |screen: &Screen| {
+        let mut names = screen.names();
+        names[1..].sort();
+        names
+    };
+    screen.until("all of it", |screen| screen.names().len() == 4);
+    assert_eq!(sorted(&screen), all);
+    screen.ctrl('h');
+    screen.wait(50);
+    assert_eq!(sorted(&screen), all);
+    screen.ctrl('h');
+    screen.ui().invoke_liked("folders-first".into(), false);
+    screen.ui().invoke_liked("endings".into(), false);
+    screen.ui().invoke_liked("compact".into(), true);
+    screen.ui().invoke_sorted(2, false);
+    screen.until("by size", |screen| {
+        screen.names()[1..] == ["a", ".secret", "b"]
+    });
+    // What is chosen goes, not what was at its place before.
+    screen.ui().invoke_clicked(0, 2, false, false);
+    screen.key(Key::Delete);
+    screen.answer("Delete “.secret.txt” for good?", "Delete");
+    screen.until("it's gone", |screen| screen.names()[1..] == ["a", "b"]);
+    screen.ui().invoke_clicked(0, 1, false, false);
+    screen.ui().invoke_preview_acted();
+    screen.until("it's back", |screen| screen.names().len() == 2);
+    assert!(there(desk.home.join("Old/a.txt")));
+    assert!(!there(desk.home.join("Old/.secret.txt")));
+    let left: Vec<_> = trashed().into_iter().filter_map(|one| one.from).collect();
+    assert_eq!(left.len(), 2);
+    assert!(left.contains(&desk.home.join("Old/b.jpg")));
 }
 
 fn icon_size(desk: &Desk) {

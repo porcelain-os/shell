@@ -8,10 +8,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CString, OsStr, OsString};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
@@ -24,6 +24,7 @@ use rustix::io::Errno;
 
 use crate::job::Teller;
 use crate::list::askers;
+use crate::person;
 use crate::trash::{self, INFO, Trashed, bins};
 use crate::{Control, Fault, Phase, Problem, Report, Step, Talk, name, sys};
 
@@ -92,7 +93,7 @@ pub fn delete_all(trashed: &[Trashed], control: &Control, talk: &mut dyn Talk) -
 /// is found there. Where there is no trash it is right there. If it is stopped, or something can't
 /// be deleted, what is still there goes back to its place.
 pub fn delete(paths: &[PathBuf], control: &Control, talk: &mut dyn Talk) -> Report {
-    let moved = trash::trash_all(paths, control, talk);
+    let moved = trash::trash_all_near(paths, control, talk);
     let steps = moved.done.steps.into_iter();
     let trashed: Vec<Trashed> = steps
         .filter_map(|step| match step {
@@ -304,11 +305,10 @@ impl Aside {
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let ours = format!("{mark}{:x}-{time:x}-{count:x}", std::process::id());
         let folder = bin.join(ours);
-        let make = |path: &Path| DirBuilder::new().mode(0o700).create(path);
-        make(&folder)?;
+        person::make_folder(&folder)?;
         let aside = Self::open(bin, folder)?;
         for part in [aside.files(), aside.info()] {
-            if let Err(error) = make(&part) {
+            if let Err(error) = person::make_folder(&part) {
                 aside.close();
                 return Err(error.into());
             }
@@ -474,7 +474,7 @@ impl Aside {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             files => files?,
         };
-        match DirBuilder::new().mode(0o700).create(self.info()) {
+        match person::make_folder(&self.info()) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             made => made?,
         }
@@ -601,7 +601,7 @@ fn swap(one: &Path, empty: &Path) -> io::Result<()> {
         // Some disks don't know how.
         Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {
             fs::rename(one, empty)?;
-            match DirBuilder::new().mode(0o700).create(one) {
+            match person::make_folder(one) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
                 made => made,
             }

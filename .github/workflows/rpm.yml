@@ -147,6 +147,38 @@ jobs:
           sudo chown -R "$USER" target
           cargo run --release --locked -p porcelain-files-engine --example measure -- check /dev/shm
 
+  # Files as an administrator, with the root program behind it: a real systemd starts it, and polkit
+  # is asked. In a container, as it changes /etc.
+  sudo:
+    name: Sudo mode in Files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - name: Start a system
+        run: |
+          docker run -d --name system --privileged --cgroupns=private --tmpfs /run --shm-size 1g \
+            -e container=docker -v "$PWD:/src" -w /src quay.io/fedora/fedora:45 bash -c '
+              dnf5 -y install --setopt=install_weak_deps=False rpm-build dnf5-plugins systemd \
+                polkit sudo util-linux glib2 e2fsprogs &&
+              dnf5 -y builddep --setopt=install_weak_deps=False porcelain/porcelain-shell.spec &&
+              cargo fetch --locked &&
+              exec /usr/lib/systemd/systemd --unit=basic.target'
+          for _ in $(seq 600); do
+            docker exec system systemctl is-system-running 2>/dev/null | grep -q "running\|degraded" && exit
+            [ "$(docker inspect -f '{{.State.Running}}' system)" = true ] || break
+            sleep 1
+          done
+          docker logs system | tail -50
+          exit 1
+
+      - name: Change the system, and be refused
+        # The crates are there already: once systemd runs, names of servers may not be found in here.
+        run: docker exec -e CARGO_ARGS="--locked --offline" system porcelain/test-files-sudo.sh
+
   # Pretended USB sticks in the real kernel, with the real UDisks2. A job of its own, as pulling one
   # out can crash the kernel.
   sticks:
@@ -267,6 +299,57 @@ jobs:
           path: porcelain/rpmbuild/RPMS/*/porcelain-shell-*.rpm
           if-no-files-found: error
 
+  # The window that asks for the password, from the package and with a real polkit. A container with
+  # systemd, because polkit wants to know whose session it is.
+  password:
+    needs: rpm
+    name: Password window
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: porcelain-shell-rpm-x86_64
+          path: rpm
+
+      # Ours, as in the image: it keeps other programs out while the window is open.
+      - name: Get niri
+        run: |
+          curl -fsSL --retry 3 -o rpm/niri.rpm "https://github.com/porcelain-os/niri/releases/download/porcelain-26.04-15/niri-26.04-15.porcelain.fc45.x86_64.rpm"
+          echo "1cfe236466e256acd0e3d9fb781cfa9aba4c4ddce1bf877d6f130d7e32fb56d1  rpm/niri.rpm" | sha256sum -c
+
+      - name: Start a system with this package
+        run: |
+          # Ubuntu keeps programs from looking into each other. Off, or the test couldn't tell
+          # whether the password window keeps them out by itself.
+          sudo sysctl kernel.yama.ptrace_scope=0
+          docker build -t system - <<'EOF'
+          FROM quay.io/fedora/fedora:45
+          RUN dnf5 -y install --setopt=install_weak_deps=False systemd systemd-pam dbus-daemon polkit \
+            sway grim wl-clipboard python3-dbus python3-gobject-base procps-ng util-linux diffutils
+          EOF
+          docker run -d --name system --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp \
+            -v "$PWD:/repo:ro" system /sbin/init
+          docker exec system sh -c 'dnf5 -y install --setopt=install_weak_deps=False $(find /repo/rpm -name "*.rpm") && rpm -q porcelain-shell'
+          # "degraded" is fine: a container has no use for some of it.
+          docker exec system systemctl is-system-running --wait || true
+
+      - name: Ask for the password
+        run: docker exec system /repo/porcelain/test-password.sh /usr/libexec /pictures
+
+      - if: always()
+        run: docker cp system:/pictures pictures
+
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: password-window
+          path: pictures/*.png
+
   # What the Terminal commands really do, in the published Porcelain OS with this package, in a
   # virtual machine. x86 only: GitHub's arm64 runners have no KVM.
   commands:
@@ -353,7 +436,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, files, sticks, partitions, rpm, commands]
+    needs: [test, files, sudo, sticks, partitions, rpm, password, commands]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

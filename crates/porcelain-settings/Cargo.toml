@@ -12,6 +12,7 @@ rust-version = "1.95"
 
 [dependencies]
 porcelain-disks.workspace = true
+porcelain-files-helper.workspace = true
 porcelain-kit.workspace = true
 porcelain-ui.workspace = true
 anyhow.workspace = true

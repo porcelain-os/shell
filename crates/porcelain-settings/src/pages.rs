@@ -7,8 +7,8 @@ use porcelain_ui::config::{
 };
 
 /// The pages that do something on this computer, as icon and name. Without a daemon (`None`)
-/// nothing would follow the ones that depend on it.
-pub fn list(status: Option<&Status>) -> Vec<(&'static str, &'static str)> {
+/// nothing would follow the ones that depend on it. `sudo`: the person may allow Files' sudo mode.
+pub fn list(status: Option<&Status>, sudo: bool) -> Vec<(&'static str, &'static str)> {
     let input = status.is_some_and(|s| s.input);
     let pages = [
         ("sun", "Appearance", true),
@@ -19,6 +19,7 @@ pub fn list(status: Option<&Status>) -> Vec<(&'static str, &'static str)> {
             status.is_some_and(|s| s.night_light.values().any(|can| *can)),
         ),
         ("sidebar", "Dock", true),
+        ("folder", "Files", sudo),
         ("mouse", "Mouse", input),
         (
             "touchpad",
@@ -258,7 +259,10 @@ mod tests {
     use super::*;
 
     fn names(status: Option<&Status>) -> Vec<&'static str> {
-        list(status).into_iter().map(|(_, name)| name).collect()
+        list(status, false)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect()
     }
 
     #[test]
@@ -303,6 +307,7 @@ mod tests {
             ["Appearance", "Displays", "Dock", "Power", "About"]
         );
         assert_eq!(names(None), ["Appearance", "Displays", "Dock", "About"]);
+        assert!(list(None, true).contains(&("folder", "Files")));
     }
 
     #[test]

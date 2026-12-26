@@ -9,14 +9,17 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rustix::fs::{
-    AtFlags, CWD, Dir, FileType, Mode, OFlags, StatxAttributes, StatxFlags, chmod, fstat, open,
-    openat, statfs, statx,
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, StatxAttributes, StatxFlags, chmod, chownat, fstat,
+    open, openat, statfs, statx,
 };
+use rustix::fs::{Gid, Uid};
 use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
 
 use crate::list::Kind;
+use crate::person::person;
 use crate::sys::{EXFAT, FAT, Id};
-use crate::{Control, Fault};
+use crate::{Control, Fault, wire};
 
 /// Often enough to see it grow.
 const TELL: Duration = Duration::from_millis(100); // not a design value
@@ -30,7 +33,7 @@ pub const WRITE: u32 = 0o222;
 const EXECUTE: u32 = 0o111;
 const OWNER: u32 = 0o700;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct About {
     pub kind: Kind,
     pub size: u64,
@@ -48,11 +51,16 @@ pub struct About {
     /// The disk keeps rights for each file. FAT and exFAT don't.
     pub keeps_rights: bool,
     /// Where a link leads. What else is known is about the link itself.
+    #[serde(with = "wire::maybe_path")]
     pub leads_to: Option<PathBuf>,
     id: Id,
 }
 
 impl About {
+    pub fn id(&self) -> Id {
+        self.id
+    }
+
     /// Whether this is about the same thing, whatever it is called now.
     pub fn is_same(&self, other: &Self) -> bool {
         self.id == other.id
@@ -98,7 +106,7 @@ pub fn about(path: &Path) -> Result<About, Fault> {
 
 // ---- How much is in folders
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Count {
     /// Inside, without what was asked about itself.
     pub files: u64,
@@ -213,6 +221,85 @@ pub fn set_rights(path: &Path, seen: &About, mode: u32) -> Result<(), Fault> {
         return Err(Fault::NotAFile);
     }
     Ok(change(&held, mode & 0o7777)?)
+}
+
+/// Gives it to someone else. Linux takes away what let it run as its owner.
+pub fn set_owner(path: &Path, seen: &About, user: u32, group: u32) -> Result<(), Fault> {
+    let (held, now) = hold(CWD, &c_name(path)?)?;
+    if Id::new(now.st_dev, now.st_ino) != seen.id {
+        return Err(Fault::Changed);
+    }
+    Ok(own(&held, user, group)?)
+}
+
+/// The same for all that is in a folder. Says how many didn't work. A file that also has a name
+/// somewhere else is left alone.
+pub fn set_owner_inside(
+    folder: &Path,
+    seen: &About,
+    user: u32,
+    group: u32,
+    control: &Control,
+) -> Result<u64, Fault> {
+    let (held, now) = hold(CWD, &c_name(folder)?)?;
+    if Id::new(now.st_dev, now.st_ino) != seen.id {
+        return Err(Fault::Changed);
+    }
+    let mut failed = 0;
+    own_inside(&held, user, group, 0, control, &mut failed)?;
+    Ok(failed)
+}
+
+fn own(held: &OwnedFd, user: u32, group: u32) -> Result<(), Errno> {
+    let (user, group) = (Uid::from_raw(user), Gid::from_raw(group));
+    chownat(held, c"", Some(user), Some(group), AtFlags::EMPTY_PATH)
+}
+
+fn own_inside(
+    held: &OwnedFd,
+    user: u32,
+    group: u32,
+    depth: usize,
+    control: &Control,
+    failed: &mut u64,
+) -> Result<(), Fault> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let opened = openat(held, c".", flags, Mode::empty());
+    let (Ok(folder), true) = (opened, depth < DEEPEST) else {
+        *failed += 1;
+        return Ok(());
+    };
+    for entry in Dir::read_from(&folder)? {
+        control.check()?;
+        let Ok(entry) = entry else {
+            *failed += 1;
+            break;
+        };
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        let (inner, about) = match hold(&folder, name) {
+            Ok(held) => held,
+            Err(Fault::Gone) => continue,
+            Err(_) => {
+                *failed += 1;
+                continue;
+            }
+        };
+        let is_folder = FileType::from_raw_mode(about.st_mode) == FileType::Directory;
+        if is_folder && is_another_disk(&inner) {
+            continue;
+        }
+        if is_folder {
+            own_inside(&inner, user, group, depth + 1, control, failed)?;
+        }
+        let elsewhere = !is_folder && about.st_nlink > 1;
+        if elsewhere || own(&inner, user, group).is_err() {
+            *failed += 1;
+        }
+    }
+    Ok(())
 }
 
 /// Makes it one that can only be read, or that its owner can change again. Sticks with FAT only know
@@ -335,6 +422,11 @@ fn all_in(
             FileType::RegularFile => {
                 let no_program = now & EXECUTE == 0;
                 let mode = if no_program { mode & !EXECUTE } else { mode };
+                // Root would change it where nobody looks.
+                if person().is_some() && about.st_nlink > 1 {
+                    *failed += 1;
+                    continue;
+                }
                 if now & 0o7777 != rest | mode && change(&inner, rest | mode).is_err() {
                     *failed += 1;
                 }

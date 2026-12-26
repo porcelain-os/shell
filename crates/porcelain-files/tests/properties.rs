@@ -471,6 +471,60 @@ fn a_disk(desk: &Desk) {
     });
 }
 
+/// On a disk that goes away: `porcelain/test-files-sudo.sh` runs it as root, to mount one.
+#[test]
+#[ignore = "mounts something"]
+fn on_a_stick() {
+    let desk = Desk::new();
+    let place = desk.folder("Stick");
+    let run = |program: &str, args: &[&str]| {
+        let mut command = std::process::Command::new(program);
+        command.args(args).arg(&place).status().unwrap().success()
+    };
+    let plug = || {
+        assert!(run("mount", &["-t", "tmpfs", "-o", "size=300M", "stick"]));
+        for i in 0..2000 {
+            desk.file(&format!("Stick/many/{}/{i}", i % 20), "a");
+        }
+        desk.file("Stick/a.txt", vec![b'a'; 200 << 20])
+    };
+    let closes = |screen: &mut Window, what: &str| {
+        screen.until(what, |screen| !screen.files.window.window().is_visible());
+    };
+    let (file, folder) = (plug(), place.join("many"));
+
+    // Looking at it doesn't keep it from being ejected.
+    let mut screens = [one(&desk, &file), one(&desk, &folder), one(&desk, &place)];
+    screens.iter_mut().for_each(|screen| screen.wait(300));
+    assert!(run("umount", &[]), "it is held");
+    screens[..2]
+        .iter_mut()
+        .for_each(|screen| closes(screen, "it closes"));
+
+    // Formatted: another disk is at the same place, with something of the same name.
+    plug();
+    let mut screen = one(&desk, &file);
+    screen.wait(300);
+    assert!(run("umount", &[]));
+    fs::write(plug(), "new").unwrap();
+    screen.wait(300);
+    if screen.files.window.window().is_visible() {
+        assert_eq!(fact(&screen, "Size").as_deref(), Some("3 bytes"));
+    }
+
+    // Taken away while its checksum is worked out and all in it is counted. Nothing breaks that off
+    // here, as a stick that is pulled out does, so it closes when it is through.
+    desk.file("Stick/a.txt", vec![b'a'; 20 << 20]);
+    let mut screens = [one(&desk, &file), one(&desk, &folder)];
+    screens[0].files.window.set_tab(2);
+    screens[0].files.window.invoke_went(2);
+    screens[0].turn();
+    assert!(run("umount", &["-l"]));
+    screens
+        .iter_mut()
+        .for_each(|screen| closes(screen, "it closes"));
+}
+
 #[test]
 #[ignore = "draws pictures"]
 fn pictures() {

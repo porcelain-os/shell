@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.15.0
+Version:        0.16.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -42,7 +42,7 @@ BuildRequires:  pkgconfig(wayland-egl)
 BuildRequires:  pkgconfig(xkbcommon)
 # The tests draw text in the interface font.
 BuildRequires:  redhat-display-fonts
-# %%{_unitdir} and %%{_tmpfilesdir}
+# %%{_unitdir}, %%{_userunitdir}, %%{_sysusersdir} and %%{_tmpfilesdir}
 BuildRequires:  systemd-rpm-macros
 
 # The interface font from the design deck.
@@ -73,6 +73,8 @@ Requires:       glib2
 Requires:       NetworkManager
 Requires:       nftables
 Requires:       sudo
+# Asks who may do what; the password window is its agent.
+Requires:       polkit
 # GPU drivers, loaded at run time.
 Requires:       mesa-dri-drivers
 Requires:       mesa-libEGL
@@ -96,13 +98,19 @@ cat %{SOURCE2} >> .cargo/config.toml
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
-cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-commands
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-files -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings -t %{buildroot}%{_bindir}
 install -Dpm0755 target/release/porcelain-settings-daemon -t %{buildroot}%{_bindir}
+# The sudo mode of Files: always listening, never running unless it's asked.
+install -Dpm0755 target/release/porcelain-files-helper -t %{buildroot}%{_libexecdir}
+install -Dpm0644 data/systemd/porcelain-files-helper.socket "data/systemd/porcelain-files-helper@.service" data/systemd/porcelainfiles.slice -t %{buildroot}%{_unitdir}
+install -dm0755 %{buildroot}%{_unitdir}/sockets.target.wants
+ln -s ../porcelain-files-helper.socket %{buildroot}%{_unitdir}/sockets.target.wants/
+install -Dpm0644 data/polkit/org.porcelain.files.policy -t %{buildroot}%{_datadir}/polkit-1/actions
 # The Terminal commands are one program, which goes by the name it's started with.
 install -Dpm0755 target/release/porcelain-commands -t %{buildroot}%{_libexecdir}
 for command in about brew ereset lockdown open packets speed stimulant unupdate update; do
@@ -116,6 +124,14 @@ install -Dpm0644 data/systemd/bootc-fetch-apply-updates.conf %{buildroot}%{_unit
 install -Dpm0644 data/tmpfiles/porcelain-shell.conf -t %{buildroot}%{_tmpfilesdir}
 install -Dpm0644 data/polkit/50-porcelain-commands.rules -t %{buildroot}%{_datadir}/polkit-1/rules.d
 install -Dpm0644 data/profile/porcelain-{brew,help}.sh -t %{buildroot}%{_sysconfdir}/profile.d
+# Its group (%%files) is how niri tells it from other programs. The window inherits it from the
+# listener, so it has none when anyone else starts it.
+install -Dpm2755 target/release/porcelain-password -t %{buildroot}%{_libexecdir}
+install -Dpm0755 target/release/porcelain-password-window -t %{buildroot}%{_libexecdir}
+install -Dpm0644 data/sysusers/porcelain-password.conf -t %{buildroot}%{_sysusersdir}
+install -Dpm0644 data/systemd-user/porcelain-password.service -t %{buildroot}%{_userunitdir}
+install -dm0755 %{buildroot}%{_userunitdir}/graphical-session.target.wants
+ln -s ../porcelain-password.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
 install -Dpm0644 data/porcelain-{disks,files}.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-{disks,files}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
@@ -151,6 +167,17 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_bindir}/unupdate
 %{_bindir}/update
 %{_libexecdir}/porcelain-commands
+%attr(2755,root,porcelain-password) %{_libexecdir}/porcelain-password
+%{_libexecdir}/porcelain-password-window
+%{_sysusersdir}/porcelain-password.conf
+%{_userunitdir}/porcelain-password.service
+%{_userunitdir}/graphical-session.target.wants/porcelain-password.service
+%{_libexecdir}/porcelain-files-helper
+%{_unitdir}/porcelain-files-helper.socket
+%{_unitdir}/porcelain-files-helper@.service
+%{_unitdir}/porcelainfiles.slice
+%{_unitdir}/sockets.target.wants/porcelain-files-helper.socket
+%{_datadir}/polkit-1/actions/org.porcelain.files.policy
 %{_unitdir}/porcelain-lockdown.service
 %{_unitdir}/porcelain-lockdown-restore.service
 %{_unitdir}/sysinit.target.wants/porcelain-lockdown-restore.service
@@ -172,6 +199,18 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Sat Dec 26 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.16.0-1
+- A window asks for the administrator's password when something needs it, for
+  the whole system. While it is open, no other program sees the keys
+- Files: sudo mode, to change files of the system and of other people. An
+  administrator gives their password once. A small program does each action as
+  root and ends; the window never runs as root. Only for Files, not the Terminal
+- Properties: in sudo mode, the owner and the group can be changed
+- Settings, Files: allow sudo mode or take that back, and always start in it
+- Cancel in the password window isn't an error in Disks and Files
+- Bigger apps in the dock, with a smaller dot under those that are open
+- help in the Terminal ends with our commands. They used to scroll away
+
 * Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.15.0-1
 - Emptying the Trash: it is empty at once, however much is in it, and what was
   in it is removed in the background. The bar goes by what is really removed.

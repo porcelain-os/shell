@@ -9,6 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use porcelain_files_helper::{self as helper, Control, Refusal, State as Sudo, Trouble};
 use porcelain_settings::displays::{self, Output};
 use porcelain_settings::layouts::{self, Choice};
 use porcelain_settings::status::{self, Status};
@@ -51,6 +52,9 @@ struct State {
     /// What the computer can do; `None` without the daemon.
     status: Option<Status>,
     pages: Vec<(&'static str, &'static str)>,
+    /// Whether the person may allow the sudo mode of Files, and whether it is allowed.
+    may_sudo: bool,
+    sudo: bool,
     /// What the sliders, switches and times were set to.
     controls: Option<Controls>,
     /// They were changed in the window, and the file doesn't say so yet.
@@ -106,6 +110,8 @@ pub fn run() -> anyhow::Result<()> {
         more: Vec::new(),
         status: status::load(),
         pages: Vec::new(),
+        may_sudo: helper::may_offer(),
+        sudo: false,
         controls: None,
         unsaved: Timer::default(),
         night: Timer::default(),
@@ -130,6 +136,7 @@ pub fn run() -> anyhow::Result<()> {
     connect_changes(&window, &state);
     connect_controls(&window, &state);
     connect_languages(&window, &state);
+    connect_sudo(&window, &state);
     show(&window, &state);
 
     // Keeps the file's list of displays complete, for whoever edits it by hand.
@@ -278,6 +285,9 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
         show(&window, &shared);
         if window.get_open() == "About" {
             read_about(&window);
+        }
+        if window.get_open() == "Files" {
+            ask_helper(&window, &shared, false, helper::state);
         }
     });
 }
@@ -667,6 +677,8 @@ fn show_settings(window: &ui::SettingsWindow, state: &mut State) {
     }
 
     let can = state.status.clone().unwrap_or_default();
+    page.set_sudo_allowed(state.sudo);
+    page.set_sudo_always(state.sudo && state.settings.files.always_sudo);
     page.set_has_battery(can.battery);
     page.set_can_sleep(can.sleep);
     page.set_has_right_click(can.right_click);
@@ -707,7 +719,7 @@ fn installed_options() -> Option<String> {
 fn show_pages(window: &ui::SettingsWindow, state: &Shared) {
     let (old, new) = {
         let mut state = state.borrow_mut();
-        let new = pages::list(state.status.as_ref());
+        let new = pages::list(state.status.as_ref(), state.may_sudo);
         if state.pages == new {
             return;
         }
@@ -796,6 +808,82 @@ fn read_about(window: &ui::SettingsWindow) {
     });
     if let Err(err) = spawned {
         log::warn!("can't read about the computer: {err}");
+    }
+}
+
+/// The sudo mode of Files. Whether it's allowed isn't in the settings: only the helper changes that,
+/// after the password.
+fn connect_sudo(window: &ui::SettingsWindow, state: &Shared) {
+    let page = window.global::<ui::Settings>();
+    let (weak, shared) = (window.as_weak(), state.clone());
+    page.on_allow_sudo(move |on| {
+        let Some(window) = weak.upgrade() else { return };
+        // It shows what is, not what was asked for.
+        show(&window, &shared);
+        ask_helper(&window, &shared, true, move || match on {
+            // Closing this window takes the question back.
+            true => helper::allow(&Control::new()),
+            false => helper::take_back(),
+        });
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    page.on_always_sudo(move |on| {
+        let Some(window) = weak.upgrade() else { return };
+        change(&window, &shared, |settings| settings.files.always_sudo = on);
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    page.on_sudo_is(move |allowed, failed, waited| {
+        let Some(window) = weak.upgrade() else { return };
+        let page = window.global::<ui::Settings>();
+        if waited {
+            page.set_sudo_asks(false);
+            page.set_sudo_failed(failed);
+        } else if page.get_sudo_asks() {
+            // A newer answer is on its way.
+            return;
+        }
+        if !failed {
+            shared.borrow_mut().sudo = allowed;
+        }
+        show(&window, &shared);
+    });
+}
+
+/// The helper answers when the person did, so this never waits for it. `waited`: they switched
+/// something, and can't switch more until the answer is here.
+fn ask_helper(
+    window: &ui::SettingsWindow,
+    state: &Shared,
+    waited: bool,
+    ask: impl FnOnce() -> Result<Sudo, Trouble> + Send + 'static,
+) {
+    let page = window.global::<ui::Settings>();
+    if page.get_sudo_asks() {
+        return;
+    }
+    page.set_sudo_asks(waited);
+    page.set_sudo_failed(false);
+    let (weak, before) = (window.as_weak(), state.borrow().sudo);
+    let spawned = thread::Builder::new().name("sudo".into()).spawn(move || {
+        let (allowed, failed) = match ask() {
+            Ok(state) => (state.allowed, false),
+            // They said no, which is fine.
+            Err(Trouble::Refused(Refusal::Dismissed)) => (before, false),
+            Err(trouble) => {
+                log::warn!("no answer about sudo mode: {trouble:?}");
+                (before, true)
+            }
+        };
+        let _ = in_window(&weak, move |window| {
+            window
+                .global::<ui::Settings>()
+                .invoke_sudo_is(allowed, failed, waited);
+        });
+    });
+    if let Err(err) = spawned {
+        log::warn!("can't ask about sudo mode: {err}");
+        page.set_sudo_asks(false);
+        page.set_sudo_failed(waited);
     }
 }
 

@@ -13,6 +13,7 @@ use rustix::fs::{AtFlags, CWD, OFlags, SeekFrom, Timespec, Timestamps};
 use rustix::io::Errno;
 
 use crate::job::Teller;
+use crate::person::Owner;
 use crate::space::Space;
 use crate::sys::{self, Held, Stamp};
 use crate::{Fault, OnProblem, Problem};
@@ -47,6 +48,7 @@ pub struct Copier<'a, 'b> {
     pub missed: bool,
     /// How many folders in we are.
     pub depth: usize,
+    pub owner: Owner,
 }
 
 impl Copier<'_, '_> {
@@ -122,8 +124,10 @@ impl Copier<'_, '_> {
         }
         // Last, because a folder that can only be read takes nothing in, and its time changes
         // with every file.
+        let place = to;
         if let (Ok(from), Ok(to)) = (File::open(from), File::open(to)) {
             copy_notes(&from, &to);
+            self.owner.give(place, meta);
             let _ = to.set_permissions(fs::Permissions::from_mode(meta.mode() & 0o777));
             let _ = rustix::fs::futimens(&to, &times(meta));
         }
@@ -138,6 +142,7 @@ impl Copier<'_, '_> {
                 _ => making(error),
             }
         })?;
+        self.owner.give(to, meta);
         let _ = rustix::fs::utimensat(CWD, to, &times(meta), AtFlags::SYMLINK_NOFOLLOW);
         Ok(())
     }
@@ -175,6 +180,7 @@ impl Copier<'_, '_> {
             .mode(0o600)
             .open(to)
             .map_err(making)?;
+        self.owner.give(to, &meta);
         self.fill(&source, &mut target, &meta).inspect_err(|_| {
             let _ = fs::remove_file(to);
         })

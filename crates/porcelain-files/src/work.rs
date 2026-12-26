@@ -6,7 +6,10 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Instant;
 
 use porcelain_disks::{Trouble, Volume};
-use porcelain_files_engine::{Clash, Control, Fault, OnClash, Phase, Progress, Report, Talk};
+use porcelain_files_engine::{
+    Clash, Control, Count, Fault, OnClash, Phase, Progress, Report, Talk,
+};
+use porcelain_files_helper::{State, Trouble as Refused};
 
 use crate::words;
 
@@ -72,6 +75,12 @@ pub enum Told {
     Opened(Volume, Result<PathBuf, Trouble>),
     /// These are let go, or not.
     Ejected(Vec<Volume>, Result<(), Trouble>),
+    /// What is in the things that the question with this number is about.
+    Inside(i32, Count),
+    /// Whether sudo mode can be offered.
+    Sudo(bool),
+    /// It may be turned on, or not. And whether the password was given for it just now.
+    MaySudo(Result<State, Refused>, bool),
 }
 
 /// One piece of work that is going on.
