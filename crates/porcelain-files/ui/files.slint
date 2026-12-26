@@ -2,9 +2,8 @@
 import {
     PorcelainWindow, Art, Theme, Tokens, Picks, Choice, Joined, IconButton, Menus, MenuItem, UprightLine, Line,
     File, Files, FileList, FileColumn, FileColumns, Shelf, FileColumn, Preview, Fact, PathBar, Toolbar, StatusBar, Transfer, State, Scroller, Dialogs, Toasts,
+    Popover, Toggle, Slider, Segments, Small, Words, Middle, Field,
 } from "@porcelain";
-
-export { Art, Theme, Dialogs, Toasts, Menus, File, Shelf }
 
 // Something that is being copied, moved or deleted.
 export struct Work {
@@ -15,16 +14,47 @@ export struct Work {
     paused: bool,
 }
 
+// Something in the view options that is on or off.
+component Option inherits HorizontalLayout {
+    in property <string> name;
+    in-out property <bool> on;
+    callback toggled(on: bool);
+    height: Tokens.settings-segment-height;
+    Words {
+        text: root.name;
+        horizontal-stretch: 1;
+    }
+    Middle {
+        Toggle {
+            name: root.name;
+            on <=> root.on;
+            toggled(on) => {
+                root.toggled(on);
+            }
+        }
+    }
+}
+
 export component FilesWindow inherits PorcelainWindow {
     in property <string> name: "Files";
     in property <[Choice]> places;
     in-out property <int> place;
     in property <[string]> path;
+    // The open folder as it can be typed.
+    in property <string> folder;
     in property <bool> can-back;
     in property <bool> can-forward;
     // 0 icons, 1 list, 2 columns.
     in property <int> view;
     in property <bool> trash;
+    in-out property <bool> hidden;
+    in-out property <bool> endings: true;
+    in-out property <bool> folders-first: true;
+    in-out property <bool> compact;
+    // How large the icons are: from the smallest, 0, to the largest, 1.
+    in-out property <float> picture;
+    // Instead of the path is a field to type one.
+    out property <bool> types-path;
 
     // The folder that icons and the list show, and those of the columns.
     in property <[File]> files;
@@ -55,11 +85,16 @@ export component FilesWindow inherits PorcelainWindow {
 
     callback went(index: int);
     callback ejected(index: int);
+    callback place-menu(index: int, x: length, y: length);
     callback stepped(index: int);
     callback viewed(view: int);
     callback preview-changed(on: bool);
     callback preview-acted;
     callback sorted(column: int, down: bool);
+    callback liked(what: string, on: bool);
+    callback sized(picture: float);
+    // Says whether there is such a place.
+    callback path-typed(path: string) -> bool;
     // The first number is the column.
     callback clicked(column: int, index: int, more: bool, range: bool);
     callback opened(column: int, index: int);
@@ -97,6 +132,37 @@ export component FilesWindow inherits PorcelainWindow {
     public function hold() {
         root.holds += 1;
     }
+    // In columns: a file was chosen by typing its name.
+    private property <int> moves;
+    private property <int> from;
+    public function go-on-from(index: int) {
+        root.from = index;
+        root.moves += 1;
+    }
+    public function show-options() {
+        options.show(knobs.absolute-position.x + knobs.width - options.inside-width, knobs.absolute-position.y + knobs.height + Tokens.space-snug, knobs.absolute-position.y);
+    }
+    function type-path() {
+        root.types-path = true;
+    }
+    function end-path() {
+        if root.types-path {
+            root.types-path = false;
+            root.hold();
+        }
+    }
+    // One notch of the wheel is one step. A touchpad says it in small pieces.
+    private property <length> turned;
+    function zoom(by: length) {
+        root.turned += by;
+        if abs(root.turned / 1px) >= 60 {
+            root.step-size(root.turned > 0px ? 1 : -1);
+            root.turned = 0px;
+        }
+    }
+    function step-size(way: int) {
+        root.sized(root.picture + way * Tokens.space-small / (Tokens.file-icon-largest - Tokens.file-icon-smallest));
+    }
 
     title: root.name;
     // Three whole columns beside the preview, each with the line next to it. niri never opens a
@@ -116,10 +182,21 @@ export component FilesWindow inherits PorcelainWindow {
         background: Theme.glass;
     }
     FocusScope {
+        private property <string> letter;
         focus-on-click: false;
         focus-on-tab-navigation: false;
         capture-key-pressed(event) => {
-            if event.modifiers.alt && event.text == Key.UpArrow {
+            // There the keys belong to the words.
+            if root.types-path {
+                return reject;
+            }
+            if event.modifiers.control && !event.modifiers.shift && event.text == Key.UpArrow {
+                root.act("up");
+            } else if event.modifiers.control && !event.modifiers.shift && event.text == Key.DownArrow {
+                root.act("open");
+            } else if event.modifiers.alt && event.text == Key.Return {
+                root.act("properties");
+            } else if event.modifiers.alt && event.text == Key.UpArrow {
                 root.act("up");
             } else if event.modifiers.alt && event.text == Key.LeftArrow {
                 root.act("back");
@@ -131,21 +208,36 @@ export component FilesWindow inherits PorcelainWindow {
             return accept;
         }
         key-pressed(event) => {
+            if root.types-path {
+                return reject;
+            }
+            // With Caps Lock the letters come large, and small with Shift.
+            self.letter = event.text.to-lowercase();
             if event.modifiers.control {
-                if event.text == "z" && !event.modifiers.shift {
+                if self.letter == "z" && !event.modifiers.shift {
                     root.act("undo");
-                } else if event.text == "y" || event.text == "z" || event.text == "Z" {
+                } else if self.letter == "y" || self.letter == "z" {
                     root.act("redo");
-                } else if event.text == "c" {
+                } else if self.letter == "a" {
+                    root.act("everything");
+                } else if self.letter == "c" {
                     root.act("copy");
-                } else if event.text == "x" {
+                } else if self.letter == "x" {
                     root.act("cut");
-                } else if event.text == "v" {
+                } else if self.letter == "v" {
                     root.act("paste");
-                } else if event.text == "h" {
+                } else if self.letter == "h" {
                     root.act("hidden");
-                } else if event.text == "n" || event.text == "N" {
-                    root.act("new-folder");
+                } else if self.letter == "n" {
+                    root.act(event.modifiers.shift ? "new-folder" : "new-window");
+                } else if self.letter == "i" {
+                    root.act("properties");
+                } else if self.letter == "l" {
+                    root.type-path();
+                } else if self.letter == "w" {
+                    root.act("close");
+                } else if event.text == Key.Backspace {
+                    root.act("trash");
                 } else if event.text == "1" {
                     root.viewed(0);
                 } else if event.text == "2" {
@@ -157,18 +249,28 @@ export component FilesWindow inherits PorcelainWindow {
                 }
                 return accept;
             }
+            if event.modifiers.alt && self.letter == "d" {
+                root.type-path();
+                return accept;
+            }
+            if event.modifiers.alt && self.letter == "p" {
+                root.preview-changed(!root.preview);
+                return accept;
+            }
             if event.modifiers.alt || event.modifiers.meta {
                 return reject;
             }
             if event.text == Key.Delete {
-                root.act("trash");
+                root.act(event.modifiers.shift ? "delete" : "trash");
+            } else if event.text == Key.F4 {
+                root.type-path();
             } else if event.text == Key.F2 {
                 root.act("rename");
             } else if event.text == Key.F5 {
                 root.act("again");
             } else if event.text == Key.Backspace {
                 root.act("up");
-            } else if event.text != Key.Tab && event.text != Key.Backtab && event.text != Key.Escape && event.text != Key.Return && event.text != Key.Shift && event.text != Key.ShiftR && event.text != Key.CapsLock {
+            } else if event.text != Key.Tab && event.text != Key.Backtab && event.text != Key.Escape && event.text != Key.Return && !Theme.only-held(event.text) {
                 root.typed(event.text);
             } else {
                 return reject;
@@ -193,6 +295,9 @@ export component FilesWindow inherits PorcelainWindow {
                         }
                         acted(i) => {
                             root.ejected(i);
+                        }
+                        menu(i, x, y) => {
+                            root.place-menu(i, x, y);
                         }
                         takes(i) => {
                             return root.takes-place(i);
@@ -225,9 +330,46 @@ export component FilesWindow inherits PorcelainWindow {
                     }
                     Rectangle {
                         horizontal-stretch: 1;
-                        // A long way loses its start, never the folder you are in.
-                        clip: true;
+                        // A long way loses its start, never the folder you are in. The field has a
+                        // glow around it.
+                        clip: !root.types-path;
+                        if root.types-path: Field {
+                            private property <bool> has-keyboard: self.typing;
+                            x: Tokens.space-small;
+                            y: (parent.height - self.height) / 2;
+                            width: parent.width - 2 * self.x;
+                            height: Tokens.settings-segment-height;
+                            hint: "Path";
+                            text: root.folder;
+                            init => {
+                                self.take-focus();
+                                self.choose-all();
+                            }
+                            changed has-keyboard => {
+                                if !self.has-keyboard {
+                                    root.types-path = false;
+                                }
+                            }
+                            edited(_) => {
+                                self.wrong = false;
+                            }
+                            accepted(text) => {
+                                if root.path-typed(text) {
+                                    root.end-path();
+                                } else {
+                                    self.wrong = true;
+                                }
+                            }
+                            key(event) => {
+                                if event.text == Key.Escape {
+                                    root.end-path();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
                         way := PathBar {
+                            visible: !root.types-path;
                             x: min(0px, parent.width - self.width);
                             width: self.preferred-width;
                             height: 100%;
@@ -241,6 +383,13 @@ export component FilesWindow inherits PorcelainWindow {
                             dropped(i, copy) => {
                                 root.dropped-step(i, copy);
                             }
+                        }
+                    }
+                    knobs := Joined {
+                        stay: true;
+                        items: [{ icon: "sliders", name: "View options", on: options.open }];
+                        clicked(_) => {
+                            root.show-options();
                         }
                     }
                     Joined {
@@ -312,8 +461,14 @@ export component FilesWindow inherits PorcelainWindow {
                         menu(i, x, y) => {
                             root.menu(0, i, x, y);
                         }
+                        picture: Tokens.file-icon-smallest + root.picture * (Tokens.file-icon-largest - Tokens.file-icon-smallest);
+                        compact: root.compact;
+                        zoomed(by) => {
+                            root.zoom(by);
+                        }
                     }
                     if root.view == 1: FileList {
+                        compact: root.compact;
                         private property <int> enters: root.enters;
                         changed enters => {
                             self.enter();
@@ -389,6 +544,11 @@ export component FilesWindow inherits PorcelainWindow {
                         changed holds => {
                             self.hold();
                         }
+                        private property <int> moves: root.moves;
+                        changed moves => {
+                            self.go-on-from(root.from);
+                        }
+                        compact: root.compact;
                         shelves: root.shelves;
                         active <=> root.active;
                         chosen: root.chosen;
@@ -460,6 +620,82 @@ export component FilesWindow inherits PorcelainWindow {
                 if root.works.length == 0: StatusBar {
                     text: root.count;
                     note: root.room;
+                }
+            }
+        }
+    }
+    options := Popover {
+        // Four words next to each other need more than a menu.
+        inside-width: Tokens.menu-width + 2 * Tokens.space-large;
+        VerticalLayout {
+            padding: Tokens.space-huge;
+            padding-top: Tokens.space-large;
+            padding-bottom: Tokens.space-large;
+            spacing: Tokens.space-medium;
+            Option {
+                name: "Hidden files";
+                on <=> root.hidden;
+                toggled(on) => {
+                    root.liked("hidden", on);
+                }
+            }
+            Option {
+                name: "File extensions";
+                on <=> root.endings;
+                toggled(on) => {
+                    root.liked("endings", on);
+                }
+            }
+            Option {
+                name: "Folders first";
+                on <=> root.folders-first;
+                toggled(on) => {
+                    root.liked("folders-first", on);
+                }
+            }
+            Option {
+                name: "Compact";
+                on <=> root.compact;
+                toggled(on) => {
+                    root.liked("compact", on);
+                }
+            }
+            Line {
+                inset: 0px;
+            }
+            if root.view == 0: HorizontalLayout {
+                spacing: Tokens.space-medium;
+                Words {
+                    text: "Icon size";
+                    horizontal-stretch: 0;
+                }
+                Slider {
+                    name: "Icon size";
+                    horizontal-stretch: 1;
+                    value <=> root.picture;
+                    changed-to(value) => {
+                        root.sized(value);
+                    }
+                }
+            }
+            if root.view == 0: Line {
+                inset: 0px;
+            }
+            VerticalLayout {
+                spacing: Tokens.space-snug;
+                Small {
+                    text: "Sort by";
+                }
+                Segments {
+                    name: "Sort by";
+                    each: (options.inside-width - 2 * Tokens.space-huge - 2 * Tokens.settings-segment-inset) / 4;
+                    choices: [{ text: "Name" }, { text: "Changed" }, { text: "Size" }, { text: "Kind" }];
+                    current <=> root.sort-by;
+                    picked(i) => {
+                        // The newest and the largest are what people look for.
+                        root.down = i == 1 || i == 2;
+                        root.sorted(i, root.down);
+                    }
                 }
             }
         }

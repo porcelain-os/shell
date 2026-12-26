@@ -64,7 +64,22 @@ pub enum Piece {
         drop: f64,
         color: Color,
     },
-    /// An icon at another size than the bar's (the dock's tiles).
+    /// An app's tile of glass; its image is larger by `paint::tile_margin`. `face` runs from its
+    /// top left to its bottom right, `edge` is the line around it, `rim` the light on its edge.
+    Tile {
+        side: f64,
+        corner: f64,
+        face: [Color; 2],
+        edge: Color,
+        rim: [Color; 3],
+    },
+    /// The hover glow around an app's tile; its image is larger by `paint::halo_margin`.
+    Halo {
+        side: f64,
+        corner: f64,
+        color: Color,
+    },
+    /// An icon at another size than the bar's (on an app's tile).
     Glyph { icon: Icon, size: f64, color: Color },
     /// An image from a file (an app's icon, the logo), `size` wide; with `tint`, only its
     /// shape, in that color.
@@ -72,6 +87,14 @@ pub enum Piece {
         path: std::path::PathBuf,
         size: f64,
         tint: Option<Color>,
+    },
+    /// A part of an image from a file, `size` wide, its corners cut off `corner` round (an app's
+    /// icon that is its own tile).
+    ImagePart {
+        path: std::path::PathBuf,
+        size: f64,
+        part: paint::Part,
+        corner: f64,
     },
 }
 
@@ -169,9 +192,35 @@ impl Piece {
                 b.key(),
                 c.key()
             ),
+            Piece::Tile {
+                side,
+                corner,
+                face: [start, end],
+                edge,
+                rim: [a, b, c],
+            } => format!(
+                "tile|{side}|{corner}|{:08x}{:08x}|{:08x}|{:08x}{:08x}{:08x}",
+                start.key(),
+                end.key(),
+                edge.key(),
+                a.key(),
+                b.key(),
+                c.key()
+            ),
+            Piece::Halo {
+                side,
+                corner,
+                color,
+            } => format!("halo|{side}|{corner}|{:08x}", color.key()),
             Piece::Image { path, size, tint } => {
                 format!("image|{size}|{:?}|{}", tint.map(Color::key), path.display())
             }
+            Piece::ImagePart {
+                path,
+                size,
+                part,
+                corner,
+            } => format!("part|{size}|{part:?}|{corner}|{}", path.display()),
         }
     }
 
@@ -186,9 +235,19 @@ impl Piece {
             | Piece::Glow { color, .. }
             | Piece::Glyph { color, .. }
             | Piece::SoftShadow { color, .. }
+            | Piece::Halo { color, .. }
             | Piece::Frame { color, .. } => *color = new,
+            Piece::Tile {
+                face, edge, rim, ..
+            } => {
+                *face = [new; 2];
+                *edge = new;
+                *rim = [new; 3];
+            }
             Piece::Edge { light, .. } => *light = [new; 3],
             Piece::Image { tint, .. } => *tint = Some(new),
+            // It has only its own colors.
+            Piece::ImagePart { .. } => {}
         }
         piece
     }
@@ -266,8 +325,35 @@ impl Piece {
                 image: paint::icon_sized(*icon, *size, scale, *color, None)?,
                 digits: None,
             },
+            Piece::Tile {
+                side,
+                corner,
+                face,
+                edge,
+                rim,
+            } => Painted {
+                image: paint::tile(*side, *corner, *face, *edge, *rim, scale)?,
+                digits: None,
+            },
+            Piece::Halo {
+                side,
+                corner,
+                color,
+            } => Painted {
+                image: paint::halo(*side, *corner, *color, scale)?,
+                digits: None,
+            },
             Piece::Image { path, size, tint } => Painted {
                 image: paint::image(path, *size, scale, *tint)?,
+                digits: None,
+            },
+            Piece::ImagePart {
+                path,
+                size,
+                part,
+                corner,
+            } => Painted {
+                image: paint::image_part(path, *size, *part, *corner, scale)?,
                 digits: None,
             },
         })

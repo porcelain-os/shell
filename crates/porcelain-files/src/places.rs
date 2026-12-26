@@ -18,7 +18,12 @@ pub struct Spot {
     pub is_disk: bool,
     /// The stick that it is.
     pub stick: Option<Volume>,
+    /// What the Disks window knows it by, if that shows it.
+    pub device: Option<String>,
 }
+
+/// The disk that the running system is on, whatever the installer called it.
+pub const SYSTEM: &str = "Porcelain";
 
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from)
@@ -44,6 +49,7 @@ pub fn all(volumes: &[Volume]) -> Vec<Spot> {
         place: Place::Folder(path),
         is_disk,
         stick: None,
+        device: None,
     };
     let mut spots = vec![spot("home", "Home", home.clone(), false)];
     let folders = [
@@ -66,20 +72,31 @@ pub fn all(volumes: &[Volume]) -> Vec<Spot> {
         place: Place::Trash,
         is_disk: false,
         stick: None,
+        device: None,
     });
-    spots.push(spot("hard-drive", "Porcelain", "/".into(), true));
+    spots.push(Spot {
+        device: Some("/".into()),
+        ..spot("hard-drive", SYSTEM, "/".into(), true)
+    });
     for volume in volumes {
         let path = sticks::place(volume).unwrap_or(Path::new(""));
         let name = sticks::name(volume);
         spots.push(Spot {
             stick: Some(volume.clone()),
+            device: Some(volume.device.clone()),
             ..spot("hard-drive", &name, path.to_path_buf(), true)
         });
     }
     let known = |path: &PathBuf| volumes.iter().any(|one| sticks::place(one) == Some(path));
-    for path in disks(&mounts).into_iter().filter(|path| !known(path)) {
+    for (path, device) in disks(&mounts) {
+        if known(&path) {
+            continue;
+        }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        spots.push(spot("hard-drive", &name, path.clone(), true));
+        spots.push(Spot {
+            device,
+            ..spot("hard-drive", &name, path.clone(), true)
+        });
     }
     spots
 }
@@ -97,13 +114,25 @@ fn user_folder(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Sticks and other disks that are in now, from what the system says is mounted.
-fn disks(mounts: &[u8]) -> Vec<PathBuf> {
-    let mut disks: Vec<PathBuf> = mounts
+/// Sticks and other disks that are in now, from what the system says is mounted, with their
+/// devices. Folders of other computers have none, and neither has what is put together from
+/// several disks.
+fn disks(mounts: &[u8]) -> Vec<(PathBuf, Option<String>)> {
+    let mut disks: Vec<_> = mounts
         .split(|&byte| byte == b'\n')
-        .filter_map(|line| line.split(|&byte| byte == b' ').nth(4))
-        .map(|path| PathBuf::from(OsString::from_vec(unescape(path))))
-        .filter(|path| {
+        .filter_map(|line| {
+            let words: Vec<_> = line.split(|&byte| byte == b' ').collect();
+            let path = PathBuf::from(OsString::from_vec(unescape(words.get(4)?)));
+            let end = words.iter().position(|word| *word == b"-");
+            let source = end.and_then(|end| words.get(end + 2));
+            let device = source.and_then(|source| String::from_utf8(unescape(source)).ok());
+            let is_one = |device: &String| {
+                let name = device.strip_prefix("/dev/");
+                name.is_some_and(|name| !name.contains('/') && !name.starts_with("dm-"))
+            };
+            Some((path, device.filter(is_one)))
+        })
+        .filter(|(path, _)| {
             let depth = path.components().count();
             // /run/media/user/NAME, and what is mounted by hand.
             (path.starts_with("/run/media") && depth == 5)
@@ -112,7 +141,7 @@ fn disks(mounts: &[u8]) -> Vec<PathBuf> {
         })
         .collect();
     disks.sort();
-    disks.dedup();
+    disks.dedup_by(|(a, _), (b, _)| a == b);
     disks
 }
 
@@ -202,10 +231,18 @@ mod tests {
         let mounts = b"22 1 0:1 / / rw - xfs /dev/a rw\n\
             30 1 8:1 / /run/media/u/My\\040Stick rw - vfat /dev/b rw\n\
             31 1 8:2 / /home rw - xfs /dev/c rw\n\
-            32 1 8:3 / /mnt rw - ext4 /dev/d rw\n";
+            32 1 8:3 / /mnt rw - ext4 /dev/d rw\n\
+            33 1 0:9 / /mnt/nas rw - nfs4 nas:/dev/x rw\n\
+            34 1 0:8 / /mnt/pool rw - ext4 /dev/mapper/pool-all rw\n";
+        let is = |path: &str, device: Option<&str>| (path.into(), device.map(str::to_owned));
         assert_eq!(
             disks(mounts),
-            [PathBuf::from("/mnt"), "/run/media/u/My Stick".into()]
+            [
+                is("/mnt", Some("/dev/d")),
+                is("/mnt/nas", None),
+                is("/mnt/pool", None),
+                is("/run/media/u/My Stick", Some("/dev/b")),
+            ]
         );
     }
 
@@ -217,6 +254,7 @@ mod tests {
             place: Place::Folder(path.into()),
             is_disk,
             stick: None,
+            device: None,
         };
         let spots = [
             spot("Home", "/home/u", false),

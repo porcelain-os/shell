@@ -5,13 +5,16 @@ import { OverGlass, Groove, Icon, Words, Small, Large, Press, Middle, Tips } fro
 import { Button, Link } from "buttons.slint";
 import { Field } from "fields.slint";
 import { Progress } from "loading.slint";
-import { Opening } from "menus.slint";
+import { Opening, Menus } from "menus.slint";
+import { Dates } from "dates.slint";
 import { PageDots } from "choices.slint";
 
 export struct DialogButton {
     text: string,
     main: bool,
     red: bool,
+    // It can't be pressed now, like while a name isn't allowed.
+    off: bool,
 }
 
 export struct Question {
@@ -31,6 +34,7 @@ export global Dialogs {
     in-out property <int> ticket;
     in-out property <int> answered-ticket;
     in-out property <int> answer: -1;
+    private property <int> lent;
     // `button` is the place of the one that was pressed, or -1 for Esc.
     callback answered(ticket: int, button: int, words: string);
     public function ask(question: Question, words: string) -> int {
@@ -40,7 +44,7 @@ export global Dialogs {
         Tips.open = false;
         Theme.look();
         if !root.open {
-            Theme.borrow-keyboard();
+            root.lent = Theme.borrow-keyboard();
         }
         root.open = true;
         return root.ticket;
@@ -48,7 +52,7 @@ export global Dialogs {
     public function reply(button: int) {
         if root.open {
             root.open = false;
-            Theme.return-keyboard();
+            Theme.return-keyboard(root.lent);
         }
         root.answer = button;
         root.answered-ticket = root.ticket;
@@ -87,6 +91,150 @@ export global Overlays {
             Theme.look();
         }
         root.open = true;
+    }
+}
+
+// How a question looks, and what its keys do. `pressed` says which button, or -1 for Esc.
+component Asked inherits Rectangle {
+    in property <bool> up;
+    in property <string> icon;
+    in property <string> title;
+    in property <string> text;
+    in property <[DialogButton]> buttons;
+    in property <length> above-inside: 0px;
+    in property <length> inside-gap: 0px;
+    out property <length> inside-width: panel.width - 2 * Tokens.dialog-padding;
+    callback pressed(button: int);
+    public function take-focus() {
+        keys.focus();
+    }
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    // Enter is for the main button, and never for one that can't be undone.
+    private property <int> last: root.buttons.length - 1;
+    function press-main() {
+        if root.last >= 0 && root.buttons[root.last].main && !root.buttons[root.last].red && !root.buttons[root.last].off {
+            root.pressed(root.last);
+        }
+    }
+    // A field takes Enter for itself, and counts it. Only one that came through here is meant for
+    // this question, not the one that opened it.
+    private property <bool> entering;
+    private property <int> enters: Theme.enters;
+    changed enters => {
+        if root.up && root.entering {
+            root.press-main();
+        }
+        root.entering = false;
+    }
+    changed up => {
+        root.entering = false;
+    }
+    // Tab goes around inside the question: from its last button back to the first thing in it.
+    function step(forward: bool) {
+        if forward ? turning.has-focus : keys.has-focus {
+            root.turn(forward);
+        }
+        Theme.step-keyboard(forward);
+        if forward ? turning.has-focus : keys.has-focus {
+            root.turn(forward);
+            Theme.step-keyboard(forward);
+        }
+    }
+    function turn(forward: bool) {
+        if forward {
+            keys.focus();
+        } else {
+            turning.focus();
+        }
+    }
+    if root.up: TouchArea {
+        scroll-event(_) => {
+            return accept;
+        }
+    }
+    keys := FocusScope {
+        enabled: root.up;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            root.entering = event.text == Key.Return;
+            return reject;
+        }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.pressed(-1);
+            } else if event.text == Key.Return {
+                root.press-main();
+            } else if event.text == Key.Tab || event.text == Key.Backtab {
+                root.step(event.text == Key.Tab && !event.modifiers.shift);
+            }
+            return accept;
+        }
+        panel := Opening {
+            open: root.up;
+            width: min(Tokens.dialog-width, root.width - Tokens.space-huge);
+            height: dialog.preferred-height;
+            from: Tokens.space-medium;
+            y: max(Tokens.space-small, root.height * 0.42 - self.height / 2) + self.away;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: root.title;
+            OverGlass {
+                width: 100%;
+                height: 100%;
+                radius: Tokens.radius-dialog;
+            }
+            dialog := VerticalLayout {
+                padding: Tokens.dialog-padding;
+                spacing: Tokens.dialog-gap;
+                if root.icon != "": HorizontalLayout {
+                    alignment: start;
+                    Icon {
+                        name: root.icon;
+                        size: Tokens.dock-tile-icon;
+                        ink: Colors.menu-secondary-text;
+                    }
+                }
+                Large {
+                    text: root.title;
+                    wrap: word-wrap;
+                    overflow: clip;
+                }
+                if root.text != "": Words {
+                    text: root.text;
+                    color: Colors.menu-secondary-text;
+                    wrap: word-wrap;
+                    overflow: clip;
+                }
+                VerticalLayout {
+                    padding-top: root.above-inside;
+                    spacing: root.inside-gap;
+                    @children
+                }
+                HorizontalLayout {
+                    padding-top: Tokens.dialog-buttons-gap;
+                    alignment: end;
+                    spacing: Tokens.dialog-gap;
+                    for button[i] in root.buttons: Button {
+                        text: button.text;
+                        main: button.main;
+                        red: button.red;
+                        enabled: !button.off;
+                        clicked => {
+                            root.pressed(i);
+                        }
+                    }
+                }
+            }
+        }
+        // After everything in it: here Tab turns around.
+        turning := FocusScope {
+            width: 0px;
+            height: 0px;
+            enabled: root.up;
+            focus-on-click: false;
+        }
     }
 }
 
@@ -180,97 +328,96 @@ export component MessageLayer inherits Rectangle {
                 field.take-focus();
                 field.choose-all();
             } else {
-                keys.focus();
+                asked.take-focus();
             }
         }
     }
-    function press-main() {
-        if root.question.buttons[root.question.buttons.length - 1].main {
-            Dialogs.reply(root.question.buttons.length - 1);
+    asked := Asked {
+        up: root.asking;
+        icon: root.question.icon;
+        title: root.question.title;
+        text: root.question.text;
+        buttons: root.question.buttons;
+        pressed(button) => {
+            Dialogs.reply(button);
         }
-    }
-    if root.asking: TouchArea {
-        scroll-event(_) => {
-            return accept;
-        }
-    }
-    keys := FocusScope {
-        enabled: root.asking;
-        focus-on-click: false;
-        focus-on-tab-navigation: false;
-        key-pressed(event) => {
-            if event.text == Key.Escape {
-                Dialogs.reply(-1);
-            } else if event.text == Key.Return {
-                root.press-main();
-            } else if event.text == Key.Tab || event.text == Key.Backtab {
-                return reject;
-            }
-            return accept;
-        }
-        Opening {
-            open: root.asking;
-            width: min(Tokens.dialog-width, root.width - Tokens.space-huge);
-            height: dialog.preferred-height;
-            from: Tokens.space-medium;
-            y: root.height * 0.42 - self.height / 2 + self.away;
-            accessible-role: AccessibleRole.groupbox;
-            accessible-label: root.question.title;
-            OverGlass {
+        Rectangle {
+            visible: root.question.hint != "";
+            height: self.visible ? Tokens.menu-field-height : 0px;
+            field := Field {
                 width: 100%;
-                height: 100%;
-                radius: Tokens.radius-dialog;
-            }
-            dialog := VerticalLayout {
-                padding: Tokens.dialog-padding;
-                spacing: Tokens.dialog-gap;
-                if root.question.icon != "": HorizontalLayout {
-                    alignment: start;
-                    Icon {
-                        name: root.question.icon;
-                        size: Tokens.dock-tile-icon;
-                        ink: Colors.menu-secondary-text;
-                    }
-                }
-                Large {
-                    text: root.question.title;
-                    wrap: word-wrap;
-                    overflow: clip;
-                }
-                if root.question.text != "": Words {
-                    text: root.question.text;
-                    color: Colors.menu-secondary-text;
-                    wrap: word-wrap;
-                    overflow: clip;
-                }
-                Rectangle {
-                    visible: root.question.hint != "";
-                    height: self.visible ? Tokens.menu-field-height : 0px;
-                    field := Field {
-                        width: 100%;
-                        enabled: root.asking && root.question.hint != "";
-                        hint: root.question.hint;
-                        text <=> Dialogs.words;
-                        accepted => {
-                            root.press-main();
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    padding-top: Tokens.dialog-buttons-gap;
-                    alignment: end;
-                    spacing: Tokens.dialog-gap;
-                    for button[i] in root.question.buttons: Button {
-                        text: button.text;
-                        main: button.main;
-                        red: button.red;
-                        clicked => {
-                            Dialogs.reply(i);
-                        }
-                    }
-                }
+                enabled: root.asking && root.question.hint != "";
+                hint: root.question.hint;
+                text <=> Dialogs.words;
             }
         }
+    }
+}
+
+// A question with anything in it, like fields, switches or a slider. Put it last in the window and
+// set `open`. A button or Esc closes it, and `answered` says which one: -1 for Esc. Setting `open`
+// to false takes it back without an answer, when what it is about is gone. It has the keyboard from
+// the start; `opened` is the place to give it to a field. For only words, or one name, there is
+// `Dialogs.ask`.
+export component Dialog inherits Rectangle {
+    in-out property <bool> open;
+    in property <string> icon;
+    in property <string> title;
+    in property <string> text;
+    // The main one comes last. Enter presses it, but never a red one.
+    in property <[DialogButton]> buttons;
+    // As wide as what is in it can be.
+    out property <length> inside-width: asked.inside-width;
+    callback opened;
+    callback answered(button: int);
+    private property <bool> up;
+    private property <int> lent;
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    function begin() {
+        Tips.open = false;
+        Theme.look();
+        root.lent = Theme.borrow-keyboard();
+        root.up = true;
+        asked.take-focus();
+        root.opened();
+    }
+    function end() {
+        if root.up {
+            // A list or a calendar that was opened from in here.
+            Menus.close();
+            Dates.close();
+            root.up = false;
+            Theme.return-keyboard(root.lent);
+        }
+    }
+    changed open => {
+        if !root.open {
+            root.end();
+        } else if !root.up {
+            root.begin();
+        }
+    }
+    asked := Asked {
+        up: root.up;
+        icon: root.icon;
+        title: root.title;
+        text: root.text;
+        buttons: root.buttons;
+        above-inside: Tokens.space-small;
+        inside-gap: Tokens.space-medium;
+        pressed(button) => {
+            root.end();
+            root.open = false;
+            root.answered(button);
+            // Asked again right away: nothing noticed that it was closed.
+            if root.open && !root.up {
+                root.begin();
+            }
+        }
+        @children
     }
 }
 

@@ -3,19 +3,28 @@
 //!
 //! Each disk has its own. In it, `files` holds the things and `info` where each one was.
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{
+    DirBuilderExt as _, DirEntryExt as _, MetadataExt as _, OpenOptionsExt as _,
+};
 use std::path::{Path, PathBuf};
+use std::thread;
 
 use chrono::{Local, NaiveDateTime};
 use rustix::io::Errno;
 
-use crate::{Fault, name, sys};
+use crate::job::Teller;
+use crate::list::askers;
+use crate::sys::Mounts;
+use crate::{Control, Fault, Phase, Problem, Report, Step, Talk, name, sys};
 
-const INFO: &str = ".trashinfo";
+pub(crate) const INFO: &str = ".trashinfo";
+/// So many notes are read by one thread.
+const FEW: usize = 512;
 const TIME: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Something in the trash.
@@ -26,7 +35,7 @@ pub struct Trashed {
     /// Where it was. Not known if whoever put it there didn't say.
     pub from: Option<PathBuf>,
     pub when: Option<NaiveDateTime>,
-    info: PathBuf,
+    pub(crate) info: PathBuf,
 }
 
 /// One disk's trash.
@@ -38,14 +47,88 @@ struct Bin {
 
 /// Puts something in the trash of its disk.
 pub fn trash(path: &Path) -> Result<Trashed, Fault> {
+    trash_from(path, &mut Around::default())
+}
+
+/// Puts all these in the trash.
+pub fn trash_all(paths: &[PathBuf], control: &Control, talk: &mut dyn Talk) -> Report {
+    let mut around = Around::default();
+    each(paths, PathBuf::clone, control, talk, |path| {
+        trash_from(path, &mut around).map(|one| Some(Step::Trashed(one)))
+    })
+}
+
+/// Puts all these back where they were.
+pub fn restore_all(trashed: &[Trashed], control: &Control, talk: &mut dyn Talk) -> Report {
+    let path = |one: &Trashed| one.from.clone().unwrap_or_else(|| one.item.clone());
+    each(trashed, path, control, talk, |one| {
+        restore(one).map(|_| None)
+    })
+}
+
+/// The same for each. What doesn't work is left out, unless nothing else would work either.
+fn each<T>(
+    all: &[T],
+    path: impl Fn(&T) -> PathBuf,
+    control: &Control,
+    talk: &mut dyn Talk,
+    mut one: impl FnMut(&T) -> Result<Option<Step>, Fault>,
+) -> Report {
+    let mut report = Report::default();
+    let mut teller = Teller::new(control, talk);
+    teller.now.phase = Phase::Working;
+    teller.now.all_items = all.len() as u64;
+    for thing in all {
+        if let Err(fault) = teller.check() {
+            report.ended = Some(fault);
+            break;
+        }
+        match one(thing) {
+            Ok(step) => report.done.steps.extend(step),
+            Err(fault) if matches!(fault, Fault::DiskGone | Fault::ReadOnly) => {
+                report.ended = Some(fault);
+                break;
+            }
+            Err(fault) => report.problems.push(Problem {
+                path: path(thing),
+                fault,
+            }),
+        }
+        teller.now.items += 1;
+    }
+    report
+}
+
+/// What is the same for many things from one folder, so that it is asked only once.
+#[derive(Default)]
+struct Around {
+    /// As it was given, and its real place.
+    folder: Option<(PathBuf, PathBuf)>,
+    mounts: Mounts,
+}
+
+impl Around {
+    fn real(&mut self, folder: &Path) -> io::Result<PathBuf> {
+        match &self.folder {
+            Some((given, real)) if given == folder => Ok(real.clone()),
+            _ => {
+                let real = fs::canonicalize(folder)?;
+                self.folder = Some((folder.to_path_buf(), real.clone()));
+                Ok(real)
+            }
+        }
+    }
+}
+
+fn trash_from(path: &Path, around: &mut Around) -> Result<Trashed, Fault> {
     let meta = fs::symlink_metadata(path)?;
     let name = path.file_name().ok_or(Fault::BadName)?;
     // Its folder's real place, but if it is a link, the link itself.
-    let folder = fs::canonicalize(path.parent().unwrap_or(Path::new("/")))?;
+    let folder = around.real(path.parent().unwrap_or(Path::new("/")))?;
     let path = folder.join(name);
     // It would go along, and be emptied with the trash.
     if meta.is_dir() {
-        sys::no_disk_in(&path)?;
+        sys::no_disk_among(around.mounts.now()?, &path)?;
     }
     if let Some(home) = home_bin() {
         if path.starts_with(&home.folder) {
@@ -113,6 +196,72 @@ pub fn delete_for_good(trashed: &Trashed) -> Result<(), Fault> {
 
 /// All that is in the trash, on every disk, newest first.
 pub fn trashed() -> Vec<Trashed> {
+    Trash::default()
+        .read()
+        .into_iter()
+        .map(|(one, _)| one)
+        .collect()
+}
+
+/// The trash of all disks, read again and again.
+#[derive(Default)]
+pub struct Trash {
+    /// With the file's number, as another one can take the same name.
+    known: HashMap<PathBuf, (u64, Found)>,
+}
+
+/// Something in the trash, and what it is, if that can be told.
+pub type Found = (Trashed, Option<fs::Metadata>);
+
+impl Trash {
+    /// All that is in it now, newest first. What it knows from the last time isn't read again.
+    pub fn read(&mut self) -> Vec<Found> {
+        let mut old = std::mem::take(&mut self.known);
+        for bin in all_bins() {
+            let files = bin.folder.join("files");
+            let Ok(entries) = fs::read_dir(&files) else {
+                continue;
+            };
+            let mut new = Vec::new();
+            for entry in entries.flatten() {
+                let (item, number) = (entry.path(), entry.ino());
+                match old.remove(&item).filter(|(known, _)| *known == number) {
+                    Some(found) => drop(self.known.insert(item, found)),
+                    None => new.push((item, number)),
+                }
+            }
+            let read = |(item, number): &(PathBuf, u64)| {
+                let meta = fs::symlink_metadata(item).ok();
+                (item.clone(), (*number, (bin.read(item), meta)))
+            };
+            let threads = askers(&files);
+            let share = new.len().div_ceil(threads).max(FEW);
+            thread::scope(|scope| {
+                let shares = new.chunks(share);
+                let shares = shares
+                    .map(|share| scope.spawn(move || share.iter().map(read).collect::<Vec<_>>()));
+                for share in shares.collect::<Vec<_>>() {
+                    self.known
+                        .extend(share.join().expect("reading doesn't panic"));
+                }
+            });
+        }
+        let mut all: Vec<Found> = self
+            .known
+            .values()
+            .map(|(_, found)| found.clone())
+            .collect();
+        all.sort_by(|(a, _), (b, _)| b.when.cmp(&a.when).then_with(|| a.item.cmp(&b.item)));
+        all
+    }
+}
+
+/// The folders of all trashes, whether they are there or not.
+pub(crate) fn bins() -> Vec<PathBuf> {
+    all_bins().into_iter().map(|bin| bin.folder).collect()
+}
+
+fn all_bins() -> Vec<Bin> {
     let tops = tops().into_iter().flat_map(|top| {
         let user = user();
         let own = Bin {
@@ -121,14 +270,7 @@ pub fn trashed() -> Vec<Trashed> {
         };
         shared_bin(&top).into_iter().chain([own])
     });
-    let mut all: Vec<Trashed> = home_bin()
-        .into_iter()
-        .chain(tops)
-        .flat_map(|bin| bin.all())
-        .collect();
-    all.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.item.cmp(&b.item)));
-    all.dedup_by(|a, b| a.item == b.item);
-    all
+    home_bin().into_iter().chain(tops).collect()
 }
 
 impl Bin {
@@ -204,37 +346,31 @@ impl Bin {
         self.folder.join("info").join(info)
     }
 
-    fn all(&self) -> Vec<Trashed> {
-        let Ok(entries) = fs::read_dir(self.folder.join("files")) else {
-            return Vec::new();
+    fn read(&self, item: &Path) -> Trashed {
+        let info = self.info_of(item.file_name().unwrap_or_default());
+        let text = fs::read(&info).unwrap_or_default();
+        let value = |key: &[u8]| {
+            text.split(|&byte| byte == b'\n')
+                .find_map(|line| line.strip_prefix(key))
         };
-        let read = |entry: fs::DirEntry| {
-            let info = self.info_of(&entry.file_name());
-            let text = fs::read(&info).unwrap_or_default();
-            let value = |key: &[u8]| {
-                text.split(|&byte| byte == b'\n')
-                    .find_map(|line| line.strip_prefix(key))
-            };
-            let from = value(b"Path=").and_then(decode).map(PathBuf::from);
-            let from = match &self.top {
-                // Only what is on this disk: a stick could say anything.
-                Some(top) => from
-                    .filter(|path| !path.components().any(|part| part.as_os_str() == ".."))
-                    .map(|path| top.join(path))
-                    .filter(|path| path.starts_with(top)),
-                None => from.filter(|path| path.is_absolute()),
-            };
-            let when = value(b"DeletionDate=")
-                .and_then(|when| std::str::from_utf8(when).ok())
-                .and_then(|when| NaiveDateTime::parse_from_str(when.trim(), TIME).ok());
-            Trashed {
-                item: entry.path(),
-                from,
-                when,
-                info,
-            }
+        let from = value(b"Path=").and_then(decode).map(PathBuf::from);
+        let from = match &self.top {
+            // Only what is on this disk: a stick could say anything.
+            Some(top) => from
+                .filter(|path| !path.components().any(|part| part.as_os_str() == ".."))
+                .map(|path| top.join(path))
+                .filter(|path| path.starts_with(top)),
+            None => from.filter(|path| path.is_absolute()),
         };
-        entries.flatten().map(read).collect()
+        let when = value(b"DeletionDate=")
+            .and_then(|when| std::str::from_utf8(when).ok())
+            .and_then(|when| NaiveDateTime::parse_from_str(when.trim(), TIME).ok());
+        Trashed {
+            item: item.to_path_buf(),
+            from,
+            when,
+            info,
+        }
     }
 }
 

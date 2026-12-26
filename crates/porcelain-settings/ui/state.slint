@@ -22,6 +22,8 @@ export struct Pointer {
     left-handed: bool,
     // Only a touchpad has these.
     tap: bool,
+    // 0: in the corner. 1: with two fingers.
+    right-click: int,
     ignore-while-typing: bool,
 }
 
@@ -83,6 +85,9 @@ export global Settings {
     in-out property <Pointer> mouse;
     in-out property <Pointer> touchpad;
     in-out property <Repeat> repeat;
+    // Whether a touchpad can do both right clicks, and whether one has real buttons.
+    in property <bool> has-right-click;
+    in property <bool> has-touchpad-buttons;
     callback changed();
     callback typed();
     // When night light comes on or goes off next, and the displays that can't do it.

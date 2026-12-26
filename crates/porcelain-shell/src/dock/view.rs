@@ -1,11 +1,12 @@
 //! What the dock shows and where: a compact glass bar centered at the bottom, as wide as what it
 //! holds. The launcher button and the search field, a thin line, then the pinned apps and other
-//! open apps, each icon floating with no box and a running dot under it when it has a window.
+//! open apps, each icon on a small tile of glass and a running dot under it when it has a window.
 //! Icons grow in and narrow away as apps open and close, and the dock widens and narrows with
-//! them. Hover glows around the icon, as everywhere; launching pulses the glow.
+//! them. Hover glows around the tile's edge; launching pulses the glow.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
@@ -16,6 +17,7 @@ use porcelain_ui::render::{Gpu, Rect, Target as RenderTarget};
 use porcelain_ui::theme::*;
 
 use crate::dock::apps::{self, App, Picture};
+use crate::dock::tile::{self, Fits, Place};
 
 /// A tile in the middle of the dock.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +38,8 @@ pub struct Tile {
 pub struct Model {
     pub tiles: Vec<Tile>,
     pub look: Look,
+    /// How other apps' icons sit on their tiles.
+    pub fits: Rc<Fits>,
     pub logo: PathBuf,
     pub reduce_motion: bool,
     /// What's typed in the search field while search is open.
@@ -151,7 +155,7 @@ pub fn layout(
 ) -> DockLayout {
     let palette = &model.look.palette;
     let height = px(f64::from(DOCK_HEIGHT), scale);
-    let tile = px(TILE_SIZE, scale);
+    let slot = px(TILE_SIZE, scale);
     let margin = paint::glow_margin(scale);
     let at = |x: f64| (x * scale).round() as i32;
     let mut placed = Vec::new();
@@ -196,7 +200,7 @@ pub fn layout(
             placed.push(Placed { piece, x, y, alpha });
         };
     let centered = |outer: i32, inner: i32| (outer - inner) / 2;
-    let tile_y = centered(height, tile);
+    let slot_y = centered(height, slot);
 
     // The launcher button: the logo, faint, with no box. It opens app search.
     let mut x = DOCK_PADDING;
@@ -209,8 +213,8 @@ pub fn layout(
     with_glow(
         &mut placed,
         logo,
-        at(x) + centered(tile, logo_px),
-        tile_y + centered(tile, logo_px),
+        at(x) + centered(slot, logo_px),
+        slot_y + centered(slot, logo_px),
         glow(Target::Launcher),
         1.,
     );
@@ -218,9 +222,9 @@ pub fn layout(
         target: Target::Launcher,
         rect: Rect {
             x: at(x),
-            y: tile_y,
-            w: tile,
-            h: tile,
+            y: slot_y,
+            w: slot,
+            h: slot,
         },
     });
     x += TILE_SIZE + DOCK_GAP;
@@ -342,34 +346,23 @@ pub fn layout(
         let w = TILE_SIZE * shown.grow;
         let alpha = shown.grow as f32;
         let target = Target::Tile(tile_id(&t.key));
-        let (piece, size) = match &t.picture {
-            Picture::Glyph(icon) => (
-                Piece::Glyph {
-                    icon: *icon,
-                    size: TILE_ICON_SIZE,
-                    color: palette.text,
-                },
-                TILE_ICON_SIZE,
-            ),
-            Picture::Image(path) => (
-                Piece::Image {
-                    path: path.clone(),
-                    size: APP_ICON_SIZE,
-                    tint: None,
-                },
-                APP_ICON_SIZE,
-            ),
-        };
         // Centered in its (growing) slot.
         let center = x + w / 2.;
-        let size_px = px(size, scale);
-        with_glow(
-            &mut placed,
-            piece,
-            at(center) - size_px / 2,
-            tile_y + centered(tile, size_px),
-            glow(target),
+        let side = px(APP_TILE.side, scale);
+        let place = Place {
+            x: at(center) - side / 2,
+            y: centered(height, side),
+            glow: glow(target),
             alpha,
+        };
+        tile::put(
+            &mut placed,
+            &t.picture,
+            APP_TILE,
+            &model.look,
+            &model.fits,
+            scale,
+            place,
         );
         if !t.windows.is_empty() {
             placed.push(Placed {
@@ -390,9 +383,9 @@ pub fn layout(
                 target,
                 rect: Rect {
                     x: at(x),
-                    y: tile_y,
+                    y: slot_y,
                     w: at(x + w) - at(x),
-                    h: tile,
+                    h: slot,
                 },
             });
         }

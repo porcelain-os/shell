@@ -1,7 +1,7 @@
 // Only for tests (headless.rs). First, the edges of slabs at all kinds of places between pixels.
 import {
     PorcelainWindow, Edge, Segments, Toggle, Radio, Joined, Tabs, Scroller, Dropdown, Sortable, SortItem, AddApp, ListRow, Info, Tips,
-    File, FileList, FileColumns, Shelf, Choice, Picks, PathBar, Carried, Divider, Theme, Preview, TreeItem, Art, Tokens,
+    File, FileList, FileColumns, Shelf, Choice, Picks, PathBar, Carried, Divider, Theme, Preview, TreeItem, Art, Tokens, Dialog, Toggle, CardPick, CardPicks,
     Field, Words, Popover, Menus, Dialogs, Dates, Day,
     Slab, IconButton, Button, Tile, Bud, Files, Tree } from "@porcelain";
 
@@ -164,6 +164,59 @@ export component Known inherits PorcelainWindow {
 }
 
 // Files in a list and in columns, and everything they can be dropped on. `say` tells what happened.
+// A question with a field, a switch and a list in it, over a window with a field of its own.
+export component Formats inherits PorcelainWindow {
+    in-out property <string> text;
+    in-out property <string> name;
+    in-out property <bool> open;
+    in-out property <bool> again;
+    in-out property <bool> on;
+    in property <bool> main;
+    in property <bool> off;
+    out property <int> answers;
+    out property <int> answer: -2;
+    out property <bool> menu-open: Menus.open;
+    out property <bool> asking: Dialogs.open;
+    out property <string> words: Dialogs.words;
+    public function begin() {
+        outside.take-focus();
+    }
+    public function ask() {
+        Dialogs.ask({ title: "Name?", hint: "Name", buttons: [{ text: "Cancel" }, { text: "Create", main: true }] }, "");
+    }
+    public function open-menu() {
+        Menus.show([{ text: "Rename" }], 0px, 0px, 0px, false);
+    }
+    outside := Field { y: 0px; text <=> root.text; accepted => { root.open = true; } }
+    Dialog {
+        open <=> root.open;
+        title: "Format?";
+        buttons: [{ text: "Cancel" }, { text: "Format", main: root.main, red: !root.main, off: root.off }];
+        opened => { inside.take-focus(); }
+        answered(button) => {
+            root.answer = button;
+            root.answers += 1;
+            if root.again {
+                root.again = false;
+                root.open = true;
+            }
+        }
+        inside := Field { text <=> root.name; }
+        Toggle { on <=> root.on; }
+    }
+}
+
+// Rows that come and go.
+export component Partitions inherits PorcelainWindow {
+    in property <[CardPick]> items;
+    in-out property <int> current: -1;
+    out property <int> picks;
+    VerticalLayout {
+        alignment: start;
+        CardPicks { items: root.items; current <=> root.current; picked => { root.picks += 1; } }
+    }
+}
+
 // Very many files as icons.
 export component IconShelf inherits PorcelainWindow {
     in property <[File]> files;
@@ -245,5 +298,19 @@ export component Folders inherits PorcelainWindow {
             start: root.start;
             sorted(column, down) => { root.say("sort " + column + (down ? " down" : "")); }
         }
+    }
+}
+
+// Fields with a text that is too long: one of a given width, and one that shares a row.
+export component Typed inherits PorcelainWindow {
+    in property <string> text;
+    in property <bool> clears;
+    in property <string> note;
+    out property <length> shared: beside.width;
+    Field { x: 20px; y: 20px; width: 200px; text: root.text; clears: root.clears; note: root.note; }
+    HorizontalLayout {
+        x: 20px; y: 140px; width: 440px; height: 36px; spacing: 12px;
+        beside := Field { text: root.text; }
+        Field { }
     }
 }

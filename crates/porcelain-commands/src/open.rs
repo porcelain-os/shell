@@ -14,10 +14,31 @@ use porcelain_ui::apps::{self, App};
 use porcelain_ui::niri::{self, Window};
 use serde_json::json;
 
+use crate::help::Help;
 use crate::{system, ui};
 
-const USAGE: &str =
-    "usage: open [-a app] [-b app-id] [-e] [-t] [-f] [-n] [-u link] [-W] [file ...] [--args ...]";
+pub const HELP: Help = Help {
+    name: "open",
+    short: "Opens files, folders and links in the right app",
+    usage: "open [-efntW] [-a app | -b app-id] [-u link] [file ...] [--args ...]",
+    more: "",
+    options: &[
+        ("-a app", "In this app. Without a file, the app itself."),
+        ("-b app-id", "The same, by the app's id"),
+        ("-e", "In Text Editor"),
+        ("-t", "In the app for text files"),
+        ("-f", "Text from another command"),
+        ("-n", "A new window, also when the app is open"),
+        ("-u link", "A link, also when a file has that name"),
+        ("-W", "Waits until the app's windows are closed"),
+        ("--args ...", "The rest goes to the app"),
+    ],
+    examples: &[
+        ("open .", "This folder, in Files"),
+        ("open -a Settings", "The app itself"),
+        ("ls | open -f", "The list in Text Editor"),
+    ],
+};
 const TEXT_EDITOR: &str = "org.gnome.TextEditor";
 /// How long an app has to show its first window.
 const PATIENCE: Duration = Duration::from_secs(30); // not a design value
@@ -84,11 +105,11 @@ fn parse(args: &[String]) -> Option<Options> {
 }
 
 pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
-    if let Some(done) = ui::usage(args, USAGE) {
+    if let Some(done) = ui::usage(args, &HELP) {
         return Ok(done);
     }
     let Some(options) = parse(args) else {
-        return ui::wrong(USAGE);
+        return ui::wrong(&HELP);
     };
     if env::var_os("NIRI_SOCKET").is_none() {
         bail!("only works on the desktop");
@@ -401,6 +422,17 @@ mod tests {
     fn of(text: &str) -> Option<Options> {
         let args: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
         parse(&args)
+    }
+
+    #[test]
+    fn help_has_every_flag() {
+        for flag in ('a'..='z').chain('A'..='Z') {
+            let told = HELP
+                .options
+                .iter()
+                .any(|(option, _)| option.starts_with(&format!("-{flag}")));
+            assert_eq!(told, of(&format!("-{flag} x y")).is_some(), "-{flag}");
+        }
     }
 
     #[test]

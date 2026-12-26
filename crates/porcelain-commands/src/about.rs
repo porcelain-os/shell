@@ -4,16 +4,24 @@ use std::process::ExitCode;
 
 use porcelain_ui::about;
 
+use crate::help::Help;
 use crate::ui;
 
-const USAGE: &str = "usage: about";
+pub const HELP: Help = Help {
+    name: "about",
+    short: "This computer and its version of Porcelain OS",
+    usage: "about",
+    more: "Shows the same as About in Settings.",
+    options: &[],
+    examples: &[],
+};
 
 pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
-    if let Some(done) = ui::usage(args, USAGE) {
+    if let Some(done) = ui::usage(args, &HELP) {
         return Ok(done);
     }
     if !args.is_empty() {
-        return ui::wrong(USAGE);
+        return ui::wrong(&HELP);
     }
     let about = about::read();
     println!(

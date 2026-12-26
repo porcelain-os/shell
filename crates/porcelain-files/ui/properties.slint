@@ -1,0 +1,455 @@
+// The Properties window: what is known about a file, a folder, several of them or a disk.
+import {
+    PorcelainWindow, Theme, Tokens, Colors, Scroller, Segments, Segment, Icon, IconButton, Field, Large, Words, Small, Dropdown, Facts, Fact,
+    Line, Toggle, Check, Button, Middle, Dots, Parts, Bar,
+} from "@porcelain";
+
+component Switch inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> on;
+    callback toggled(on: bool);
+    height: Tokens.menu-row-height;
+    Words {
+        text: root.text;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+    }
+    Middle {
+        Toggle {
+            name: root.text;
+            enabled: root.enabled;
+            on <=> root.on;
+            toggled(on) => {
+                root.toggled(on);
+            }
+        }
+    }
+}
+
+// One checksum, with a button that copies it.
+component Sum inherits HorizontalLayout {
+    in property <Fact> sum;
+    spacing: Tokens.space-small;
+    // As high as two lines from the start, so that nothing moves when they are there.
+    min-height: Tokens.button-icon-button;
+    Words {
+        width: Tokens.settings-preview-dock-width;
+        text: root.sum.name;
+        quiet: true;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        value := Words {
+            width: 100%;
+            text: root.sum.value;
+            wrap: char-wrap;
+            vertical-alignment: center;
+        }
+        if root.sum.waits: Dots {
+            x: 0px;
+            y: (parent.height - self.height) / 2;
+        }
+        // The clipboard takes what is chosen in a field.
+        words := TextInput {
+            visible: false;
+            text: root.sum.value;
+        }
+    }
+    Middle {
+        IconButton {
+            private property <bool> done;
+            icon: self.done ? "check" : "copy";
+            name: "Copy";
+            enabled: !root.sum.waits && root.sum.value != "";
+            clicked => {
+                words.select-all();
+                words.copy();
+                self.done = true;
+            }
+            Timer {
+                interval: Tokens.notice-toast-stay;
+                running: parent.done;
+                triggered => {
+                    parent.done = false;
+                }
+            }
+        }
+    }
+}
+
+export component PropertiesWindow inherits PorcelainWindow {
+    in property <string> heading;
+    in property <[Segment]> tabs;
+    in-out property <int> tab;
+    in property <string> picture;
+    in-out property <string> name;
+    in property <string> last-name;
+    // It can get another name.
+    in property <bool> renames;
+    in property <bool> renaming;
+    in property <string> wrong-name;
+
+    in property <[string]> apps;
+    // Not known yet. The row is there already, so that the window opens with room for it.
+    in property <bool> finds-apps;
+    in-out property <int> app;
+    in property <[Fact]> facts;
+    // More than one: a mark can be on some of them.
+    in property <bool> several;
+    in property <bool> has-read-only;
+    in property <bool> may-read-only;
+    in-out property <bool> read-only;
+    in-out property <bool> some-read-only;
+    in property <bool> has-hidden;
+    in property <bool> may-hide;
+    in-out property <bool> is-hidden;
+    in-out property <bool> some-hidden;
+
+    in property <[Fact]> owners;
+    // Three for the owner, three for the group, three for all others.
+    in property <[bool]> rights;
+    // Counts up when these were looked at again, also when they are as before.
+    in property <int> looks;
+    in property <bool> may-rights;
+    in-out property <string> octal;
+    in property <bool> wrong-octal;
+    in property <bool> folder;
+    in property <bool> applying;
+
+    in property <[Fact]> sums;
+    in-out property <string> compare;
+    // "SHA-256 matches", and whether it does.
+    in property <string> compared;
+    in property <bool> matches;
+
+    in property <bool> disk;
+    in property <[Bar]> bars;
+    in property <float> whole;
+    in property <float> free;
+    in property <string> free-text;
+
+    out property <bool> types-octal;
+    callback went(tab: int);
+    callback renamed(name: string);
+    callback edited;
+    callback app-picked(index: int);
+    callback set-read-only(on: bool);
+    callback set-hidden(on: bool);
+    callback right(index: int, on: bool);
+    callback octal-typed(text: string);
+    callback everything-inside;
+    callback compare-typed(text: string);
+    callback show-in-disks;
+    callback closed;
+    // Called from other threads.
+    callback news;
+    callback settings-changed;
+
+    private property <string> page: root.tabs.length > 0 ? root.tabs[root.tab].text : "General";
+    private property <length> inside: root.width - 2 * Tokens.space-huge;
+
+    title: root.heading;
+    forward-focus: keys;
+    preferred-width: Tokens.dialog-width + 4 * Tokens.space-huge;
+    preferred-height: page.preferred-height;
+    min-width: Tokens.dialog-width;
+    min-height: Tokens.dialog-width;
+
+    // The glass: niri blurs what's behind it.
+    Rectangle {
+        background: Theme.glass;
+    }
+    keys := FocusScope {
+        // It has the keyboard until something in it does.
+        focus-on-tab-navigation: false;
+        private property <string> letter;
+        key-pressed(event) => {
+            self.letter = event.text.to-lowercase();
+            if event.text == Key.Escape || (event.modifiers.control && self.letter == "w") {
+                root.closed();
+                return accept;
+            }
+            return reject;
+        }
+        Scroller {
+            width: 100%;
+            height: 100%;
+            content-height: page.preferred-height;
+            page := VerticalLayout {
+                y: 0px;
+                width: 100%;
+                height: self.preferred-height;
+                alignment: start;
+                padding: Tokens.space-huge;
+                padding-top: Tokens.space-medium;
+                spacing: Tokens.space-large;
+                if root.tabs.length > 1: Segments {
+                    name: "Page";
+                    each: (root.inside - 2 * Tokens.settings-segment-inset) / root.tabs.length;
+                    choices: root.tabs;
+                    current <=> root.tab;
+                    picked(i) => {
+                        root.went(i);
+                    }
+                }
+                if root.page == "General": VerticalLayout {
+                    spacing: Tokens.space-small;
+                    HorizontalLayout {
+                        spacing: Tokens.space-medium;
+                        Middle {
+                            Icon {
+                                name: root.picture;
+                                size: Tokens.file-picture;
+                            }
+                        }
+                        if root.renames: Middle {
+                            horizontal-stretch: 1;
+                            Field {
+                                text <=> root.name;
+                                enabled: !root.renaming;
+                                wrong: root.wrong-name != "";
+                                edited => {
+                                    root.edited();
+                                }
+                                accepted => {
+                                    root.renamed(root.name);
+                                }
+                                key(event) => {
+                                    if event.text == Key.Escape && root.name != root.last-name {
+                                        root.name = root.last-name;
+                                        root.edited();
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                            }
+                        }
+                        if root.renames && root.name != root.last-name && root.name != "" && !root.renaming: Middle {
+                            Button {
+                                text: "Rename";
+                                enabled: root.wrong-name == "";
+                                clicked => {
+                                    root.renamed(root.name);
+                                }
+                            }
+                        }
+                        if root.renaming: Middle {
+                            Dots { }
+                        }
+                        if !root.renames: Middle {
+                            horizontal-stretch: 1;
+                            Large {
+                                text: root.name;
+                            }
+                        }
+                    }
+                    if root.wrong-name != "": Small {
+                        text: root.wrong-name;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.page == "General" && root.bars.length > 0: Parts {
+                    parts: root.bars;
+                    whole: root.whole;
+                    free: root.free;
+                    free-text: root.free-text;
+                }
+                if root.page == "General" && (root.apps.length > 0 || root.finds-apps): HorizontalLayout {
+                    height: Tokens.menu-row-height;
+                    Words {
+                        text: "Opens with";
+                        quiet: true;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    if root.finds-apps: Middle {
+                        Dots { }
+                    }
+                    if !root.finds-apps: Dropdown {
+                        name: "Opens with";
+                        choices: root.apps;
+                        current <=> root.app;
+                        picked(i) => {
+                            root.app-picked(i);
+                        }
+                    }
+                }
+                if root.page == "General": Facts {
+                    facts: root.facts;
+                }
+                if root.page == "General" && !root.several && (root.has-read-only || root.has-hidden): VerticalLayout {
+                    Line {
+                        inset: 0px;
+                    }
+                    if root.has-read-only: Switch {
+                        text: "Read-only";
+                        enabled: root.may-read-only;
+                        on <=> root.read-only;
+                        toggled(on) => {
+                            root.set-read-only(on);
+                        }
+                    }
+                    if root.has-hidden: Switch {
+                        text: "Hidden";
+                        enabled: root.may-hide;
+                        on <=> root.is-hidden;
+                        toggled(on) => {
+                            root.set-hidden(on);
+                        }
+                    }
+                }
+                if root.page == "General" && root.several && (root.has-read-only || root.has-hidden): VerticalLayout {
+                    spacing: Tokens.space-medium;
+                    Line {
+                        inset: 0px;
+                    }
+                    if root.has-read-only: Check {
+                        text: "Read-only";
+                        enabled: root.may-read-only;
+                        on <=> root.read-only;
+                        some <=> root.some-read-only;
+                        toggled(on) => {
+                            root.set-read-only(on);
+                        }
+                    }
+                    if root.has-hidden: Check {
+                        text: "Hidden";
+                        enabled: root.may-hide;
+                        on <=> root.is-hidden;
+                        some <=> root.some-hidden;
+                        toggled(on) => {
+                            root.set-hidden(on);
+                        }
+                    }
+                }
+                if root.disk: HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        icon: "hard-drive";
+                        text: "Show in Disks";
+                        clicked => {
+                            root.show-in-disks();
+                        }
+                    }
+                }
+                if root.page == "Permissions": VerticalLayout {
+                    spacing: Tokens.space-medium;
+                    Facts {
+                        facts: root.owners;
+                    }
+                    Line {
+                        inset: 0px;
+                    }
+                    HorizontalLayout {
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                        for what in ["Read", "Write", "Execute"]: Small {
+                            width: Tokens.field-narrowest;
+                            text: what;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    for who[i] in ["Owner", "Group", "Others"]: HorizontalLayout {
+                        height: Tokens.check-height;
+                        Words {
+                            text: who;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        for what[j] in ["read", "write", "execute"]: Rectangle {
+                            width: Tokens.field-narrowest;
+                            Check {
+                                private property <int> looks: root.looks;
+                                x: (parent.width - Tokens.check-size) / 2;
+                                width: Tokens.check-size;
+                                enabled: root.may-rights && !root.applying;
+                                accessible-label: who + ": " + what;
+                                changed looks => {
+                                    self.on = root.rights[3 * i + j];
+                                }
+                                init => {
+                                    self.on = root.rights[3 * i + j];
+                                }
+                                toggled(on) => {
+                                    root.right(3 * i + j, on);
+                                }
+                            }
+                        }
+                    }
+                    Line {
+                        inset: 0px;
+                    }
+                    HorizontalLayout {
+                        Words {
+                            text: "Octal";
+                            quiet: true;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Field {
+                            width: Tokens.field-narrowest;
+                            text <=> root.octal;
+                            enabled: root.may-rights && !root.applying;
+                            wrong: root.wrong-octal;
+                            changed typing => {
+                                root.types-octal = self.typing;
+                                if !self.typing {
+                                    root.octal-typed(root.octal);
+                                }
+                            }
+                            accepted => {
+                                root.octal-typed(root.octal);
+                            }
+                        }
+                    }
+                    if root.folder: HorizontalLayout {
+                        alignment: start;
+                        spacing: Tokens.space-medium;
+                        Button {
+                            text: "Apply to everything inside";
+                            enabled: root.may-rights && !root.applying;
+                            clicked => {
+                                root.everything-inside();
+                            }
+                        }
+                        if root.applying: Middle {
+                            Dots { }
+                        }
+                    }
+                }
+                if root.page == "Checksums": VerticalLayout {
+                    spacing: Tokens.space-medium;
+                    for sum in root.sums: Sum {
+                        sum: sum;
+                    }
+                    Line {
+                        inset: 0px;
+                    }
+                    Field {
+                        hint: "Compare with";
+                        clears: true;
+                        text <=> root.compare;
+                        edited(text) => {
+                            root.compare-typed(text);
+                        }
+                    }
+                    if root.compared != "": HorizontalLayout {
+                        alignment: start;
+                        spacing: Tokens.space-small;
+                        Icon {
+                            name: root.matches ? "check" : "x";
+                            size: Tokens.bar-icon-size;
+                        }
+                        Words {
+                            text: root.compared;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

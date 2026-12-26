@@ -65,6 +65,8 @@ pub enum By {
 pub struct Order {
     pub by: By,
     pub down: bool,
+    /// Files don't mix with them.
+    pub folders_first: bool,
 }
 
 /// Reads a folder and hands over what is in it, some at a time, in no order. Pieces of copies that
@@ -172,6 +174,17 @@ fn times_waited() -> i64 {
     }
 }
 
+/// How many threads to ask with where each has much to wait for, by the same rules as above.
+pub(crate) fn askers(folder: &Path) -> usize {
+    let kind = File::open(folder).map_or(0, |folder| kind_of_disk(&folder));
+    // They only wait for the disk, so there can be more than for asking alone.
+    if matches!(kind, EXT4 | BTRFS) {
+        ASKERS * 4
+    } else {
+        1
+    }
+}
+
 const EXT4: u32 = 0xef53;
 const BTRFS: u32 = 0x9123_683e;
 
@@ -234,7 +247,7 @@ pub(crate) fn ask(folder: &File, names: Vec<(OsString, FileType)>) -> Vec<Entry>
     names.into_iter().filter_map(one).collect()
 }
 
-/// The order to show them in: folders first, then as people count, so 2 comes before 10.
+/// The order to show them in, as people count, so 2 comes before 10.
 pub fn sort(entries: &[Entry], order: Order) -> Vec<u32> {
     // Comparing plain bytes is much faster than working out each name again and again.
     let keys: Vec<Box<[u8]>> = {
@@ -273,7 +286,10 @@ pub fn sort(entries: &[Entry], order: Order) -> Vec<u32> {
     sorted.sort_unstable_by(|&a, &b| {
         let (a, b) = (a as usize, b as usize);
         let (one, other) = (&entries[a], &entries[b]);
-        let folders = other.kind.is_folder().cmp(&one.kind.is_folder());
+        let folders = match order.folders_first {
+            true => other.kind.is_folder().cmp(&one.kind.is_folder()),
+            false => Ordering::Equal,
+        };
         let turned = |found: Ordering| if order.down { found.reverse() } else { found };
         folders.then_with(|| match order.by {
             By::Name => turned(by_name(a, b)),
@@ -359,7 +375,19 @@ mod tests {
     }
 
     fn sorted(entries: &[Entry], by: By, down: bool) -> Vec<&str> {
-        sort(entries, Order { by, down })
+        let folders_first = true;
+        in_order(
+            entries,
+            Order {
+                by,
+                down,
+                folders_first,
+            },
+        )
+    }
+
+    fn in_order(entries: &[Entry], order: Order) -> Vec<&str> {
+        sort(entries, order)
             .into_iter()
             .map(|at| entries[at as usize].name.to_str().unwrap())
             .collect()
@@ -404,6 +432,25 @@ mod tests {
                 name
             })
         );
+    }
+
+    #[test]
+    fn folders_among_the_files() {
+        let entries = [
+            entry("b.txt", Kind::File, 5),
+            entry("Music", Kind::Folder, 0),
+            entry("a.zip", Kind::File, 9),
+            entry("zoo.txt", Kind::File, 1),
+        ];
+        let order = |by, down| Order {
+            by,
+            down,
+            folders_first: false,
+        };
+        let names = in_order(&entries, order(By::Name, false));
+        assert_eq!(names, ["a.zip", "b.txt", "Music", "zoo.txt"]);
+        let names = in_order(&entries, order(By::Name, true));
+        assert_eq!(names, ["zoo.txt", "Music", "b.txt", "a.zip"]);
     }
 
     #[test]

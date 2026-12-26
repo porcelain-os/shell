@@ -115,7 +115,7 @@ fn defaults() -> Value {
         },
         "touchpad": {
             "natural_scroll": true, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false,
-            "tap_to_click": true, "ignore_while_typing": true
+            "tap_to_click": true, "right_click": "corner", "ignore_while_typing": true
         },
         "keyboard": { "repeat_delay": 600, "repeat_rate": 25 }
     })
@@ -137,6 +137,7 @@ fn every_setting_reaches_niri() {
         ("touchpad", "scroll_speed", json!(0.5)),
         ("touchpad", "left_handed", json!(true)),
         ("touchpad", "tap_to_click", json!(false)),
+        ("touchpad", "right_click", json!("two_fingers")),
         ("touchpad", "ignore_while_typing", json!(false)),
         ("keyboard", "switch_shortcut", json!("super_space")),
         ("keyboard", "switch_shortcut", json!("alt_shift")),
@@ -175,6 +176,7 @@ fn niri_never_gets_what_it_would_refuse() {
         true,
         &json!({
             "mouse": { "speed": 7.0, "scroll_speed": 0.0 },
+            "touchpad": { "right_click": "elbow" },
             "keyboard": {
                 "repeat_rate": 5000,
                 "layouts": [
@@ -187,6 +189,7 @@ fn niri_never_gets_what_it_would_refuse() {
     let request = session.request();
     assert_eq!(request["mouse"]["speed"], 1.0);
     assert_eq!(request["mouse"]["scroll_speed"], 0.1);
+    assert_eq!(request["touchpad"]["right_click"], "corner");
     assert_eq!(request["keyboard"]["repeat_rate"], 100);
     let layouts = &request["keyboard"]["layouts"];
     assert_eq!(

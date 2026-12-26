@@ -2,7 +2,7 @@
 # the design repository and sync. tests/untouched.rs checks these fingerprints.
 d6fcdd729f6ae51e  Cargo.toml
 b0387ced2a10886f  src/lib.rs
-6fe4169a6808bb80  src/tokens.rs
+b4da4abbf710cad8  src/tokens.rs
 7523d9bda77c297f  niri/porcelain.kdl
-dee5f3f2a64139d3  slint/tokens.slint
+5979b480a6e72bf7  slint/tokens.slint
 15bcb66878f680da  tests/untouched.rs

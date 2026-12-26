@@ -173,8 +173,9 @@ after the key each banner was drawn and shown. niri logs when it got on the scre
 ## The dock
 
 The dock at the bottom of every output: a compact glass bar 12 px above the bottom edge,
-60 px tall, centered and as wide as what it holds. Icons float with no box behind them; new
-ones grow in and closed ones narrow away (220 ms), and the dock widens and narrows with them.
+60 px tall, centered and as wide as what it holds. Each app's icon stands on a small tile of
+glass; new ones grow in and closed ones narrow away (220 ms), and the dock widens and narrows with
+them.
 
 - Left: the launcher button (the Porcelain logo, no box) and the search field.
 - Search: Windows 10's behavior with Porcelain's look. Clicking the field or the logo, or
@@ -190,13 +191,19 @@ ones grow in and closed ones narrow away (220 ms), and the dock widens and narro
   app focuses its window (cycling through its windows, and restoring a minimized one), or
   starts it; starting pulses its glow. Apps come from their `.desktop` files; icons from the
   hicolor theme (SVG or PNG), and Porcelain's own apps are drawn as 1 px Feather glyphs.
+- The tiles (`dock/tile.rs`, the search results have them too): another app's icon stands on the
+  same tile as ours. One that fills its square becomes the tile: the empty edge around it and its
+  corners are cut. One with little color that would vanish, pale in light mode or dark in dark mode,
+  gets the opposite tile. The limits are design tokens (`app-tile`).
+  This is found out the first time an icon is shown, and again when the apps are read again.
 - No trash until there is a file manager.
 
 It slides away from maximized windows like the bar, coming back at the bottom edge. It never
 magnifies. Its namespace is `porcelain-dock`; niri blurs it with a 16 px corner radius.
 
 `porcelain-shell --preview-dock dock.png [--dark] [--scale 1.5] [--hover] [--grow 0..1]
-[--search QUERY]` draws it with sample apps, and with `--search` the results panel above it
+[--search QUERY] [--icon FILE]...` draws it with sample apps, with `--search` the results panel
+above it, and with `--icon` how an app's icon sits on its tile
 (also a development feature: `cargo run -p porcelain-shell --features preview -- --preview-dock …`).
 
 ## porcelain-settings
@@ -214,8 +221,8 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
   next, and which displays can't do it.
 - Dock: the pinned apps. Drag them into order (or Alt with the arrow keys), remove them (the x,
   or Delete), and add others.
-- Mouse and Touchpad, a page each: speed, scrolling, left-handed, and for a touchpad tapping and
-  a rest while typing.
+- Mouse and Touchpad, a page each: speed, scrolling, left-handed, and for a touchpad tapping, a
+  right click in the corner or with two fingers, and a rest while typing.
 - Keyboard: up to four languages, in order, from a list with a search; the shortcut that switches
   between them; how long a key is held before it repeats, and how fast then. People see the Super
   key as the Engine key; an info icon explains it the first three times (counted in
@@ -227,7 +234,7 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
 
 Nothing is there only for show. A page or a row that would do nothing on this computer isn't
 there (`src/pages.rs`), going by the daemon's status below: no Touchpad page without a touchpad,
-no battery times without a battery.
+no "Right click" on one with real buttons, no battery times without a battery.
 
 No text explains what a setting does: its name does. Small text only says how things are now, why
 something doesn't work, or what went wrong.
@@ -253,7 +260,7 @@ displays in it, with the resolutions they offer.
     "mouse": { "natural_scroll": false, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false },
     "touchpad": {
       "natural_scroll": true, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false,
-      "tap_to_click": true, "ignore_while_typing": true
+      "tap_to_click": true, "right_click": "corner", "ignore_while_typing": true
     },
     "keyboard": {
       "layouts": [{ "layout": "us", "variant": "" }, { "layout": "cz", "variant": "qwerty" }],
@@ -311,7 +318,7 @@ something happens; nothing polls.
   line in the log). Without `layouts`, the keyboard layout chosen in the installer stays. There
   can be four, which `switch_shortcut` goes through: `super_space`, `alt_shift`, `caps_lock` or
   `none`. Until one is picked, the installer's shortcut stays too, or it's Super+Space for layouts
-  set here.
+  set here. `right_click` is `corner` or `two_fingers`, for a touchpad that is one big button.
 - Night light: the displays get warmer between `start` and `end` (the same time is all day), up
   to 2500 K at strength 100. It fades in and out over five minutes, and within a second when it's
   changed by hand. It follows the clock and the time zone, and a display that is plugged in
@@ -327,14 +334,20 @@ something happens; nothing polls.
 What the settings can't do on this computer is in `$XDG_RUNTIME_DIR/porcelain/status.json`
 (`porcelain_settings::status`): `night_light` tells for each display whether it can be tinted,
 `input` whether niri takes the settings, `battery` whether there is one, `touchpad` whether there
-is one now, and `sleep` whether the computer can. `porcelain_settings::layouts` lists the keyboard
-layouts with their names.
+is one now, `right_click` whether one can do both right clicks (niri's `Touchpads` request says so;
+an older niri doesn't), `touchpad_buttons` whether one has real buttons, and `sleep` whether the
+computer can. `porcelain_settings::layouts` lists the keyboard layouts with their names.
 
 ## The Terminal commands
 
 `crates/porcelain-commands` is one small program, `/usr/libexec/porcelain-commands`, installed
 under each command's name. Nothing of it runs when no command does. The commands say little: the
-result, the state or what is wrong, and never what a flag does.
+result, the state or what is wrong.
+
+What they do is in their help: `help` lists them before bash's own commands, and `help stimulant`
+and `stimulant --help` show the same text, which is in `HELP` in each command's file. bash's `help`
+only knows its own commands, so `data/profile/porcelain-help.sh` puts a function in front of it,
+only in a Terminal. Everything that isn't ours goes on to bash's.
 
 | Command | What it does |
 | --- | --- |

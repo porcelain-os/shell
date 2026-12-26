@@ -101,6 +101,9 @@ export component Field inherits Rectangle {
         }
         Rectangle {
             horizontal-stretch: 1;
+            // A long text scrolls in it, and doesn't make it wider.
+            min-width: 0px;
+            preferred-width: 0px;
             clip: true;
             if input.text == "" && input.preedit-text == "": Words {
                 width: 100%;
@@ -129,6 +132,7 @@ export component Field inherits Rectangle {
                     root.edited(self.text);
                 }
                 accepted => {
+                    Theme.enters += 1;
                     root.accepted(self.text);
                 }
                 key-pressed(event) => {

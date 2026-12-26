@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use common::*;
 use porcelain_files_engine::{
-    Control, Fault, News, OnClash, Phase, Progress, Quiet, clean_up, delete_for_good, follow, trash,
+    Control, Fault, News, OnClash, Phase, Progress, Quiet, clean_up, delete_all, delete_for_good,
+    follow, trash,
 };
 
 fn path(name: &str) -> PathBuf {
@@ -152,6 +153,13 @@ fn another_disk_inside() {
         let fault = delete_for_good(&trashed).unwrap_err();
         assert!(refused(&fault), "{round}: {fault:?}");
         assert_eq!(look(&trashed.item), before, "{round}");
+        // All of it at once: the other one goes.
+        let other = trash(&here.file("other.txt", "o")).unwrap();
+        let both = [trashed.clone(), other.clone()];
+        let report = delete_all(&both, &Control::new(), &mut Quiet);
+        assert!(refused(one_problem(&report)), "{round}: {report:?}");
+        assert_eq!(look(&trashed.item), before, "{round}");
+        assert!(!other.item.exists());
         assert!(ask("outside", &[&at]));
         delete_for_good(&trashed).unwrap();
         assert!(!trashed.item.exists());
@@ -173,13 +181,15 @@ fn another_disk_inside() {
 #[ignore]
 fn a_disk_that_opens_meanwhile() {
     let (mut opened, mut middle) = (0, 0);
+    let mut many = 1500;
     for round in 0..15 {
         let stick = Temp::other_disk();
         let keep = stick.file("Real/keep.txt", "keep");
         // No files: a FAT stick takes its time for each.
-        for n in 0..1500 {
+        for n in 0..many {
             stick.folder(&format!("Box/{n}/a"));
         }
+        let all = many;
         let at = stick.folder("Box/700/Disk");
         let real = stick.path("Real");
         let trashed = trash(&stick.path("Box")).unwrap();
@@ -190,7 +200,11 @@ fn a_disk_that_opens_meanwhile() {
             let removes = scope.spawn(|| delete_for_good(&trashed));
             std::thread::sleep(Duration::from_millis(round));
             // Too late in some rounds: then it is gone.
-            opened += u32::from(ask("bind", &[&real, &at]));
+            let in_time = ask("bind", &[&real, &at]);
+            opened += u32::from(in_time);
+            if !in_time {
+                many = (many * 2).min(24_000);
+            }
             removes.join().unwrap()
         });
         assert_eq!(
@@ -204,12 +218,62 @@ fn a_disk_that_opens_meanwhile() {
                 "round {round}: {fault:?}"
             );
             // Some of it has gone: so it wasn't the look before the start that stopped it.
-            middle += u32::from(fs::read_dir(&trashed.item).unwrap().count() < 1500);
+            middle += u32::from(fs::read_dir(&trashed.item).unwrap().count() < all);
             assert!(ask("outside", &[&at]));
             delete_for_good(&trashed).unwrap();
         }
     }
+    a_disk_that_opens_aside();
     println!("opened in {opened} of 15 rounds, in {middle} of them in the middle");
+    assert!(middle > 0, "it was never in the middle");
+}
+
+/// The same while all of the trash is on its way out: the folder is somewhere else by then.
+fn a_disk_that_opens_aside() {
+    let mut middle = 0;
+    for round in 0..8 {
+        let stick = Temp::other_disk();
+        let keep = stick.file("Real/keep.txt", "keep");
+        for n in 0..300 {
+            stick.folder(&format!("Box/{n}/a"));
+        }
+        let at = stick.folder("Box/150/Disk");
+        let trashed = trash(&stick.path("Box")).unwrap();
+        let bin = trashed.item.parent().unwrap().parent().unwrap().to_owned();
+        let mut opened = None;
+        let mut talk = Answers {
+            clash: OnClash::Stop,
+            on: |now: &Progress| {
+                if now.phase == Phase::Working && opened.is_none() {
+                    let mut aside = fs::read_dir(&bin).unwrap().map(|one| one.unwrap().path());
+                    let hidden = |path: &PathBuf| path.to_str().unwrap().contains("/.porcelain-");
+                    let aside = aside.find(hidden).unwrap();
+                    let at = aside
+                        .join("files/Box")
+                        .join(at.strip_prefix(stick.path("Box")).unwrap());
+                    opened = Some(ask("bind", &[&stick.path("Real"), &at]));
+                }
+            },
+        };
+        let all = std::slice::from_ref(&trashed);
+        let report = delete_all(all, &Control::new(), &mut talk);
+        assert_eq!(
+            fs::read(&keep).unwrap(),
+            b"keep",
+            "round {round}: {report:?}"
+        );
+        assert_eq!(opened, Some(true));
+        assert!(
+            matches!(one_problem(&report), Fault::DiskInside),
+            "{report:?}"
+        );
+        // What is left of it is in the trash again.
+        let left = fs::read_dir(&trashed.item).unwrap().count();
+        assert!(left > 0);
+        middle += u32::from(left < 300);
+        assert!(ask("outside", &[&trashed.item.join("150/Disk")]));
+        delete_for_good(&trashed).unwrap();
+    }
     assert!(middle > 0, "it was never in the middle");
 }
 
@@ -293,6 +357,19 @@ fn a_full_disk() {
         "{} things are left",
         small.look().len()
     );
+    // Full to the last byte, and the trash can still be emptied.
+    let one = trash(&small.file("old.bin", vec![1; 4 << 20])).unwrap();
+    for size in [1 << 20, 4096, 1] {
+        for n in 0.. {
+            let more = small.path(&format!("more {size} {n}"));
+            if fs::write(more, vec![2; size]).is_err() || n == 2000 {
+                break;
+            }
+        }
+    }
+    let full = crate::free(&small.0);
+    whole(delete_all(&[one], &Control::new(), &mut Quiet));
+    assert!(crate::free(&small.0) >= full + (3 << 20));
 }
 
 /// The disk with the home folder never fills up all the way.
@@ -325,7 +402,9 @@ fn the_systems_disk_keeps_some_room() {
 #[test]
 #[ignore]
 fn a_disk_that_breaks_off() {
-    for (at_end, moves) in [(false, false), (false, true), (true, false), (true, true)] {
+    let often = std::env::var("FILES_TEST_BREAKS").map_or(1, |n| n.parse().unwrap());
+    let rounds = [(false, false), (false, true), (true, false), (true, true)];
+    for (at_end, moves) in std::iter::repeat_n(rounds, often).flatten() {
         let here = Temp::here();
         here.file("Trip/photo.jpg", vec![7; 5 << 20]);
         here.file("Trip/Notes/a.txt", "a");
@@ -366,6 +445,14 @@ fn a_disk_that_breaks_off() {
         let report = work(&from, &into, &Control::new(), &mut talk);
         let what = format!("{round}: {report:?}");
         assert!(broken, "{what}");
+        if at_end && report.is_whole() {
+            // All of it was on the disk by then, by chance. That has to be true.
+            disk("mend");
+            assert_eq!(look(&into), before, "{what}");
+            assert!(moves || here.look() == before, "{what}");
+            println!("safe before it broke off ({round})");
+            continue;
+        }
         assert!(!report.is_whole(), "{what}");
         assert!(
             matches!(report.ended, Some(Fault::DiskGone | Fault::ReadOnly)),

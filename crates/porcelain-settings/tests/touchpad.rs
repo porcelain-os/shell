@@ -1,14 +1,23 @@
-//! Whether there is a touchpad, from the kernel's descriptions of its devices to the status file
-//! that the Settings pages read. The devices are files in a folder of the test's own.
+//! Whether there is a touchpad and what it can do, from the kernel's descriptions of its devices
+//! and niri's answer to the status file that the Settings pages read. The devices are files in a
+//! folder of the test's own.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 use std::process::{Child, Command};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use porcelain_settings::status::Status;
+use serde_json::{Value, json};
+
 struct Computer {
     dir: PathBuf,
+    /// The touchpads as niri knows them; `None` for a niri that doesn't know the question.
+    known: Arc<Mutex<Option<Value>>>,
     daemon: Option<Child>,
 }
 
@@ -18,7 +27,36 @@ impl Computer {
         for folder in ["porcelain", "run", "dev/input/by-path", "sys/class/input"] {
             fs::create_dir_all(dir.join(folder)).unwrap();
         }
-        Self { dir, daemon: None }
+        let known = Arc::new(Mutex::new(None));
+        let socket = UnixListener::bind(dir.join("niri")).unwrap();
+        let touchpads = known.clone();
+        thread::spawn(move || {
+            for stream in socket.incoming() {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let reply = if line.trim() == r#""Touchpads""# {
+                    match &*touchpads.lock().unwrap() {
+                        Some(known) => json!({ "Ok": { "Touchpads": known } }),
+                        None => json!({ "Err": "error parsing request" }),
+                    }
+                } else {
+                    json!({ "Ok": "Handled" })
+                };
+                writeln!(stream, "{reply}").unwrap();
+            }
+        });
+        Self {
+            dir,
+            known,
+            daemon: None,
+        }
+    }
+
+    /// What niri says about each touchpad's right clicks.
+    fn niri_knows(&self, right_clicks: &[&[&str]]) {
+        let touchpad = |clicks: &&[&str]| json!({ "name": "Touchpad", "right_click": clicks });
+        *self.known.lock().unwrap() = Some(right_clicks.iter().map(touchpad).collect());
     }
 
     /// Like the kernel: the description first, then the device.
@@ -50,18 +88,28 @@ impl Computer {
             .env("WAYLAND_DISPLAY", self.dir.join("nothing"))
             .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
-            .env_remove("NIRI_SOCKET")
+            .env("NIRI_SOCKET", self.dir.join("niri"))
             .spawn()
             .unwrap();
         self.daemon = Some(daemon);
     }
 
-    fn wait_for_touchpad(&self, there: bool) {
+    fn status(&self) -> Option<Status> {
+        let text = fs::read_to_string(self.dir.join("run/porcelain/status.json")).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    fn wait_for(&self, what: &str, is: impl Fn(&Status) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while touchpad(&self.dir) != Some(there) {
-            assert!(Instant::now() < deadline, "touchpad isn't {there}");
+        while !self.status().is_some_and(|status| is(&status)) {
+            let status = self.status();
+            assert!(Instant::now() < deadline, "not {what}: {status:?}");
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    fn wait_for_touchpad(&self, there: bool) {
+        self.wait_for("the right touchpad", |status| status.touchpad == there);
     }
 }
 
@@ -73,12 +121,6 @@ impl Drop for Computer {
         }
         let _ = fs::remove_dir_all(&self.dir);
     }
-}
-
-fn touchpad(dir: &Path) -> Option<bool> {
-    let text = fs::read_to_string(dir.join("run/porcelain/status.json")).ok()?;
-    let status: porcelain_settings::status::Status = serde_json::from_str(&text).ok()?;
-    Some(status.touchpad)
 }
 
 #[test]
@@ -105,4 +147,37 @@ fn a_laptop_has_one_from_the_start() {
     laptop.plug_in_touchpad("event4");
     laptop.start();
     laptop.wait_for_touchpad(true);
+}
+
+#[test]
+fn niri_says_which_right_clicks_there_are() {
+    let both: &[&str] = &["corner", "two_fingers"];
+    let mut laptop = Computer::new("right-click");
+    laptop.plug_in_touchpad("event4");
+    laptop.niri_knows(&[both]);
+    laptop.start();
+    laptop.wait_for("both right clicks", |s| {
+        s.right_click && !s.touchpad_buttons
+    });
+    // A second one, with real buttons.
+    laptop.niri_knows(&[both, &[]]);
+    laptop.plug_in_touchpad("event5");
+    laptop.wait_for("real buttons", |s| s.right_click && s.touchpad_buttons);
+    laptop.niri_knows(&[&[]]);
+    laptop.unplug("event4");
+    laptop.wait_for("only buttons", |s| !s.right_click && s.touchpad_buttons);
+    laptop.niri_knows(&[]);
+    laptop.unplug("event5");
+    laptop.wait_for("nothing", |s| {
+        !(s.touchpad || s.right_click || s.touchpad_buttons)
+    });
+}
+
+#[test]
+fn an_older_niri_has_no_choice_of_right_click() {
+    let mut laptop = Computer::new("older-right-click");
+    laptop.plug_in_touchpad("event4");
+    laptop.start();
+    laptop.wait_for("a touchpad", |s| s.touchpad);
+    laptop.wait_for("no choice", |s| !(s.right_click || s.touchpad_buttons));
 }

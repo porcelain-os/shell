@@ -3,10 +3,12 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
+use crate::job::TELL;
 use crate::sys::Mark;
 use crate::work::Work;
-use crate::{Control, Fault, Phase, Problem, Report, Talk, Trashed, trash};
+use crate::{Control, Fault, Phase, Problem, Progress, Report, Talk, Trashed, trash};
 
 /// How many things can be undone.
 const MOST: usize = 100;
@@ -59,7 +61,23 @@ pub fn undo(done: &Done, control: &Control, talk: &mut dyn Talk) -> Report {
 /// Also says how many steps are still to be undone, if it ended early.
 fn undo_some(done: &Done, control: &Control, talk: &mut dyn Talk) -> (Report, usize) {
     let mut report = Report::default();
+    // What was moved tells it by itself, byte by byte.
+    let tells = !done
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Moved { .. }));
+    let mut now = Progress {
+        phase: Phase::Working,
+        all_items: done.steps.len() as u64,
+        ..Progress::default()
+    };
+    let mut told: Option<Instant> = None;
     for (left, step) in done.steps.iter().enumerate().rev() {
+        if tells && told.is_none_or(|at| at.elapsed() >= TELL) {
+            told = Some(Instant::now());
+            talk.progress(&now);
+        }
+        now.items += 1;
         let one = control
             .check()
             .and_then(|()| undo_one(step, control, talk, &mut report));
@@ -166,29 +184,57 @@ impl History {
     }
 
     pub fn undo(&mut self, control: &Control, talk: &mut dyn Talk) -> Option<Report> {
-        back(&mut self.done, &mut self.undone, control, talk)
+        let back = self.take(false)?;
+        Some(back.run(control, talk, |keep| keep(self)))
     }
 
     pub fn redo(&mut self, control: &Control, talk: &mut dyn Talk) -> Option<Report> {
-        back(&mut self.undone, &mut self.done, control, talk)
+        let back = self.take(true)?;
+        Some(back.run(control, talk, |keep| keep(self)))
+    }
+
+    /// The last thing that was done, or undone, to undo it with [`Back::run`]. Meanwhile new things
+    /// can be added.
+    pub fn take(&mut self, redo: bool) -> Option<Back> {
+        let from = if redo {
+            &mut self.undone
+        } else {
+            &mut self.done
+        };
+        let done = from.pop()?;
+        Some(Back { done, redo })
     }
 }
 
-/// Undoes the last of `from`, and adds how to do it again to `to`. What a stop left undone stays.
-fn back(
-    from: &mut Vec<Done>,
-    to: &mut Vec<Done>,
-    control: &Control,
-    talk: &mut dyn Talk,
-) -> Option<Report> {
-    let mut done = from.pop()?;
-    let (report, left) = undo_some(&done, control, talk);
-    done.steps.truncate(left);
-    if !done.is_nothing() {
-        from.push(done);
+/// Something that is about to be undone.
+pub struct Back {
+    done: Done,
+    redo: bool,
+}
+
+impl Back {
+    /// Undoes it, and then has `with` note down how to do it again. What a stop left undone stays.
+    pub fn run(
+        self,
+        control: &Control,
+        talk: &mut dyn Talk,
+        with: impl FnOnce(&mut dyn FnMut(&mut History)),
+    ) -> Report {
+        let Self { mut done, redo } = self;
+        let (report, left) = undo_some(&done, control, talk);
+        done.steps.truncate(left);
+        with(&mut |history| {
+            let (from, to) = match redo {
+                true => (&mut history.undone, &mut history.done),
+                false => (&mut history.done, &mut history.undone),
+            };
+            if !done.is_nothing() {
+                from.push(std::mem::take(&mut done));
+            }
+            if !report.done.is_nothing() {
+                to.push(report.done.clone());
+            }
+        });
+        report
     }
-    if !report.done.is_nothing() {
-        to.push(report.done.clone());
-    }
-    Some(report)
 }

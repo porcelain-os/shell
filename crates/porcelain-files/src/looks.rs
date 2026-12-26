@@ -14,8 +14,12 @@ use image::{DynamicImage, ImageDecoder as _, ImageReader, Limits};
 use porcelain_theme::file;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-/// So many are kept, a few screens full.
+/// So many are kept, a few screens full, and not more memory than this.
 const KEPT: usize = 300;
+const MOST_KEPT: usize = 32 << 20;
+/// How much larger than usual they are made. Icons of any size in between show the next larger one,
+/// so moving the slider doesn't read every picture again and again.
+const SIZES: [f64; 3] = [1., 1.75, file::ICON_LARGEST / file::PICTURE]; // not a design value
 /// Wishes from further back are forgotten; who still wants them asks again.
 const WISHES: usize = 200;
 /// A picture may take this much memory while it is read. A few bytes can claim to be a picture of
@@ -31,19 +35,40 @@ type Key = (PathBuf, i64, u64);
 #[derive(Default)]
 struct Wishes {
     list: Vec<(Key, (u32, u32))>,
-    done: Vec<(Key, Option<Pixels>)>,
+    /// With how wide it was asked for.
+    done: Vec<(Key, u32, Option<Pixels>)>,
     over: bool,
 }
 
 type Shared = Arc<(Mutex<Wishes>, Condvar)>;
 
-/// The small pictures for the icons.
+#[derive(Clone, Default)]
+struct Look {
+    /// `None` while it is asked for, or if it can't be shown.
+    image: Option<Image>,
+    /// How wide it was asked for.
+    asked: u32,
+}
+
+impl Look {
+    fn bytes(&self) -> usize {
+        let size = self.image.as_ref().map(Image::size).unwrap_or_default();
+        size.width as usize * size.height as usize * 4
+    }
+}
+
+/// The small pictures for the icons, and how names are shown.
 pub struct Looks {
     shared: Shared,
-    /// `None` for those that are asked for, or that can't be shown.
-    known: RefCell<HashMap<Key, Option<Image>>>,
+    known: RefCell<HashMap<Key, Look>>,
     order: RefCell<VecDeque<Key>>,
+    /// All that are kept together, in bytes.
+    taken: Cell<usize>,
     pub scale: Cell<f32>,
+    /// How large the icons are, in pixels of the design.
+    pub picture: Cell<f64>,
+    /// Whether names show their endings.
+    pub endings: Cell<bool>,
     /// Only the icons show them.
     pub on: Cell<bool>,
 }
@@ -65,7 +90,10 @@ impl Looks {
             shared,
             known: RefCell::default(),
             order: RefCell::default(),
+            taken: Cell::new(0),
             scale: Cell::new(1.),
+            picture: Cell::new(file::PICTURE),
+            endings: Cell::new(true),
             on: Cell::new(false),
         }
     }
@@ -75,33 +103,52 @@ impl Looks {
             return None;
         }
         let key = (path, modified, size);
-        if let Some(known) = self.known.borrow().get(&key) {
-            return known.clone();
-        }
-        self.keep(key.clone(), None);
-        let scale = self.scale.get();
-        let side = |length: f64| (length * f64::from(scale)).ceil() as u32;
+        let larger = self.picture.get() / file::PICTURE;
+        let larger = SIZES.into_iter().find(|size| *size >= larger);
+        let scale = f64::from(self.scale.get()) * larger.unwrap_or(1.);
+        let side = |length: f64| (length * scale).ceil() as u32;
         let to = (side(file::THUMB_WIDTH), side(file::THUMB_HEIGHT));
+        let known = self.known.borrow().get(&key).cloned();
+        let image = known.as_ref().and_then(|known| known.image.clone());
+        if known.is_some_and(|known| known.asked >= to.0) {
+            return image;
+        }
+        // Until the larger one is there, the small one stays.
+        self.keep(
+            key.clone(),
+            Look {
+                image: image.clone(),
+                asked: to.0,
+            },
+        );
         let mut wishes = self.shared.0.lock().unwrap();
         wishes.list.push((key, to));
         if wishes.list.len() > WISHES {
             let (forgotten, _) = wishes.list.remove(0);
-            self.known.borrow_mut().remove(&forgotten);
+            self.forget(&forgotten);
         }
         self.shared.1.notify_one();
-        None
+        image
     }
 
-    fn keep(&self, key: Key, image: Option<Image>) {
-        let (mut known, mut order) = (self.known.borrow_mut(), self.order.borrow_mut());
-        if known.insert(key.clone(), image).is_none() {
-            order.push_back(key);
+    fn keep(&self, key: Key, look: Look) {
+        self.taken.set(self.taken.get() + look.bytes());
+        let last = self.known.borrow_mut().insert(key.clone(), look);
+        match last {
+            Some(last) => self.taken.set(self.taken.get() - last.bytes()),
+            None => self.order.borrow_mut().push_back(key),
         }
-        while known.len() > KEPT {
-            let Some(oldest) = order.pop_front() else {
+        while self.known.borrow().len() > KEPT || self.taken.get() > MOST_KEPT {
+            let Some(oldest) = self.order.borrow_mut().pop_front() else {
                 break;
             };
-            known.remove(&oldest);
+            self.forget(&oldest);
+        }
+    }
+
+    fn forget(&self, key: &Key) {
+        if let Some(look) = self.known.borrow_mut().remove(key) {
+            self.taken.set(self.taken.get() - look.bytes());
         }
     }
 
@@ -109,10 +156,19 @@ impl Looks {
     pub fn take(&self) -> HashSet<PathBuf> {
         let done = std::mem::take(&mut self.shared.0.lock().unwrap().done);
         let mut paths = HashSet::new();
-        for (key, pixels) in done {
+        for (key, asked, pixels) in done {
             let Some(pixels) = pixels else { continue };
+            let known = self.known.borrow().get(&key).cloned().unwrap_or_default();
+            // The larger one was faster.
+            if known.bytes() > pixels.as_bytes().len() {
+                continue;
+            }
             paths.insert(key.0.clone());
-            self.keep(key, Some(Image::from_rgba8_premultiplied(pixels)));
+            let look = Look {
+                image: Some(Image::from_rgba8_premultiplied(pixels)),
+                asked: asked.max(known.asked),
+            };
+            self.keep(key, look);
         }
         paths
     }
@@ -142,7 +198,7 @@ fn work(shared: &Shared, tell: impl Fn()) {
         };
         let pixels = read(&key.0).map(|(picture, _)| fill(&picture, to));
         let found = pixels.is_some();
-        wishes.lock().unwrap().done.push((key, pixels));
+        wishes.lock().unwrap().done.push((key, to.0, pixels));
         if found {
             tell();
         }

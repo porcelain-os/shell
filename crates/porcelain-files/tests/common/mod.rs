@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use porcelain_files::disks::DisksApp;
+use porcelain_files::properties::Properties;
 use porcelain_files::{Files, ui};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
@@ -147,13 +149,18 @@ impl Desk {
 
     pub fn open_sized(&self, folder: &Path, scale: f32) -> Screen {
         let files = porcelain_files::open(Some(folder.to_path_buf())).unwrap();
+        self.show(files, (1018., 640.), scale)
+    }
+
+    /// Any window of ours, at this size.
+    pub fn show<W: Open>(&self, files: W, (wide, high): (f32, f32), scale: f32) -> Screen<W> {
         let window = self.last.take().expect("it made a window");
-        let (wide, high) = ((1018. * scale) as usize, (640. * scale) as usize);
+        let (wide, high) = ((wide * scale) as usize, (high * scale) as usize);
         window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: scale,
         });
         window.set_size(PhysicalSize::new(wide as u32, high as u32));
-        files.window.show().unwrap();
+        files.show();
         window.dispatch_event(WindowEvent::WindowActiveChanged(true));
         let mut screen = Screen {
             files,
@@ -173,36 +180,94 @@ impl Drop for Desk {
     }
 }
 
-pub struct Screen {
-    pub files: Files,
+/// One of our windows.
+pub trait Open {
+    fn show(&self);
+    /// Whether it still waits for something that comes by itself in a moment.
+    fn waits(&self) -> bool {
+        false
+    }
+    /// For when a test fails.
+    fn about(&self) -> String;
+}
+
+impl Open for Files {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn waits(&self) -> bool {
+        let reads = self.is_reading();
+        if reads && self.window.get_files().row_count() == 0 {
+            assert_eq!(self.window.get_state_title(), "", "it isn't read yet");
+            assert_eq!(self.window.get_count(), "", "it isn't read yet");
+        }
+        reads
+    }
+
+    fn about(&self) -> String {
+        let files = self.window.get_files();
+        let chosen = files.iter().filter(|file| file.chosen);
+        let dialogs = self.window.global::<ui::Dialogs>();
+        let asks = dialogs.get_open().then(|| dialogs.get_question());
+        format!(
+            "{:?} {:?} “{}” question: {asks:?}",
+            names(files.iter()),
+            names(chosen),
+            self.window.get_count(),
+        )
+    }
+}
+
+impl Open for DisksApp {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let window = &self.window;
+        let asks = window.get_asks().then(|| window.get_asking());
+        let parts: Vec<_> = window.get_parts().iter().collect();
+        format!("{parts:?} {:?} question: {asks:?}", window.get_work())
+    }
+}
+
+impl Open for Properties {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let facts: Vec<_> = self.window.get_facts().iter().collect();
+        let dialogs = self.window.global::<ui::Dialogs>();
+        let asks = dialogs.get_open().then(|| dialogs.get_question());
+        format!("{facts:?} question: {asks:?}")
+    }
+}
+
+pub struct Screen<W: Open = Files> {
+    pub files: W,
     window: Rc<MinimalSoftwareWindow>,
     tasks: Tasks,
     pixels: Vec<PremultipliedRgbaColor>,
     wide: usize,
 }
 
-impl Screen {
-    pub fn ui(&self) -> &ui::FilesWindow {
-        &self.files.window
-    }
-
+impl<W: Open> Screen<W> {
     /// What an event loop does in one go, and on until the folders are read, as a person would
     /// wait to see them: a busy computer takes its time. Says whether anything was drawn.
     pub fn turn(&mut self) -> bool {
         let start = Instant::now();
         let mut drawn = self.turn_once();
-        while self.files.is_reading() && start.elapsed() < Duration::from_secs(10) {
-            if self.names().is_empty() {
-                assert_eq!(self.ui().get_state_title(), "", "it isn't read yet");
-                assert_eq!(self.ui().get_count(), "", "it isn't read yet");
-            }
+        while self.files.waits() && start.elapsed() < Duration::from_secs(10) {
             sleep(Duration::from_millis(1));
             drawn |= self.turn_once();
         }
         drawn
     }
 
-    fn turn_once(&mut self) -> bool {
+    /// One go of an event loop, which doesn't wait for anything.
+    pub fn turn_once(&mut self) -> bool {
         loop {
             let task = self.tasks.lock().unwrap().pop_front();
             let Some(task) = task else { break };
@@ -233,14 +298,148 @@ impl Screen {
             }
             assert!(
                 start.elapsed() < Duration::from_secs(10),
-                "never: {what}\n{:?} {:?} “{}” question: {:?}",
-                self.names(),
-                self.chosen(),
-                self.ui().get_count(),
-                self.question(),
+                "never: {what}\n{}",
+                self.files.about(),
             );
             sleep(Duration::from_millis(1));
         }
+    }
+
+    // ---- The mouse and the keys
+
+    fn at(x: f32, y: f32) -> LogicalPosition {
+        LogicalPosition::new(x, y)
+    }
+
+    /// How many colors there are from this column on: one, if nothing is drawn there.
+    #[allow(dead_code, reason = "not every test looks")]
+    pub fn colors_from(&self, x: usize) -> usize {
+        let wide = self.window.size().width as usize;
+        let rows = self.pixels.chunks_exact(wide);
+        let mut seen: Vec<_> = rows
+            .flat_map(|row| &row[x..])
+            .map(|p| [p.red, p.green, p.blue, p.alpha])
+            .collect();
+        seen.sort_unstable();
+        seen.dedup();
+        seen.len()
+    }
+
+    pub fn move_to(&mut self, x: f32, y: f32) {
+        let position = Self::at(x, y);
+        self.window
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        self.turn();
+    }
+
+    pub fn press(&mut self, x: f32, y: f32, button: PointerEventButton) {
+        self.move_to(x, y);
+        let position = Self::at(x, y);
+        self.window
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        self.turn();
+    }
+
+    pub fn release(&mut self, x: f32, y: f32, button: PointerEventButton) {
+        let position = Self::at(x, y);
+        self.window
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.turn();
+    }
+
+    pub fn click(&mut self, (x, y): (f32, f32)) {
+        self.press(x, y, PointerEventButton::Left);
+        self.release(x, y, PointerEventButton::Left);
+    }
+
+    pub fn right_click(&mut self, (x, y): (f32, f32)) {
+        self.press(x, y, PointerEventButton::Right);
+        self.release(x, y, PointerEventButton::Right);
+    }
+
+    pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        self.press(from.0, from.1, PointerEventButton::Left);
+        for step in 1..=8 {
+            let part = step as f32 / 8.;
+            self.move_to(
+                from.0 + (to.0 - from.0) * part,
+                from.1 + (to.1 - from.1) * part,
+            );
+        }
+        self.release(to.0, to.1, PointerEventButton::Left);
+    }
+
+    /// The mouse wheel: 60 is one notch up.
+    pub fn wheel(&mut self, (x, y): (f32, f32), by: f32) {
+        self.window.dispatch_event(WindowEvent::PointerScrolled {
+            position: Self::at(x, y),
+            delta_x: 0.,
+            delta_y: by,
+        });
+        self.turn();
+    }
+
+    /// One key while others are held.
+    pub fn with(&mut self, held: &[Key], key: Key) {
+        held.iter().for_each(|key| self.hold(*key));
+        self.key(key);
+        held.iter().rev().for_each(|key| self.let_go(*key));
+    }
+
+    pub fn hold(&mut self, key: Key) {
+        let text = SharedString::from(key);
+        self.window.dispatch_event(WindowEvent::KeyPressed { text });
+    }
+
+    pub fn let_go(&mut self, key: Key) {
+        let text = SharedString::from(key);
+        self.window
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        self.turn();
+    }
+
+    pub fn key(&mut self, key: Key) {
+        self.hold(key);
+        self.let_go(key);
+    }
+
+    pub fn ctrl(&mut self, letter: char) {
+        self.hold(Key::Control);
+        self.write(&letter.to_string());
+        self.let_go(Key::Control);
+    }
+
+    pub fn write(&mut self, text: &str) {
+        for letter in text.chars() {
+            let text = SharedString::from(letter);
+            self.window
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            self.window
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        self.turn();
+    }
+
+    pub fn save(&mut self, file: &Path) {
+        self.turn();
+        let high = self.pixels.len() / self.wide;
+        let mut out = tiny_skia::Pixmap::new(self.wide as u32, high as u32).unwrap();
+        for (to, p) in out
+            .data_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(&self.pixels)
+        {
+            to.copy_from_slice(&[p.red, p.green, p.blue, p.alpha]);
+        }
+        out.save_png(file).unwrap();
+    }
+}
+
+impl Screen {
+    pub fn ui(&self) -> &ui::FilesWindow {
+        &self.files.window
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -306,106 +505,6 @@ impl Screen {
         }
         dialogs.invoke_reply(at as i32);
         self.turn();
-    }
-
-    // ---- The mouse and the keys
-
-    fn at(x: f32, y: f32) -> LogicalPosition {
-        LogicalPosition::new(x, y)
-    }
-
-    pub fn move_to(&mut self, x: f32, y: f32) {
-        let position = Self::at(x, y);
-        self.window
-            .dispatch_event(WindowEvent::PointerMoved { position });
-        self.turn();
-    }
-
-    pub fn press(&mut self, x: f32, y: f32, button: PointerEventButton) {
-        self.move_to(x, y);
-        let position = Self::at(x, y);
-        self.window
-            .dispatch_event(WindowEvent::PointerPressed { position, button });
-        self.turn();
-    }
-
-    pub fn release(&mut self, x: f32, y: f32, button: PointerEventButton) {
-        let position = Self::at(x, y);
-        self.window
-            .dispatch_event(WindowEvent::PointerReleased { position, button });
-        self.turn();
-    }
-
-    pub fn click(&mut self, (x, y): (f32, f32)) {
-        self.press(x, y, PointerEventButton::Left);
-        self.release(x, y, PointerEventButton::Left);
-    }
-
-    pub fn right_click(&mut self, (x, y): (f32, f32)) {
-        self.press(x, y, PointerEventButton::Right);
-        self.release(x, y, PointerEventButton::Right);
-    }
-
-    pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
-        self.press(from.0, from.1, PointerEventButton::Left);
-        for step in 1..=8 {
-            let part = step as f32 / 8.;
-            self.move_to(
-                from.0 + (to.0 - from.0) * part,
-                from.1 + (to.1 - from.1) * part,
-            );
-        }
-        self.release(to.0, to.1, PointerEventButton::Left);
-    }
-
-    pub fn hold(&mut self, key: Key) {
-        let text = SharedString::from(key);
-        self.window.dispatch_event(WindowEvent::KeyPressed { text });
-    }
-
-    pub fn let_go(&mut self, key: Key) {
-        let text = SharedString::from(key);
-        self.window
-            .dispatch_event(WindowEvent::KeyReleased { text });
-        self.turn();
-    }
-
-    pub fn key(&mut self, key: Key) {
-        self.hold(key);
-        self.let_go(key);
-    }
-
-    pub fn ctrl(&mut self, letter: char) {
-        self.hold(Key::Control);
-        self.write(&letter.to_string());
-        self.let_go(Key::Control);
-    }
-
-    pub fn write(&mut self, text: &str) {
-        for letter in text.chars() {
-            let text = SharedString::from(letter);
-            self.window
-                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-            self.window
-                .dispatch_event(WindowEvent::KeyReleased { text });
-        }
-        self.turn();
-    }
-
-    pub fn save(&mut self, file: &Path) {
-        self.turn();
-        let high = self.pixels.len() / self.wide;
-        let mut out = tiny_skia::Pixmap::new(self.wide as u32, high as u32).unwrap();
-        for (to, p) in out
-            .data_mut()
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(&self.pixels)
-        {
-            to.copy_from_slice(&[p.red, p.green, p.blue, p.alpha]);
-        }
-        out.save_png(file).unwrap();
     }
 }
 

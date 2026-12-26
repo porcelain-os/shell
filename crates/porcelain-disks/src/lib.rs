@@ -1,6 +1,8 @@
 //! Sticks, cards and other disks that come and go. UDisks2, a service of the system, does the
 //! work; this asks it, and says in our words what it answers. Nothing here polls.
 
+mod change;
+mod disk;
 mod volumes;
 
 use std::collections::HashSet;
@@ -15,6 +17,11 @@ use dbus::blocking::Connection;
 use dbus::blocking::stdintf::org_freedesktop_dbus::ObjectManager as _;
 use dbus::message::MatchRule;
 
+use change::Lock;
+pub use change::{
+    BadName, Change, DOS_MOST, Format, New, SMALLEST, Sizes, Watch, Which, named, renames, sizes,
+};
+pub use disk::{Disk, Hold, Part, Role, Room, STEP, Table};
 use volumes::{Drive, Objects};
 pub use volumes::{State, Volume};
 
@@ -46,6 +53,20 @@ pub enum Trouble {
     NotAllowed,
     /// It was taken out.
     Gone,
+    /// It isn't as it was when someone was asked about it.
+    Changed,
+    /// Someone stopped it.
+    Stopped,
+    /// It has a switch that keeps it from being changed.
+    ReadOnly,
+    /// It can't be called that.
+    Name(BadName),
+    /// Too small or too large for that.
+    Size,
+    /// There is more on it than fits.
+    Full,
+    /// It can't be read or written.
+    Broken,
     /// There is no UDisks2, or it says something else.
     Other(String),
 }
@@ -58,7 +79,15 @@ impl fmt::Display for Trouble {
             Self::Damaged => write!(f, "it is damaged"),
             Self::NotAllowed => write!(f, "that isn't allowed"),
             Self::Gone => write!(f, "it was taken out"),
-            Self::Other(what) => write!(f, "{what}"),
+            Self::Changed => write!(f, "it changed meanwhile"),
+            Self::Stopped => write!(f, "it was stopped"),
+            Self::ReadOnly => write!(f, "it can only be read"),
+            Self::Name(_) => write!(f, "it can't be called that"),
+            Self::Size => write!(f, "that size isn't possible"),
+            Self::Full => write!(f, "there is more on it than fits"),
+            Self::Broken => write!(f, "it can't be read or written"),
+            // The reason may name what is on the disk, and this is for the log.
+            Self::Other(_) => write!(f, "it didn't work"),
         }
     }
 }
@@ -66,11 +95,14 @@ impl fmt::Display for Trouble {
 impl From<dbus::Error> for Trouble {
     fn from(error: dbus::Error) -> Self {
         let words = error.message().unwrap_or_default();
+        let name = error.name().unwrap_or_default();
+        log::info!("UDisks2: {name}: {}", for_the_log(words));
         // The system's own words, which start with a big letter or not.
         let small = words.to_lowercase();
         let has = |what: &str| small.contains(what);
         match error.name().unwrap_or_default() {
             "org.freedesktop.UDisks2.Error.DeviceBusy" => Self::InUse(Vec::new()),
+            "org.freedesktop.UDisks2.Error.Cancelled" => Self::Stopped,
             "org.freedesktop.UDisks2.Error.NotAuthorized"
             | "org.freedesktop.UDisks2.Error.NotAuthorizedCanObtain"
             | "org.freedesktop.UDisks2.Error.NotAuthorizedDismissed" => Self::NotAllowed,
@@ -82,9 +114,57 @@ impl From<dbus::Error> for Trouble {
                 Self::Damaged
             }
             _ if has("no such device") => Self::Gone,
-            _ => Self::Other(words.to_owned()),
+            _ if has("resource busy") || has("mount point busy") || has("can't open blockdev") => {
+                Self::InUse(Vec::new())
+            }
+            _ if has("input/output error") => Self::Broken,
+            _ if has("read-only file system") => Self::ReadOnly,
+            _ if has("no space left") || has("smaller than minimum") => Self::Full,
+            _ => Self::Other(reason(words)),
         }
     }
+}
+
+/// Only why, out of "Error doing this to /dev/sda1: Command-line `…' exited with non-zero exit
+/// status 1: why".
+fn reason(words: &str) -> String {
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut why = words.as_str();
+    if why.starts_with("GDBus.Error:") {
+        why = why.split_once(": ").map_or("", |(_, rest)| rest);
+    }
+    if why.starts_with("Error ") {
+        why = why.split_once(": ").map_or(why, |(_, rest)| rest);
+    }
+    let status;
+    if why.starts_with("Command-line ")
+        && let Some((_, ended)) = why.split_once("exited with non-zero exit status ")
+    {
+        let (number, said) = ended.split_once(':').unwrap_or((ended, ""));
+        status = format!("exit status {}", number.trim());
+        why = match said.trim() {
+            "" => &status,
+            said => said,
+        };
+    }
+    // Some programs say a lot.
+    const MOST: usize = 240;
+    let mut short: String = why.chars().take(MOST).collect();
+    if short.len() < why.len() {
+        short.push('…');
+    }
+    short
+}
+
+/// The start, up to where a path or a name may come, and how a program ended.
+fn for_the_log(words: &str) -> String {
+    let start = words.split(['/', '`', '\'', '"', '“', '\n']).next();
+    let start = start.unwrap_or_default().trim_end();
+    let status = words.split_once("exit status ").map(|(_, rest)| {
+        let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        format!(" (exit status {number})")
+    });
+    format!("{start}{}", status.unwrap_or_default())
 }
 
 /// A connection to UDisks2.
@@ -109,8 +189,26 @@ impl Disks {
         Ok(volumes::read(&self.objects()?))
     }
 
-    /// Opens it, and says where.
+    /// Opens it, and says where. Not while it is being changed.
     pub fn mount(&self, volume: &Volume) -> Result<PathBuf, Trouble> {
+        let _lock = Lock::of(&self.disk_of(volume)?).try_take()?;
+        // It may have opened by itself a moment ago.
+        let is_open = || {
+            let all = self.volumes().ok()?;
+            let now = all.into_iter().find(|one| one.object == volume.object)?;
+            match now.state {
+                State::Open(at) => Some(at),
+                _ => None,
+            }
+        };
+        if let Some(at) = is_open() {
+            return Ok(at);
+        }
+        self.open(volume)
+            .or_else(|trouble| is_open().ok_or(trouble))
+    }
+
+    fn open(&self, volume: &Volume) -> Result<PathBuf, Trouble> {
         let ask = |more: &[(&str, &str)]| -> Result<PathBuf, Trouble> {
             let mut options = quiet();
             for (name, value) in more {
@@ -131,6 +229,32 @@ impl Disks {
                 ask(&[("fstype", "ntfs3"), ("options", "ro")])
             }
             result => result,
+        }
+    }
+
+    /// Opens one that just came. While it is still being made, that waits: nothing may be opened
+    /// under the hands of whoever formats it.
+    fn open_new(&self, volume: &Volume) -> Result<PathBuf, Trouble> {
+        let disk = Lock::of(&self.disk_of(volume)?);
+        let start = Instant::now();
+        loop {
+            let lock = disk.take()?;
+            let all = self.volumes()?;
+            let now = all.into_iter().find(|one| one.object == volume.object);
+            match now {
+                Some(now) if now.id == volume.id => {
+                    if let State::Open(at) = now.state {
+                        return Ok(at);
+                    }
+                }
+                _ => return Err(Trouble::Gone),
+            }
+            let result = self.open(volume);
+            if !matches!(result, Err(Trouble::InUse(_))) || start.elapsed() > BUSY {
+                return result;
+            }
+            drop(lock);
+            thread::sleep(TRY_AGAIN);
         }
     }
 
@@ -183,6 +307,11 @@ impl Disks {
                 },
             }
         }
+    }
+
+    /// The same as `follow`, for whole disks.
+    pub fn follow_disks(&self, mut tell: impl FnMut(Vec<Disk>) -> bool) -> Trouble {
+        self.follow(|_, _| tell(self.disks().unwrap_or_default()))
     }
 
     /// Calls `tell` with all volumes, now and whenever something about them changes. Returns only
@@ -285,9 +414,11 @@ pub fn open_what_comes() {
             for volume in what_came(&mut seen, volumes, gone) {
                 // A broken one can take long, and the next one doesn't wait for it.
                 let open = move || {
-                    let result = Disks::connect().and_then(|disks| disks.mount(&volume));
+                    let result = Disks::connect().and_then(|disks| disks.open_new(&volume));
                     match result {
-                        Ok(at) => log::info!("opened {} at {}", volume.device, at.display()),
+                        Ok(_) => log::info!("opened {}", volume.device),
+                        // Something else is there now, which gets a turn of its own.
+                        Err(Trouble::Gone) => {}
                         Err(trouble) => log::warn!("can't open {}: {trouble}", volume.device),
                     }
                 };
@@ -360,6 +491,24 @@ mod tests {
     }
 
     #[test]
+    fn only_the_reason() {
+        let mkfs = "Error creating file system on /dev/sda1: Command-line `mkfs.exfat -n MINE \
+                    /dev/sda1' exited with non-zero exit status 1: mkfs.exfat: bad\nblock 5\n";
+        assert_eq!(reason(mkfs), "mkfs.exfat: bad block 5");
+        assert_eq!(
+            for_the_log(mkfs),
+            "Error creating file system on (exit status 1)"
+        );
+        let mount = "GDBus.Error:org.freedesktop.UDisks2.Error.Failed: Error mounting /dev/sda1 \
+                     at /run/media/u/MINE: bad option";
+        assert_eq!(reason(mount), "bad option");
+        assert!(!for_the_log(mount).contains("MINE"));
+        let quiet = "Command-line `x' exited with non-zero exit status 2: ";
+        assert_eq!(reason(quiet), "exit status 2");
+        assert_eq!(reason(&"é".repeat(500)).chars().count(), 241);
+    }
+
+    #[test]
     fn why_it_is_not_open() {
         let failed = "org.freedesktop.UDisks2.Error.Failed";
         let says = |name: &str, words: &str| Trouble::from(dbus::Error::new_custom(name, words));
@@ -376,9 +525,16 @@ mod tests {
             assert_eq!(mount(damaged), Trouble::Damaged, "{damaged}");
         }
         assert_eq!(mount("unknown filesystem type 'zfs'"), Trouble::Unknown);
+        for busy in [
+            "/dev/sda1 already mounted or mount point busy",
+            "fsconfig() failed: /dev/sda1: Can't open blockdev",
+        ] {
+            assert_eq!(mount(busy), Trouble::InUse(Vec::new()), "{busy}");
+        }
         assert_eq!(mount("fsconfig() failed: No such device"), Trouble::Gone);
         let other = says(failed, "Something else");
         assert_eq!(other, Trouble::Other("Something else".into()));
+        assert_eq!(other.to_string(), "it didn't work");
         let busy = says("org.freedesktop.UDisks2.Error.DeviceBusy", "It is busy");
         assert_eq!(busy, Trouble::InUse(Vec::new()));
     }

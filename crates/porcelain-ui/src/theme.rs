@@ -9,7 +9,8 @@ use std::time::Instant;
 /// The tokens themselves, for values that have no shell name here.
 pub use porcelain_theme as token;
 use porcelain_theme::{
-    bar, control_center, dock, font, glass, icon, menu, motion, notice, slider, workspaces,
+    app_tile, bar, control_center, dock, font, glass, icon, menu, motion, notice, slider,
+    workspaces,
 };
 
 pub use porcelain_theme::{Color, Palette};
@@ -177,14 +178,37 @@ pub const SEARCH_ICON_GAP: f64 = dock::SEARCH_ICON_GAP;
 pub const DOCK_GAP: f64 = dock::GAP;
 /// The thin line between the search field and the apps.
 pub const DOCK_SEPARATOR_HEIGHT: f64 = dock::SEPARATOR_HEIGHT;
-/// Feather icons in the tiles, apps' own icons, the logo.
-pub const TILE_ICON_SIZE: f64 = dock::TILE_ICON;
-pub const APP_ICON_SIZE: f64 = dock::APP_ICON;
 pub const LOGO_SIZE: f64 = dock::LOGO;
 /// The running dot under an icon, and its bottom edge from the dock's.
 pub const RUNNING_DOT: f64 = dock::RUNNING_DOT;
 pub const RUNNING_DOT_BOTTOM: f64 = dock::RUNNING_DOT_BOTTOM;
 pub const SEARCH_FONT_SIZE: f64 = font::INTERFACE;
+
+/// An app's tile of glass: its side and corners, our symbol on it, and another app's own icon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AppTile {
+    pub side: f64,
+    pub corner: f64,
+    pub symbol: f64,
+    pub guest: f64,
+}
+
+/// In the dock and at search's best match.
+pub const APP_TILE: AppTile = AppTile {
+    side: app_tile::SIZE,
+    corner: app_tile::RADIUS,
+    symbol: app_tile::SYMBOL,
+    guest: app_tile::OTHER_ICON,
+};
+/// In a row of the search results.
+pub const APP_TILE_SMALL: AppTile = AppTile {
+    side: app_tile::SMALL_SIZE,
+    corner: app_tile::SMALL_RADIUS,
+    symbol: app_tile::SMALL_SYMBOL,
+    guest: app_tile::SMALL_OTHER_ICON,
+};
+/// How far in the middle color of the light on a tile's edge sits.
+pub const RIM_MIDDLE: f64 = glass::RIM_MIDDLE;
 
 /// Light and dark crossfade; Reduce transparency's solid fades in or out.
 pub const DARK_MODE_FADE_MS: u64 = motion::DARK_MODE_FADE_MS as u64;
@@ -261,6 +285,39 @@ pub struct Look {
     pub background: Color,
     /// Clear glass, for the control center.
     pub clear: Color,
+    /// How dark it is: 0 in light mode, 1 in dark mode, between them while it changes.
+    dark: f32,
+    /// How solid it is: 1 with Reduce transparency.
+    solid: f32,
+}
+
+/// `top` laid over `under`, which is opaque.
+fn over(top: Color, under: Color) -> Color {
+    Color {
+        a: under.a,
+        ..under.mix(top, top.a)
+    }
+}
+
+/// An app tile's tint, from its top left to its bottom right, and the light along its edge, in one
+/// mode; `opposite` for an icon that can't be seen on the usual tile.
+fn tile_glass(palette: &Palette, opposite: bool) -> ([Color; 2], [Color; 3]) {
+    let p = palette;
+    if opposite {
+        (
+            [p.app_tile_opposite_start, p.app_tile_opposite_end],
+            [p.main_rim_start, p.main_rim_middle, p.main_rim_end],
+        )
+    } else {
+        (
+            [p.app_tile_start, p.app_tile_end],
+            [
+                p.app_tile_rim_start,
+                p.app_tile_rim_middle,
+                p.app_tile_rim_end,
+            ],
+        )
+    }
 }
 
 impl Default for Look {
@@ -275,7 +332,23 @@ impl Look {
             palette: *appearance.palette(),
             background: appearance.background(),
             clear: appearance.clear_background(),
+            dark: f32::from(appearance.dark_mode),
+            solid: f32::from(appearance.reduce_transparency),
         }
+    }
+
+    /// An app tile's glass: its face from the top left to the bottom right (the tint, or solid with
+    /// Reduce transparency), and the light along its edge. `opposite` says in which modes, light
+    /// and dark, it's the opposite tile.
+    pub fn tile_glass(&self, opposite: [bool; 2]) -> ([Color; 2], [Color; 3]) {
+        let (light_face, light_rim) = tile_glass(&LIGHT, opposite[0]);
+        let (dark_face, dark_rim) = tile_glass(&DARK, opposite[1]);
+        let face = std::array::from_fn(|end| {
+            let tint = light_face[end].mix(dark_face[end], self.dark);
+            tint.mix(over(tint, self.palette.solid), self.solid)
+        });
+        let rim = std::array::from_fn(|at| light_rim[at].mix(dark_rim[at], self.dark));
+        (face, rim)
     }
 }
 
@@ -314,6 +387,8 @@ impl LookMotion {
             background: palette.glass_tint.mix(palette.solid, solid),
             clear: palette.clear_tint.mix(palette.solid, solid),
             palette,
+            dark,
+            solid,
         }
     }
 

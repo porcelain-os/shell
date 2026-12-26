@@ -10,17 +10,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::Context as _;
 use porcelain_disks::{Disks, State as StickState, Trouble, Volume};
 use porcelain_files_engine::{
-    self as engine, Clash, Control, Done, Fault, History, OnClash, Order, Phase, Problem, Progress,
-    Report, Step, Talk, Trashed,
+    self as engine, Clash, Control, Done, Fault, History, OnClash, Order, Report, Step, Talk,
+    Trashed,
 };
-use porcelain_theme::file;
+use porcelain_theme::{file, space};
 use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,7 @@ use crate::looks::{Finder, Looks};
 use crate::model::Rows;
 use crate::pane::{self, Pane, Place};
 use crate::places::{self, Spot};
+use crate::properties::Of;
 use crate::sticks::{self, Keeper};
 use crate::work::{self, Deed, Talker, Told, Work};
 use crate::{ui, words};
@@ -61,6 +62,12 @@ struct Likes {
     down: bool,
     hidden: bool,
     preview: bool,
+    /// Names show their endings, like ".jpg".
+    endings: bool,
+    folders_first: bool,
+    compact: bool,
+    /// How large the icons are.
+    picture: i32,
 }
 
 impl Default for Likes {
@@ -71,6 +78,10 @@ impl Default for Likes {
             down: false,
             hidden: false,
             preview: true,
+            endings: true,
+            folders_first: true,
+            compact: false,
+            picture: file::PICTURE as i32,
         }
     }
 }
@@ -90,6 +101,9 @@ impl Likes {
         Self {
             view: likes.view.clamp(0, COLUMNS),
             sort_by: likes.sort_by.clamp(0, 3),
+            picture: likes
+                .picture
+                .clamp(file::ICON_SMALLEST as i32, file::ICON_LARGEST as i32),
             ..likes
         }
     }
@@ -103,7 +117,7 @@ impl Likes {
             Ok(fs::rename(&new, &path)?)
         };
         if let Err(err) = write() {
-            log::warn!("can't write {}: {err:#}", path.display());
+            log::warn!("can't write the settings of the view: {err:#}");
         }
     }
 
@@ -111,6 +125,7 @@ impl Likes {
         Order {
             by: pane::by(self.sort_by),
             down: self.down,
+            folders_first: self.folders_first,
         }
     }
 }
@@ -136,6 +151,8 @@ enum Act {
     Rename,
     Trash,
     NewFolder,
+    NewWindow,
+    Properties,
     Hidden,
     Undo,
     Redo,
@@ -146,6 +163,14 @@ enum Act {
     PutBack,
     Delete,
     EmptyTrash,
+    Everything,
+    Close,
+    // For the stick that the menu is about.
+    OpenStick,
+    Eject,
+    Format,
+    Disks,
+    DiskProperties,
 }
 
 impl Act {
@@ -157,13 +182,19 @@ impl Act {
             "rename" => Act::Rename,
             "trash" => Act::Trash,
             "new-folder" => Act::NewFolder,
+            "new-window" => Act::NewWindow,
+            "properties" => Act::Properties,
             "hidden" => Act::Hidden,
+            "open" => Act::Open,
+            "delete" => Act::Delete,
             "undo" => Act::Undo,
             "redo" => Act::Redo,
             "up" => Act::Up,
             "back" => Act::Back,
             "forward" => Act::Forward,
             "again" => Act::Again,
+            "everything" => Act::Everything,
+            "close" => Act::Close,
             _ => return None,
         })
     }
@@ -212,6 +243,8 @@ struct State {
     /// These are chosen as soon as they are there.
     wanted: Option<(PathBuf, Vec<OsString>)>,
     menu: (i32, Vec<Option<Act>>),
+    /// What was clicked on the left, if the menu is about that.
+    menu_spot: Option<Spot>,
     preview: Option<Known>,
     typed: String,
     closing: bool,
@@ -226,6 +259,9 @@ pub struct App {
     looks: Rc<Looks>,
     works: Rc<VecModel<ui::Work>>,
     history: Arc<Mutex<History>>,
+    /// One undoes after the other.
+    undoing: Arc<Mutex<()>>,
+    deleting: Deleting,
     tell: Sender<Told>,
     told: Receiver<Told>,
     typing: Timer,
@@ -244,9 +280,29 @@ pub fn run(folder: Option<PathBuf>) -> anyhow::Result<()> {
     slint::set_xdg_app_id(APP_ID)?;
     watch(&files.window)?;
     files.app.follow_sticks()?;
-    // What a power cut left half copied.
-    thread::spawn(engine::clean_up);
-    files.window.run().context("the window stopped")
+    // What a power cut left half copied, or half deleted.
+    files.app.clean_up();
+    files.window.run().context("the window stopped")?;
+    // It needs no window for that, and nobody has to wait for it.
+    files.app.deleting.wait();
+    Ok(())
+}
+
+/// How many threads still delete something.
+#[derive(Clone, Default)]
+struct Deleting(Arc<(Mutex<usize>, Condvar)>);
+
+impl Deleting {
+    fn add(&self, more: bool) {
+        let mut count = self.0.0.lock().unwrap();
+        *count = if more { *count + 1 } else { *count - 1 };
+        self.0.1.notify_all();
+    }
+
+    fn wait(&self) {
+        let count = self.0.0.lock().unwrap();
+        drop(self.0.1.wait_while(count, |count| *count > 0));
+    }
 }
 
 impl Files {
@@ -260,6 +316,21 @@ impl Files {
     pub fn is_reading(&self) -> bool {
         let state = self.app.state.borrow();
         state.open.iter().any(|open| open.rows.shown().reading)
+    }
+
+    /// For tests: whether something is still going on.
+    pub fn is_working(&self) -> bool {
+        !self.app.state.borrow().works.is_empty()
+    }
+
+    /// For tests: what it does when it starts.
+    pub fn cleans_up(&self) {
+        self.app.clean_up();
+    }
+
+    /// For tests: waits as the program does when its window is closed.
+    pub fn ends(&self) {
+        self.app.deleting.wait();
     }
 
     /// For tests: what is started from now on waits until it is stopped.
@@ -295,6 +366,7 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
             asking: None,
             wanted: None,
             menu: (0, Vec::new()),
+            menu_spot: None,
             preview: None,
             typed: String::new(),
             closing: false,
@@ -303,6 +375,8 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
         looks: Rc::new(Looks::new(teller(window.as_weak()))),
         works: Rc::default(),
         history: Arc::default(),
+        undoing: Arc::default(),
+        deleting: Deleting::default(),
         tell,
         told,
         typing: Timer::default(),
@@ -315,6 +389,13 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
     let likes = app.state.borrow().likes;
     window.set_view(likes.view);
     window.set_preview(likes.preview);
+    window.set_hidden(likes.hidden);
+    window.set_endings(likes.endings);
+    window.set_folders_first(likes.folders_first);
+    window.set_compact(likes.compact);
+    window.set_picture(part(likes.picture.into()));
+    app.looks.endings.set(likes.endings);
+    app.looks.picture.set(likes.picture.into());
     app.looks.on.set(likes.view == 0);
     window.set_sort_by(likes.sort_by);
     window.set_down(likes.down);
@@ -378,9 +459,6 @@ fn watch(window: &ui::FilesWindow) -> anyhow::Result<()> {
                 let [settings_changed, disks_changed] =
                     changed.each_ref().map(|one| !one.revents().is_empty());
                 settings.drain();
-                if disks_changed {
-                    engine::clean_up();
-                }
                 let told = weak.upgrade_in_event_loop(move |window| {
                     if settings_changed {
                         window.invoke_settings_changed();
@@ -455,14 +533,30 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         });
     });
     on!(on_sorted, |app, column, down| {
-        let mut state = app.state.borrow_mut();
-        state.likes.sort_by = column;
-        state.likes.down = down;
-        state.likes.save();
-        for open in &state.open {
-            open.pane.sort(state.likes.order());
+        app.likes(|likes| (likes.sort_by, likes.down) = (column, down));
+        app.sort();
+    });
+    on!(on_liked, |app, what, on| {
+        match what.as_str() {
+            "hidden" => app.show_hidden(on),
+            "endings" => {
+                app.likes(|likes| likes.endings = on);
+                app.looks.endings.set(on);
+                app.look_again();
+                app.show_state();
+            }
+            "folders-first" => {
+                app.likes(|likes| likes.folders_first = on);
+                app.sort();
+            }
+            "compact" => app.likes(|likes| likes.compact = on),
+            other => log::warn!("nobody knows \"{other}\""),
         }
     });
+    on!(on_sized, |app, part| app.size(
+        file::ICON_SMALLEST + f64::from(part) * (file::ICON_LARGEST - file::ICON_SMALLEST)
+    ));
+    on!(on_path_typed, |app, text| app.go_to(&text));
     on!(on_clicked, |app, c, i, more, range| {
         app.clicked(c as usize, i as usize, more, range)
     });
@@ -490,12 +584,7 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
         app.choice_changed(c as usize);
     });
-    on!(on_everything, |app, c| {
-        if let Some(rows) = app.rows(c as usize) {
-            rows.choose_all();
-        }
-        app.choice_changed(c as usize);
-    });
+    on!(on_everything, |app, c| app.everything(c as usize));
     on!(on_grabbed, |app, c, _i| app.state.borrow_mut().dragged =
         c as usize);
     on!(on_takes, |app, c, folder| {
@@ -537,6 +626,8 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
     );
     on!(on_menu, |app, c, i, x, y| app.menu(c as usize, i, x, y));
+    on!(on_place_menu, |app, i, x, y| app
+        .place_menu(i as usize, x, y));
     on!(on_menu_picked, |app, ticket, i| {
         let act = {
             let state = app.state.borrow();
@@ -568,7 +659,10 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
     );
     on!(on_news, |app| app.news());
-    on!(on_disks_changed, |app| app.disks_changed());
+    on!(on_disks_changed, |app| {
+        app.disks_changed();
+        app.clean_up();
+    });
     let weak = window.as_weak();
     window.on_settings_changed(move || {
         if let Some(window) = weak.upgrade() {
@@ -623,6 +717,47 @@ impl App {
         }
     }
 
+    fn likes(&self, change: impl FnOnce(&mut Likes)) {
+        let mut state = self.state.borrow_mut();
+        let last = state.likes;
+        change(&mut state.likes);
+        if state.likes != last {
+            state.likes.save();
+        }
+    }
+
+    fn sort(&self) {
+        let state = self.state.borrow();
+        for open in &state.open {
+            open.pane.sort(state.likes.order());
+        }
+    }
+
+    fn show_hidden(&self, on: bool) {
+        self.window().set_hidden(on);
+        self.likes(|likes| likes.hidden = on);
+        for open in &self.state.borrow().open {
+            open.pane.show_hidden(on);
+        }
+    }
+
+    /// How large the icons are.
+    fn size(&self, picture: f64) {
+        let picture = (picture / space::SMALL).round() * space::SMALL;
+        let picture = picture.clamp(file::ICON_SMALLEST, file::ICON_LARGEST);
+        self.window().set_picture(part(picture));
+        self.likes(|likes| likes.picture = picture.round() as i32);
+        self.looks.picture.set(picture);
+        self.look_again();
+    }
+
+    fn look_again(&self) {
+        let state = self.state.borrow();
+        let all: Vec<_> = state.open.iter().map(|open| open.rows.clone()).collect();
+        drop(state);
+        all.iter().for_each(|rows| rows.look_again());
+    }
+
     /// The folder that is open: new things go there.
     fn here(&self) -> Option<Place> {
         let state = self.state.borrow();
@@ -652,6 +787,36 @@ impl App {
         };
         self.remember(here);
         self.open_at(place, from);
+    }
+
+    /// Where someone typed to go; says whether there is such a place.
+    fn go_to(&self, text: &str) -> bool {
+        let text = text.trim();
+        let path = match text.strip_prefix('~') {
+            Some("") => places::home(),
+            Some(rest) if rest.starts_with('/') => places::home().join(&rest[1..]),
+            _ => {
+                let here = self.here();
+                let here = here.as_ref().and_then(Place::folder);
+                here.unwrap_or(Path::new("/")).join(text)
+            }
+        };
+        let Some(path) = fs::canonicalize(path).ok().filter(|_| !text.is_empty()) else {
+            return false;
+        };
+        match (path.is_dir(), path.parent(), self.here()) {
+            (true, ..) => self.go(Place::Folder(path)),
+            // A file: the folder it is in, with it chosen.
+            (false, Some(folder), Some(here)) => {
+                let folder = Place::Folder(folder.to_path_buf());
+                if here != folder {
+                    self.remember(here);
+                }
+                self.open_at(folder, path.file_name().map(OsStr::to_owned));
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn remember(&self, here: Place) {
@@ -774,6 +939,7 @@ impl App {
                     place: Place::Folder(PathBuf::new()),
                     is_disk: false,
                     stick: None,
+                    device: None,
                 });
             }
             let mut row = ui::Choice {
@@ -809,6 +975,8 @@ impl App {
         window.set_path(ModelRc::new(VecModel::from(names)));
         window.set_place(places::around(&state.spots, &here).map_or(-1, |i| i as i32));
         window.set_trash(here == Place::Trash);
+        let folder = here.folder().unwrap_or(Path::new(""));
+        window.set_folder(folder.to_string_lossy().as_ref().into());
         window.set_can_back(!state.back.is_empty());
         window.set_can_forward(!state.forward.is_empty());
     }
@@ -974,7 +1142,7 @@ impl App {
                 toasts.invoke_say(format!("You can take out {names}").into(), "".into());
             }
             Err(trouble) => {
-                log::warn!("can't eject {names}: {trouble}");
+                log::warn!("can't eject: {trouble}");
                 let why = sticks::why_kept(&names, &trouble);
                 if let (Some((title, text)), Some(app)) = (why, self.me.upgrade()) {
                     app.tell(title, text);
@@ -1031,6 +1199,9 @@ impl App {
         for (column, (rows, shown)) in open.into_iter().enumerate() {
             rows.take_counts();
             let Some(shown) = shown else { continue };
+            if shown.lost {
+                self.read_trash_again();
+            }
             if matches!(shown.ended.as_deref(), Some(Fault::Gone)) {
                 gone = gone.or(Some(column));
             }
@@ -1207,7 +1378,7 @@ impl App {
                     facts.push(("Pixels", None));
                 }
                 facts.push((day, Some(words::day(one.modified))));
-                let name = one.name.to_string_lossy().into_owned();
+                let name = rows.name(one).to_string_lossy().into_owned();
                 (icon, name, kind, facts, "Open")
             }
             many => {
@@ -1440,6 +1611,7 @@ impl App {
         let window = self.window();
         if window.get_view() == COLUMNS {
             self.clicked(column, row, false, false);
+            window.invoke_go_on_from(row as i32);
         } else {
             window.set_current(row as i32);
             window.invoke_enter();
@@ -1497,23 +1669,65 @@ impl App {
 
     // ---- The menu and the keys
 
+    fn place_menu(&self, row: usize, x: f32, y: f32) {
+        let spot = self.state.borrow().spots.get(row).cloned();
+        let Some(spot) = spot else { return };
+        if !spot.is_disk || spot.stick.as_ref().is_some_and(|stick| self.waits(stick)) {
+            return;
+        }
+        let mut items = vec![item(Act::OpenStick, "Open", "external-link", "")];
+        if spot.stick.is_some() {
+            items.push(item(Act::Eject, "Eject", "eject", ""));
+        }
+        if spot.device.is_some() {
+            items.push(line());
+            // Only what was plugged in.
+            if spot.stick.as_ref().is_some_and(|stick| !stick.read_only) {
+                items.push(item(Act::Format, "Format", "refresh-cw", ""));
+            }
+            items.push(item(Act::Disks, "Show in Disks", "hard-drive", ""));
+            items.push(line());
+            items.push(item(Act::DiskProperties, "Properties", "info", ""));
+        }
+        self.show_menu(items, x, y);
+        self.state.borrow_mut().menu_spot = Some(spot);
+    }
+
+    fn show_menu(&self, items: Vec<(Option<Act>, ui::MenuItem)>, x: f32, y: f32) {
+        let (acts, items): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+        let items = ModelRc::new(VecModel::from(items));
+        let ticket = self.window().invoke_show_menu(items, x, y);
+        self.state.borrow_mut().menu = (ticket, acts);
+    }
+
+    /// What was picked for something on the left.
+    fn act_on_place(self: &Rc<Self>, act: Act) {
+        let Some(spot) = self.state.borrow_mut().menu_spot.take() else {
+            return;
+        };
+        let device = spot.device;
+        match (act, spot.stick) {
+            (Act::OpenStick, Some(stick)) if self.waits(&stick) => {}
+            (Act::OpenStick, Some(stick)) if sticks::place(&stick).is_none() => {
+                self.open_stick(stick);
+            }
+            (Act::OpenStick, _) => self.go(spot.place),
+            (Act::Eject, Some(stick)) => self.eject(&stick),
+            (Act::Format | Act::Disks, _) => {
+                let keeper = self.state.borrow().keeper.clone();
+                keeper.show_disks(device.as_deref(), act == Act::Format);
+            }
+            (Act::DiskProperties, _) => {
+                if let Some(device) = device {
+                    let keeper = self.state.borrow().keeper.clone();
+                    keeper.show_properties(Of::Disk(device));
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn menu(&self, column: usize, row: i32, x: f32, y: f32) {
-        let item = |act, text: &str, icon: &str, key: &str| {
-            let item = ui::MenuItem {
-                text: text.into(),
-                icon: icon.into(),
-                key: key.into(),
-                ..Default::default()
-            };
-            (Some(act), item)
-        };
-        let line = || {
-            let item = ui::MenuItem {
-                line: true,
-                ..Default::default()
-            };
-            (None, item)
-        };
         let trash = self.here() == Some(Place::Trash);
         let one = self
             .rows(column)
@@ -1537,8 +1751,15 @@ impl App {
             }
             items.push(line());
             items.push(item(Act::Trash, "Move to Trash", "trash-2", "Delete"));
+            items.push(line());
+            items.push(item(Act::Properties, "Properties", "info", "Alt Enter"));
         } else {
-            items.push(item(Act::NewFolder, "New folder", "folder-plus", "Ctrl N"));
+            items.push(item(
+                Act::NewFolder,
+                "New folder",
+                "folder-plus",
+                "Ctrl Shift N",
+            ));
             if self.state.borrow().held.is_some() {
                 items.push(item(Act::Paste, "Paste", "clipboard", "Ctrl V"));
             }
@@ -1546,14 +1767,20 @@ impl App {
             let mut hidden = item(Act::Hidden, "Hidden files", "eye", "Ctrl H");
             hidden.1.tick = self.state.borrow().likes.hidden;
             items.push(hidden);
+            items.push(line());
+            items.push(item(Act::Properties, "Properties", "info", "Alt Enter"));
         }
         if items.is_empty() {
             return;
         }
-        let (acts, items): (Vec<_>, Vec<_>) = items.into_iter().unzip();
-        let items = ModelRc::new(VecModel::from(items));
-        let ticket = self.window().invoke_show_menu(items, x, y);
-        self.state.borrow_mut().menu = (ticket, acts);
+        self.show_menu(items, x, y);
+    }
+
+    fn everything(&self, column: usize) {
+        if let Some(rows) = self.rows(column) {
+            rows.choose_all();
+        }
+        self.choice_changed(column);
     }
 
     fn act(self: &Rc<Self>, act: Act) {
@@ -1565,6 +1792,9 @@ impl App {
         let chosen = rows.chosen_paths();
         log::debug!("{act:?}, {} chosen", chosen.len());
         match act {
+            Act::OpenStick | Act::Eject | Act::Format | Act::Disks | Act::DiskProperties => {
+                self.act_on_place(act);
+            }
             Act::Open => {
                 if let Some(&row) = rows.chosen_rows().first() {
                     self.opened(column, row);
@@ -1583,13 +1813,28 @@ impl App {
             Act::Trash if trash => self.act(Act::Delete),
             Act::Trash if !chosen.is_empty() => self.trash(chosen),
             Act::NewFolder => self.ask_folder("New folder".into(), ""),
-            Act::Hidden => {
-                let mut state = self.state.borrow_mut();
-                state.likes.hidden = !state.likes.hidden;
-                state.likes.save();
-                for open in &state.open {
-                    open.pane.show_hidden(state.likes.hidden);
+            Act::NewWindow => {
+                let keeper = self.state.borrow().keeper.clone();
+                keeper.show_folder(self.here().as_ref().and_then(Place::folder));
+            }
+            // Of the folder itself, if nothing in it is chosen.
+            Act::Properties if !trash => {
+                let here = self
+                    .here()
+                    .and_then(|here| here.folder().map(Path::to_path_buf));
+                let of = if chosen.is_empty() {
+                    here.into_iter().collect()
+                } else {
+                    chosen
+                };
+                if !of.is_empty() {
+                    let keeper = self.state.borrow().keeper.clone();
+                    keeper.show_properties(Of::Things(of));
                 }
+            }
+            Act::Hidden => {
+                let on = self.state.borrow().likes.hidden;
+                self.show_hidden(!on);
             }
             Act::Undo | Act::Redo => self.undo(act == Act::Redo),
             Act::Up => {
@@ -1615,17 +1860,27 @@ impl App {
                     self.put_back(trashed);
                 }
             }
+            Act::Delete if !trash => self.ask_delete_here(chosen),
             Act::Delete => {
                 let trashed = self.chosen_trashed();
                 if !trashed.is_empty() {
-                    self.ask_delete(trashed, false);
+                    self.ask_delete(Arc::new(trashed), false);
                 }
             }
             Act::EmptyTrash => {
-                let all = rows.shown().trashed.to_vec();
-                self.ask_delete(all, true);
+                let all = rows.shown().trashed.clone();
+                if !all.is_empty() {
+                    self.ask_delete(all, true);
+                }
             }
-            Act::Copy | Act::Cut | Act::Rename | Act::Trash => {}
+            Act::Everything => self.everything(column),
+            // The same as the x of the window.
+            Act::Close => {
+                if let CloseRequestResponse::HideWindow = self.close() {
+                    let _ = self.window().hide();
+                }
+            }
+            Act::Copy | Act::Cut | Act::Rename | Act::Trash | Act::Properties => {}
         }
     }
 
@@ -1766,16 +2021,37 @@ impl App {
         });
     }
 
-    fn ask_delete(self: &Rc<Self>, trashed: Vec<Trashed>, all: bool) {
+    fn ask_delete(self: &Rc<Self>, trashed: Arc<Vec<Trashed>>, all: bool) {
         let title = match &trashed[..] {
             _ if all => "Empty the Trash?".into(),
-            [one] => {
-                let name = one.from.as_deref().unwrap_or(&one.item).file_name();
-                let name = name.unwrap_or_default().to_string_lossy();
-                format!("Delete “{name}” for good?")
-            }
-            many => format!("Delete {} for good?", words::items(many.len() as u64)),
+            [one] => delete_title(one.from.as_deref().unwrap_or(&one.item), 1),
+            [first, ..] => delete_title(&first.item, trashed.len()),
+            [] => return,
         };
+        self.ask_gone(title, move |app| {
+            let touches = work::folders(trashed.iter().map(|one| &*one.item));
+            app.work(Deed::Delete, None, Some(touches), move |control, talk| {
+                engine::delete_all(&trashed, control, talk)
+            });
+        });
+    }
+
+    /// Without the Trash.
+    fn ask_delete_here(self: &Rc<Self>, paths: Vec<PathBuf>) {
+        let Some(first) = paths.first() else { return };
+        self.ask_gone(delete_title(first, paths.len()), move |app| {
+            let touches = work::folders(paths.iter().map(PathBuf::as_path));
+            app.work(Deed::Delete, None, Some(touches), move |control, talk| {
+                engine::delete(&paths, control, talk)
+            });
+        });
+    }
+
+    fn ask_gone(self: &Rc<Self>, title: String, delete: impl FnOnce(&Rc<App>) + 'static) {
+        // Asking once is enough.
+        if self.state.borrow().asking.is_some() {
+            return;
+        }
         let mut question = question(
             title,
             "This can't be undone.".into(),
@@ -1788,9 +2064,7 @@ impl App {
             words: String::new(),
             then: Box::new(move |app, button, _| {
                 if button == 1 {
-                    app.each(Deed::Delete, trashed, |one| {
-                        engine::delete_for_good(one).map(|()| None)
-                    });
+                    delete(app);
                 }
             }),
         });
@@ -1865,6 +2139,10 @@ impl App {
             state.works.push(work);
             made
         };
+        let deleting = (deed == Deed::Delete).then(|| self.deleting.clone());
+        if let Some(deleting) = &deleting {
+            deleting.add(true);
+        }
         let (say, tell) = (self.tell.clone(), self.teller());
         let send = move |told| {
             let _ = say.send(told);
@@ -1881,6 +2159,9 @@ impl App {
             .spawn(move || {
                 let report = run(&control, &mut talker);
                 (talker.tell)(Told::Ended(id, report));
+                if let Some(deleting) = deleting {
+                    deleting.add(false);
+                }
             })
             .expect("there is room for a thread");
         // It shows itself even if it says nothing until then.
@@ -1892,45 +2173,23 @@ impl App {
         });
     }
 
-    /// The same for each of several things.
-    fn each<T: Named + Send + 'static>(
-        &self,
-        deed: Deed,
-        all: Vec<T>,
-        one: impl Fn(&T) -> Result<Option<Step>, Fault> + Send + 'static,
-    ) {
-        let touches = all.iter().map(|one| one.path().to_owned()).collect();
-        self.work(deed, None, Some(touches), move |control, talk| {
-            let mut report = Report::default();
-            let mut now = Progress {
-                phase: Phase::Working,
-                all_items: all.len() as u64,
-                ..Default::default()
-            };
-            for thing in &all {
-                if control.check().is_err() {
-                    report.ended = Some(Fault::Stopped);
-                    break;
-                }
-                match one(thing) {
-                    Ok(step) => report.done.steps.extend(step),
-                    Err(fault) => report.problems.push(Problem {
-                        path: thing.path().to_path_buf(),
-                        fault,
-                    }),
-                }
-                now.items += 1;
-                if now.items.is_multiple_of(64) {
-                    talk.progress(&now);
-                }
-            }
-            report
+    fn trash(&self, paths: Vec<PathBuf>) {
+        let touches = work::folders(paths.iter().map(PathBuf::as_path));
+        self.work(Deed::Trash, None, Some(touches), move |control, talk| {
+            engine::trash_all(&paths, control, talk)
         });
     }
 
-    fn trash(&self, paths: Vec<PathBuf>) {
-        self.each(Deed::Trash, paths, |path| {
-            engine::trash(path).map(|trashed| Some(Step::Trashed(trashed)))
+    /// Looks for what was cut off the last time, on all disks.
+    fn clean_up(&self) {
+        let (say, tell) = (self.tell.clone(), self.teller());
+        thread::spawn(move || {
+            engine::clean_up();
+            let left = engine::leftovers();
+            if !left.is_empty() {
+                let _ = say.send(Told::Leftovers(left));
+                tell();
+            }
         });
     }
 
@@ -1945,8 +2204,12 @@ impl App {
     }
 
     fn put_back(&self, trashed: Vec<Trashed>) {
-        self.each(Deed::PutBack, trashed, |one| {
-            engine::restore(one).map(|_| None)
+        let touches = trashed
+            .iter()
+            .flat_map(|one| [Some(&*one.item), one.from.as_deref()]);
+        let touches = work::folders(touches.flatten());
+        self.work(Deed::PutBack, None, Some(touches), move |control, talk| {
+            engine::restore_all(&trashed, control, talk)
         });
     }
 
@@ -1985,15 +2248,15 @@ impl App {
 
     fn undo(&self, redo: bool) {
         self.toast.set(None);
-        let history = self.history.clone();
+        let (history, undoing) = (self.history.clone(), self.undoing.clone());
         let deed = if redo { Deed::Redo } else { Deed::Undo };
         self.work(deed, None, None, move |control, talk| {
-            let mut history = history.lock().unwrap();
-            let report = match redo {
-                true => history.redo(control, talk),
-                false => history.undo(control, talk),
-            };
-            report.unwrap_or_default()
+            let _turn = undoing.lock().unwrap();
+            // Not held meanwhile: the window adds to it.
+            let back = history.lock().unwrap().take(redo);
+            let with = |keep: &mut dyn FnMut(&mut History)| keep(&mut history.lock().unwrap());
+            back.map(|back| back.run(control, talk, with))
+                .unwrap_or_default()
         });
     }
 
@@ -2001,9 +2264,22 @@ impl App {
         match told {
             Told::Progress(id, now) => {
                 let mut state = self.state.borrow_mut();
-                if let Some(work) = state.works.iter_mut().find(|work| work.id == id) {
-                    work.progress(now);
+                let Some(work) = state.works.iter_mut().find(|work| work.id == id) else {
+                    return;
+                };
+                let first = !work.told && work.deed == Deed::Delete;
+                work.progress(now);
+                drop(state);
+                // By now it's out of the trash.
+                if first {
+                    self.read_trash_again();
                 }
+            }
+            Told::Leftovers(left) => {
+                let touches = Some(left.clone());
+                self.work(Deed::Delete, None, touches, move |control, talk| {
+                    engine::finish(&left, control, talk)
+                });
             }
             Told::Clash(clash, again, reply) => {
                 if let Some(app) = self.me.upgrade() {
@@ -2064,14 +2340,9 @@ impl App {
             }
             Deed::PutBack | Deed::Delete | Deed::Undo | Deed::Redo => {}
         }
-        // A trash on another disk isn't followed.
-        for open in &mut self.state.borrow_mut().open {
-            if open.pane.place == Place::Trash {
-                open.pane.again();
-            }
-        }
+        self.read_trash_again();
         let state = self.state.borrow();
-        if state.closing && state.works.is_empty() {
+        if state.closing && state.works.iter().all(|work| work.deed == Deed::Delete) {
             let _ = self.window().hide();
             return;
         }
@@ -2090,6 +2361,15 @@ impl App {
             };
             app.tell(title, text);
         });
+    }
+
+    /// A trash on another disk isn't followed.
+    fn read_trash_again(&self) {
+        for open in &mut self.state.borrow_mut().open {
+            if open.pane.place == Place::Trash {
+                open.pane.again();
+            }
+        }
     }
 
     /// What takes a little longer shows at the bottom.
@@ -2127,11 +2407,18 @@ impl App {
         long.nth(row).map(|(i, _)| i)
     }
 
-    /// Closing the window would end a copy in the middle.
+    /// Closing the window would end a copy in the middle. Deleting goes on without it.
     fn close(self: &Rc<Self>) -> CloseRequestResponse {
-        let deed = match self.state.borrow().works.first() {
-            Some(work) => work.title(),
-            None => return CloseRequestResponse::HideWindow,
+        let deed = {
+            let state = self.state.borrow();
+            let deletes = |work: &&Work| work.deed == Deed::Delete;
+            // Nobody could let it go on later.
+            let all = state.works.iter().filter(deletes);
+            all.for_each(|work| work.control.pause(false));
+            match state.works.iter().find(|work| !deletes(work)) {
+                Some(work) => work.title(),
+                None => return CloseRequestResponse::HideWindow,
+            }
         };
         self.ask(Ask {
             question: question("Stop and close?".into(), deed, "", &["Stop", "Go on"]),
@@ -2142,8 +2429,10 @@ impl App {
                 }
                 let mut state = app.state.borrow_mut();
                 state.closing = true;
-                state.works.iter().for_each(|work| work.control.stop());
-                let done = state.works.is_empty();
+                let others = |work: &&Work| work.deed != Deed::Delete;
+                let stop = |work: &Work| work.control.stop();
+                state.works.iter().filter(others).for_each(stop);
+                let done = !state.works.iter().any(|work| others(&work));
                 drop(state);
                 if done {
                     let _ = app.window().hide();
@@ -2154,20 +2443,34 @@ impl App {
     }
 }
 
-/// Something that has a place on a disk.
-trait Named {
-    fn path(&self) -> &Path;
+fn item(act: Act, text: &str, icon: &str, key: &str) -> (Option<Act>, ui::MenuItem) {
+    let item = ui::MenuItem {
+        text: text.into(),
+        icon: icon.into(),
+        key: key.into(),
+        ..Default::default()
+    };
+    (Some(act), item)
 }
 
-impl Named for PathBuf {
-    fn path(&self) -> &Path {
-        self
-    }
+fn line() -> (Option<Act>, ui::MenuItem) {
+    let item = ui::MenuItem {
+        line: true,
+        ..Default::default()
+    };
+    (None, item)
 }
 
-impl Named for Trashed {
-    fn path(&self) -> &Path {
-        self.from.as_deref().unwrap_or(&self.item)
+/// Where an icon of this size is between the smallest, 0, and the largest, 1.
+fn part(picture: f64) -> f32 {
+    ((picture - file::ICON_SMALLEST) / (file::ICON_LARGEST - file::ICON_SMALLEST)) as f32
+}
+
+fn delete_title(first: &Path, count: usize) -> String {
+    let name = first.file_name().unwrap_or_default().to_string_lossy();
+    match count {
+        1 => format!("Delete “{name}” for good?"),
+        _ => format!("Delete {} for good?", words::items(count as u64)),
     }
 }
 
@@ -2188,6 +2491,7 @@ fn buttons(words: &[&str], red: bool) -> ModelRc<ui::DialogButton> {
         text: (*word).into(),
         main: i == last && !red,
         red: i == last && red,
+        off: false,
     });
     ModelRc::new(VecModel::from(buttons.collect::<Vec<_>>()))
 }

@@ -1,9 +1,11 @@
 //! Files, Porcelain's file browser: the window around `porcelain-files-engine`.
 
+pub mod disks;
 mod looks;
 mod model;
 mod pane;
 pub mod places;
+pub mod properties;
 pub mod sticks;
 mod window;
 mod words;
@@ -12,7 +14,7 @@ mod work;
 pub use pane::Place;
 pub use window::{Files, open, run};
 
-/// What Slint makes of ui/files.slint.
+/// What Slint makes of ui/windows.slint.
 #[allow(clippy::all, clippy::pedantic)]
 pub mod ui {
     slint::include_modules!();

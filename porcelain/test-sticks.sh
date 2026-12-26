@@ -225,6 +225,66 @@ ok "one that doesn't listen stays closed"
 pull $one
 wait_for "it is gone" unlisted HOLIDAY
 
+# ---- Formatting
+
+plug "Format" a.img; one=$stick
+wait_for "it opens" is_open HOLIDAY
+which=$(device HOLIDAY)
+said=$("$sticks" format "${which%1}" "Photos" || true)
+[ "$said" = formatted ] || fail "formatting said $said"
+wait_for "a formatted one opens" is_open Photos
+listed 'Photos.*exfat' || fail "it isn't exFAT"
+echo new > "$(open_at Photos)/new.txt" || fail "it isn't the user's"
+ok "a formatted one opens by itself"
+
+# The system runs from it, though it is a stick: it is open as part of the system.
+mount "$(device Photos)" "$dir/look"
+said=$("$sticks" format "${which%1}" "NO" || true)
+umount "$dir/look"
+[ "$said" = NotAllowed ] || fail "one of the system said $said"
+ok "one that the system runs from can't be formatted"
+
+# Another one is in its place when the answer comes.
+image other.img 100 fat OTHER
+before=$(sha256sum < "$dir/other.img")
+mkfifo "$dir/answer"
+"$sticks" format-later "${which%1}" "NO" < "$dir/answer" > "$dir/later" 2>> "$dir/later.log" & later=$!
+exec 8> "$dir/answer"
+wait_for "it is asked" grep -q asked "$dir/later"
+pull $one
+wait_for "it is gone" unlisted Photos
+plug "Format" other.img --read-only; one=$stick
+wait_for "the other one is seen" listed OTHER
+[ "$(device OTHER)" = "$which" ] || echo "(it got another name, $(device OTHER))"
+echo yes >&8; exec 8>&-
+wait $later || true
+grep -qx Gone "$dir/later" || fail "for another stick it said $(cat "$dir/later")"
+pull $one
+wait_for "it is gone" unlisted OTHER
+[ "$(sha256sum < "$dir/other.img")" = "$before" ] || fail "the other one was touched"
+ok "another one in its place is left alone"
+
+plug "Pulled" a.img --slow; one=$stick
+wait_for "it opens" is_open Photos
+which=$(device Photos)
+"$sticks" overwrite "${which%1}" "NO" > "$dir/pulled" 2>> "$dir/pulled.log" & later=$!
+sleep 5
+kill -0 $later || fail "overwriting ended too soon: $(cat "$dir/pulled")"
+pull $one
+for _ in $(seq 300); do kill -0 $later 2>/dev/null || break; sleep 0.1; done
+! kill -0 $later 2>/dev/null || fail "pulled out, and it still waits after 30 s"
+wait $later || true
+grep -qx Gone "$dir/pulled" || fail "pulled out while it was overwritten: $(cat "$dir/pulled")"
+ok "pulled out in the middle: it says that it is gone"
+plug "Pulled" a.img; one=$stick
+pulled() { for one in /sys/block/sd*; do grep -q Pulled "$one/device/model" 2>/dev/null && echo "/dev/${one##*/}"; done; }
+half() { "$sticks" format "$(pulled)" HOLIDAY; }
+wait_for "one that was pulled out can be formatted" half
+wait_for "it opens" is_open HOLIDAY
+ok "after that it can be formatted again"
+pull $one
+wait_for "it is gone" unlisted HOLIDAY
+
 # ---- Those that can't be opened
 
 image empty.img 50 true

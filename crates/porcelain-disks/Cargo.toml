@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 dbus.workspace = true
 log.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 env_logger.workspace = true

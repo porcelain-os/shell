@@ -1,6 +1,6 @@
 // The gallery: every element of the kit in one window, in light and dark.
 import {
-    PorcelainWindow, Art, Theme, Tokens, Colors, Words, Picks, Segments, IconButton, Menus, MenuItem, Popover, ListRow, Line, Heading, Notice, Toasts, UprightLine, Icon, Middle,
+    PorcelainWindow, Art, Theme, Tokens, Colors, Words, Picks, Segments, IconButton, Menus, MenuItem, Popover, ListRow, Line, Heading, Notice, Toasts, UprightLine, Icon, Middle, Dialog, Field, Toggle, Small,
 } from "@porcelain";
 import { Buttons, Choices, Times, Sliders, Waiting, WithNumber } from "first.slint";
 import { Fields, Lists, MenusPage, Messages } from "second.slint";
@@ -10,8 +10,8 @@ import "../fonts/RedHatDisplay-Regular.otf";
 import "../fonts/RedHatDisplay-Medium.otf";
 
 export { Art, Theme, Demo, Toasts }
-export { Day, Dialogs, File, SortItem, TableRow, TreeItem } from "@porcelain";
-export { Edges, Insides, Centers, Keys, Folders, Known, Asks, Sticks, Named, IconShelf } from "edges.slint";
+export { Day, Dialogs, File, CardPick, SortItem, TableRow, TreeItem } from "@porcelain";
+export { Edges, Insides, Centers, Keys, Folders, Known, Asks, Sticks, Named, IconShelf, Formats, Partitions, Typed } from "edges.slint";
 
 export component Gallery inherits PorcelainWindow {
     title: "Porcelain";
@@ -160,5 +160,29 @@ export component Gallery inherits PorcelainWindow {
         HorizontalLayout { padding-left: 18px; Heading { text: "Output"; } }
         ListRow { height: 33px; icon: "speaker"; text: "Speakers"; presses: true; clicked => { sound-menu.out = 0; } Icon { name: "check"; ink: Colors.accent; opacity: sound-menu.out == 0 ? 1 : 0; } }
         ListRow { height: 33px; icon: "headphones"; text: "Headphones"; presses: true; clicked => { sound-menu.out = 1; } Icon { name: "check"; ink: Colors.accent; opacity: sound-menu.out == 1 ? 1 : 0; } }
+    }
+    format := Dialog {
+        private property <bool> bad: name.text == "" || name.text.character-count > 11;
+        open <=> Demo.formats;
+        icon: "hard-drive";
+        title: "Format “HOLIDAY” (sda1)?";
+        text: "Everything on it will be lost.";
+        buttons: [{ text: "Cancel" }, { text: "Format", red: true, off: self.bad }];
+        opened => {
+            name.text = "HOLIDAY";
+            name.take-focus();
+            name.choose-all();
+        }
+        answered(button) => {
+            if button == 1 {
+                Toasts.say("Only a demo", "");
+            }
+        }
+        name := Field { hint: "Name"; wrong: format.bad; }
+        Segments { width: format.inside-width; name: "File system"; choices: [{ text: "exFAT" }, { text: "FAT32" }, { text: "Btrfs" }]; }
+        HorizontalLayout {
+            Words { text: "Overwrite with zeros"; horizontal-stretch: 1; }
+            Middle { Toggle { name: "Overwrite with zeros"; } }
+        }
     }
 }

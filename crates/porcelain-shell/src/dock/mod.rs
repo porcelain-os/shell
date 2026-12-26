@@ -8,6 +8,7 @@ pub use porcelain_ui::apps;
 #[cfg(feature = "preview")]
 pub mod preview;
 pub mod search;
+pub mod tile;
 pub mod view;
 
 use std::path::PathBuf;

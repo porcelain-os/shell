@@ -30,10 +30,22 @@ use porcelain_ui::lockdown::{self, Lockdown, SERVICE};
 use rustix::process::{Pid, Signal, kill_process};
 use serde::{Deserialize, Serialize};
 
+use crate::help::Help;
 use crate::update::replace;
 use crate::{system, ui};
 
-const USAGE: &str = "usage: lockdown [on | off | status]";
+pub const HELP: Help = Help {
+    name: "lockdown",
+    short: "Turns off network, camera, microphone and location",
+    usage: "lockdown [on | off | status]",
+    more: "Wi-Fi, Bluetooth and every other radio go off too, and so do Bluetooth keyboards\nand mice. It stays on after a restart.",
+    options: &[
+        ("on", "The same as without it"),
+        ("off", "Brings back what was on before. Needs the password."),
+        ("status", "Whether it's on"),
+    ],
+    examples: &[],
+};
 /// What was on before, and the mark that lockdown is on, which outlives a restart.
 const BEFORE: &str = "/var/lib/porcelain/lockdown.json";
 const RULES: &str = "/run/udev/rules.d/72-porcelain-lockdown.rules";
@@ -67,7 +79,7 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
         ["--service", "on"] => serve_on(),
         ["--service", "off"] => serve_off(),
         ["--hide", device] => hide(Path::new(device)).map(|()| ExitCode::SUCCESS),
-        _ => ui::usage(args, USAGE).map_or_else(|| ui::wrong(USAGE), Ok),
+        _ => ui::usage(args, &HELP).map_or_else(|| ui::wrong(&HELP), Ok),
     }
 }
 

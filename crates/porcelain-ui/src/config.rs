@@ -17,7 +17,7 @@
 //!     "mouse": { "natural_scroll": false, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false },
 //!     "touchpad": {
 //!       "natural_scroll": true, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false,
-//!       "tap_to_click": true, "ignore_while_typing": true
+//!       "tap_to_click": true, "right_click": "corner", "ignore_while_typing": true
 //!     },
 //!     "keyboard": {
 //!       "layouts": [{ "layout": "us", "variant": "" }, { "layout": "cz", "variant": "qwerty" }],
@@ -65,7 +65,7 @@ pub const ABOUT: &str = "Porcelain settings. Change a value and save: it applies
     (fades instead of slides), true or false. displays: resolution (\"WIDTHxHEIGHT\", one of \
     \"available\"), refresh_rate (optional) and scale (1.0 = 100%, 1.25, 1.5, 2.0...) for each \
     display. dock: pinned apps, by the name of their .desktop file. input: mouse and touchpad \
-    (speed -1.0 to 1.0, scroll_speed 1.0 = normal) and keyboard (layouts, by xkb name, up to 4; \
+    (speed -1.0 to 1.0, scroll_speed 1.0 = normal, right_click: corner or two_fingers) and keyboard (layouts, by xkb name, up to 4; \
     none keeps the one chosen when installing; switch_shortcut: super_space, alt_shift, \
     caps_lock or none; repeat_delay in milliseconds, repeat_rate per second). night_light: \
     start and end (\"HH:MM\") and strength (0 to 100). power: minutes until the screen turns \
@@ -207,6 +207,8 @@ pub struct Touchpad {
     pub scroll_speed: f64,
     pub left_handed: bool,
     pub tap_to_click: bool,
+    /// For a touchpad that is one big button.
+    pub right_click: RightClick,
     /// The touchpad rests while the keyboard is in use, so a palm doesn't move the pointer.
     pub ignore_while_typing: bool,
 }
@@ -219,7 +221,29 @@ impl Default for Touchpad {
             scroll_speed: 1.,
             left_handed: false,
             tap_to_click: true,
+            right_click: RightClick::Corner,
             ignore_while_typing: true,
+        }
+    }
+}
+
+/// What makes pressing the touchpad down a right click.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", from = "String")]
+pub enum RightClick {
+    /// A finger in the bottom right corner, or the left one when left-handed.
+    #[default]
+    Corner,
+    /// Two fingers, wherever they are. One finger is a left click everywhere.
+    TwoFingers,
+}
+
+impl From<String> for RightClick {
+    /// Anything else is the corner too, which every such touchpad has.
+    fn from(name: String) -> Self {
+        match name.as_str() {
+            "two_fingers" => Self::TwoFingers,
+            _ => Self::Corner,
         }
     }
 }
@@ -668,7 +692,8 @@ mod tests {
                 },
                 "touchpad": {
                     "natural_scroll": true, "speed": 0.0, "scroll_speed": 1.0,
-                    "left_handed": false, "tap_to_click": true, "ignore_while_typing": true
+                    "left_handed": false, "tap_to_click": true, "right_click": "corner",
+                    "ignore_while_typing": true
                 },
                 "keyboard": { "repeat_delay": 600, "repeat_rate": 25 }
             })
@@ -687,6 +712,29 @@ mod tests {
         assert_eq!(input.touchpad.speed, 0.5);
         assert_eq!(input.keyboard.layouts[0].variant, "");
         assert_eq!(input.keyboard.repeat_rate, 25);
+    }
+
+    #[test]
+    fn an_unknown_right_click_is_the_corner() {
+        let right_click = |touchpad: &str| {
+            let settings = parse(&format!(r#"{{"input":{{"touchpad":{touchpad}}}}}"#)).unwrap();
+            settings.input.touchpad.right_click
+        };
+        assert_eq!(right_click("{}"), RightClick::Corner);
+        assert_eq!(
+            right_click(r#"{"right_click":"corner"}"#),
+            RightClick::Corner
+        );
+        assert_eq!(
+            right_click(r#"{"right_click":"elbow"}"#),
+            RightClick::Corner
+        );
+        let two = r#"{"right_click":"two_fingers"}"#;
+        assert_eq!(right_click(two), RightClick::TwoFingers);
+        assert_eq!(
+            serde_json::to_value(RightClick::TwoFingers).unwrap(),
+            "two_fingers"
+        );
     }
 
     #[test]

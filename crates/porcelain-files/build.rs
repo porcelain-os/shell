@@ -1,3 +1,3 @@
 fn main() {
-    porcelain_kit_build::compile("ui/files.slint");
+    porcelain_kit_build::compile("ui/windows.slint");
 }

@@ -475,10 +475,22 @@ impl<'a> Work<'a> {
         for later in std::mem::take(&mut self.later) {
             match later {
                 Later::Remove { from, taken, step } => {
-                    let removed =
-                        unchanged(&taken, &from).and_then(|()| remove_taken(&taken, &from));
+                    let begun = unchanged(&taken, &from);
+                    let begins = begun.is_ok();
+                    let removed = begun.and_then(|()| remove_taken(&taken, &from));
                     let step = &mut self.report.done.steps[step];
                     match (removed, step.clone()) {
+                        // A part of the original is gone, and only the copy has all of it. So it
+                        // was moved, and undo brings it back.
+                        (Err(fault), Step::Made { path: to, mark })
+                            if begins && unchanged(&taken, &from).is_err() =>
+                        {
+                            self.report.problems.push(Problem {
+                                path: from.clone(),
+                                fault,
+                            });
+                            *step = Step::Moved { from, to, mark };
+                        }
                         (Ok(()), Step::Made { path: to, mark }) => {
                             *step = Step::Moved { from, to, mark };
                         }

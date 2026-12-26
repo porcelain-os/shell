@@ -270,6 +270,7 @@ impl Panel {
             .any(|id| !self.unknown.contains(id) && !self.apps.values().any(|a| a.owns(id)));
         if rescan {
             self.apps = apps::load_all();
+            self.model.fits.clear();
             for id in state.windows.iter().filter_map(|w| w.app_id.as_deref()) {
                 if !self.apps.values().any(|a| a.owns(id)) {
                     self.unknown.insert(id.to_owned());
@@ -298,6 +299,7 @@ impl Panel {
         if pinned != self.pinned {
             self.pinned = pinned;
             self.apps = apps::load_all();
+            self.model.fits.clear();
             self.unknown.clear();
             self.rebuild();
         }
@@ -969,6 +971,7 @@ impl Panel {
             &self.gpu,
             target,
             &self.model.look,
+            &self.model.fits,
             scale,
             now,
             |animating| {

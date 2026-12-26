@@ -22,6 +22,8 @@ pub struct Options {
     pub grow: f64,
     /// Search open with this typed, with its results panel.
     pub search: Option<String>,
+    /// Icon files of other apps, to see how they sit on their tiles.
+    pub icons: Vec<std::path::PathBuf>,
 }
 
 impl Default for Options {
@@ -33,6 +35,7 @@ impl Default for Options {
             hover: false,
             grow: 1.,
             search: None,
+            icons: Vec::new(),
         }
     }
 }
@@ -45,7 +48,7 @@ pub fn main(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     use anyhow::Context as _;
 
     let path = args.next().context(
-        "usage: porcelain-shell --preview-dock FILE.png [--dark] [--scale N] [--hover] [--grow 0..1] [--search QUERY]",
+        "usage: porcelain-shell --preview-dock FILE.png [--dark] [--scale N] [--hover] [--grow 0..1] [--search QUERY] [--icon FILE]...",
     )?;
     let mut options = Options::default();
     while let Some(arg) = args.next() {
@@ -60,11 +63,21 @@ pub fn main(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
                         .context("--search needs a query (may be empty)")?,
                 )
             }
+            "--icon" => {
+                let file = args.next().context("--icon needs a file")?;
+                options.icons.push(std::path::absolute(file)?);
+            }
             "--grow" => options.grow = args.next().context("--grow needs a number")?.parse()?,
             other => anyhow::bail!("unknown option {other}"),
         }
     }
     write(&path, &options)
+}
+
+/// An app's name for an icon file.
+fn name_of(icon: &std::path::Path) -> String {
+    let name = icon.file_stem().unwrap_or_default();
+    name.to_string_lossy().into_owned()
 }
 
 pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
@@ -78,6 +91,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         name: match key {
             "foot" => "Terminal",
             "porcelain-settings" => "Settings",
+            "org.gnome.TextEditor" => "Text Editor",
             _ => "Unknown app",
         }
         .into(),
@@ -89,9 +103,20 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         tiles: vec![
             tile("foot", Icon::Terminal, true),
             tile("porcelain-settings", Icon::Settings, false),
-            tile("window:unknown", Icon::Square, true),
-        ],
+            tile("org.gnome.TextEditor", Icon::Edit3, false),
+        ]
+        .into_iter()
+        .chain(options.icons.iter().map(|file| Tile {
+            key: file.display().to_string(),
+            name: name_of(file),
+            picture: Picture::Image(file.clone()),
+            windows: Vec::new(),
+            exec: Vec::new(),
+        }))
+        .chain([tile("window:unknown", Icon::Square, true)])
+        .collect(),
         look: Look::of(appearance),
+        fits: Default::default(),
         reduce_motion: false,
         query: options.search.clone(),
         caret: options.search.is_some(),
@@ -236,11 +261,15 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             sample(
                 "org.gnome.TextEditor",
                 "Text Editor",
-                "none",
+                "org.gnome.TextEditor",
                 &["notes", "txt"],
             ),
         ]
         .into_iter()
+        .chain(options.icons.iter().map(|file| {
+            let (id, name) = (file.display().to_string(), name_of(file));
+            sample(&id, &name, &id, &[])
+        }))
         .map(|a| (a.id.clone(), a))
         .collect();
         let listing = crate::dock::search::Listing::new(&apps, query);
@@ -248,6 +277,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         let laid = crate::dock::search::layout(
             &listing,
             &model.look,
+            &model.fits,
             scale,
             panel_h,
             0.,

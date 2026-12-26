@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/porcelain-os/shell"
@@ -35,6 +35,10 @@ libpulse-binding = { version = "2.30", default-features = false }
 libpulse-sys = { version = "1.23", default-features = false }
 libc = "0.2"
 log = "0.4"
+# Checksums, in the Properties of a file.
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
 pango = { version = "0.22", features = ["v1_44"] }
 pangocairo = "0.22"
 # App icons in the dock: SVG without text or embedded images.

@@ -136,7 +136,7 @@ export component FilesPage inherits Page {
         }
         Row {
             Cell { name: "Drop files here"; look: Look.column; DropZone { text: "Drop files here"; action: "Choose files"; acted => { Toasts.say("Opens your files", ""); } } }
-            Cell { name: "Copying or downloading"; look: Look.column; Transfer { icon: "film"; name: "Birthday.mp4"; value: 0.35; under: "144 of 412 MB"; stopped => { Toasts.say("Stopped", ""); } } }
+            Cell { name: "Copying or downloading"; look: Look.column; VerticalLayout { alignment: center; spacing: 18px; Transfer { icon: "film"; name: "Birthday.mp4"; value: 0.35; under: "144 of 412 MB"; stopped => { Toasts.say("Stopped", ""); } } Transfer { icon: "hard-drive"; name: "HOLIDAY"; busy: true; pauses: false; under: "Formatting"; stopped => { Toasts.say("Stopped", ""); } } } }
             Cell { name: "Details"; look: Look.column; Facts { facts: [{ name: "Kind", value: "Picture" }, { name: "Size", value: "3 MB" }, { name: "Taken", value: "12 July 2026" }, { name: "Where", value: "Pictures" }]; } }
         }
         Row {

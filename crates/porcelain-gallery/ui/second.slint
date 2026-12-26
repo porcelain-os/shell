@@ -1,6 +1,6 @@
 // Fields, lists, menus and messages.
 import {
-    Tokens, Colors, Finder, Field, Button, Area, Suggest, TagsField, Code, Small, Words, Icon, Middle, Joined, Picks, ListRow, Line, Toggle, Badge,
+    Tokens, Colors, Finder, Field, Button, Area, Suggest, TagsField, Code, Small, Words, Icon, Middle, Joined, Picks, CardPicks, ListRow, Line, Toggle, Badge,
     Unfold, Sortable, LongList, Avatar, IconButton, Info, WorkButton, Table, Tree, MenuButton, Menus, KeyCap, Banner, Kind, State, Steps, Dialogs, Toasts, Popover, Heading,
 } from "@porcelain";
 import { Cell, Look, Page } from "pieces.slint";
@@ -207,6 +207,23 @@ export component Lists inherits Page {
         }
         Row {
             Cell {
+                name: "One of a few, with buttons for it";
+                colspan: 3;
+                look: Look.column;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 18px;
+                    CardPicks { name: "Partitions"; items: [{ icon: "hard-drive", text: "HOLIDAY", under: "sda1 · exFAT · 38 GB used", value: "40 GB" }, { icon: "hard-drive", text: "LINUX", under: "sda2 · Btrfs · 6.1 GB used", value: "20 GB" }]; current: 1; }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        Button { text: "Format"; clicked => { Demo.formats = true; } }
+                    }
+                }
+            }
+        }
+        Row {
+            Cell {
                 name: "Table: click a heading to sort";
                 colspan: 3;
                 look: Look.flush;
@@ -315,7 +332,7 @@ export component Messages inherits Page {
                 Middle { Button { text: "Show"; clicked => { Demo.tell("download", "Update ready", "It installs the next time you restart.", ""); } } }
                 Middle { Button { text: "With a button"; clicked => { Demo.tell("battery", "Battery is low", "10% left, about 15 minutes.", "Save power"); } } }
             }
-            Rectangle { }
+            Cell { name: "Question with more in it"; Middle { Button { text: "Show"; clicked => { Demo.formats = true; } } } }
         }
         Row {
             Cell { name: "Nothing here"; look: Look.column; State { icon: "image"; title: "No pictures yet"; text: "Pictures you save show up here."; } }

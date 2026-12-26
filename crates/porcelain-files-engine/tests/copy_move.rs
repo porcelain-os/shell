@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use common::*;
 use porcelain_files_engine::{
@@ -572,8 +572,13 @@ fn work_to_be_killed() {
 fn killed_at_any_moment() {
     use std::io::{BufRead as _, BufReader};
     let mut killed = 0;
-    let rounds = std::env::var("FILES_TEST_KILLS").map_or(60u64, |n| n.parse().unwrap());
-    for round in 0..rounds {
+    let rounds = std::env::var("FILES_TEST_KILLS").map_or(60u32, |n| n.parse().unwrap());
+    // How long it takes here when nobody stops it. The first two are only for that.
+    let mut whole = [Duration::ZERO; 2];
+    for (round, measures) in (0..2)
+        .map(|n| (n, true))
+        .chain((0..rounds).map(|n| (n, false)))
+    {
         let moves = round % 2 == 0;
         let here = Temp::here();
         let there = Temp::other_disk();
@@ -596,10 +601,24 @@ fn killed_at_any_moment() {
         let mut child = child.spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         while !lines.next().unwrap().unwrap().contains("ready") {}
-        thread::sleep(Duration::from_micros(
-            round * round * 90_000 / (rounds * rounds),
-        ));
-        killed += u32::from(child.try_wait().unwrap().is_none());
+        let whole = &mut whole[usize::from(moves)];
+        if measures {
+            let start = Instant::now();
+            assert!(child.wait().unwrap().success());
+            *whole = start.elapsed();
+            clean_up();
+            continue;
+        }
+        // More of them early on, and the last ones when it may be done.
+        let far = f64::from(round) / f64::from(rounds);
+        let sleeps = whole.mul_f64(far * far * 1.2);
+        thread::sleep(sleeps);
+        if child.try_wait().unwrap().is_none() {
+            killed += 1;
+        } else {
+            // It was measured while other tests slowed it down, and takes less than this now.
+            *whole = sleeps.mul_f64(0.7);
+        }
         child.kill().unwrap();
         child.wait().unwrap();
         clean_up();
@@ -621,10 +640,40 @@ fn killed_at_any_moment() {
             );
         }
     }
-    assert!(
-        killed > rounds as u32 / 3,
-        "only {killed} were killed in time"
-    );
+    assert!(killed > rounds / 3, "only {killed} were killed in time");
+}
+
+/// A program puts something new into a folder while its originals are being removed. The folder
+/// stays, with that, and undo brings all the rest back next to it.
+#[test]
+fn something_new_while_originals_go() {
+    let (here, there) = (Temp::here(), Temp::other_disk());
+    let count = 4000;
+    for n in 0..count {
+        here.file(&format!("Trip/{n}"), n.to_string());
+    }
+    let (trip, there_trip) = (here.path("Trip"), there.path("Trip"));
+    let all = |folder: &Path| fs::read_dir(folder).unwrap().count();
+    let writer = {
+        let trip = trip.clone();
+        thread::spawn(move || {
+            while all(&trip) == count {}
+            fs::write(trip.join("new"), "new").unwrap();
+        })
+    };
+    let report = move_to(&[&trip], &there.0);
+    writer.join().unwrap();
+    assert!(matches!(&report.problems[..], [one] if matches!(one.fault, Fault::Changed)));
+    assert_eq!((all(&trip), all(&there_trip)), (1, count));
+    let undone = whole(undo(&report));
+    assert_eq!(all(&trip), 1);
+    assert!(!there_trip.exists());
+    let back = here.path("Trip (2)");
+    assert_eq!(undone.placed, std::slice::from_ref(&back));
+    for n in 0..count {
+        let words = fs::read_to_string(back.join(n.to_string())).unwrap();
+        assert_eq!(words, n.to_string());
+    }
 }
 
 #[test]

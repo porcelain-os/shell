@@ -1,6 +1,15 @@
 //! porcelain-files [folder]: the "Files" app.
+//! porcelain-files --properties: what is known about files, whose paths come in with a zero after
+//! each, so that no list of names is too long, and nobody else sees them.
+//! porcelain-files --properties device: the same for a disk.
+//! porcelain-files --disks [device [--format]]: the "Disks" window, with this one shown.
 
+use std::ffi::OsStr;
+use std::io::Read as _;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
+
+use porcelain_files::properties::Of;
 
 fn main() -> anyhow::Result<()> {
     // What a big picture took goes back to the system as soon as it is small. Otherwise glibc
@@ -14,6 +23,27 @@ fn main() -> anyhow::Result<()> {
         Some(arg) if arg == "--version" => {
             println!("porcelain-files {}", env!("CARGO_PKG_VERSION"));
             Ok(())
+        }
+        Some(arg) if arg == "--disks" => {
+            let mut args = std::env::args().skip(2);
+            porcelain_files::disks::run(porcelain_files::disks::Start {
+                device: args.next(),
+                format: args.next().is_some_and(|arg| arg == "--format"),
+            })
+        }
+        Some(arg) if arg == "--properties" => {
+            let of = match std::env::args().nth(2) {
+                Some(device) => Of::Disk(device),
+                None => {
+                    let mut names = Vec::new();
+                    std::io::stdin().read_to_end(&mut names)?;
+                    let names = names
+                        .split(|&byte| byte == 0)
+                        .filter(|name| !name.is_empty());
+                    Of::Things(names.map(|name| OsStr::from_bytes(name).into()).collect())
+                }
+            };
+            porcelain_files::properties::run(of)
         }
         folder => porcelain_files::run(folder.map(PathBuf::from)),
     }

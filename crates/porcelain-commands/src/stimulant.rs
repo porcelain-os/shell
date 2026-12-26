@@ -29,10 +29,44 @@ use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1;
 
+use crate::help::Help;
 use crate::{time, ui};
 
-const USAGE: &str =
-    "usage: stimulant [-dimsu] [-t seconds] [-w pid] [2h | until 18:00 | command ...]";
+pub const HELP: Help = Help {
+    name: "stimulant",
+    short: "Keeps the computer awake",
+    usage: "stimulant [-dimsu] [-t seconds] [-w pid] [2h | until 18:00 | command ...]",
+    more: "Until Ctrl+C, or as long as you say. The screen may turn off.",
+    options: &[
+        (
+            "-i",
+            "Keeps the computer awake, the same as without options",
+        ),
+        ("-d", "Keeps the screen on too"),
+        ("-s", "Only while charging, but also with the lid closed"),
+        (
+            "-u",
+            "Turns the screen on and keeps it on, 5 seconds by itself",
+        ),
+        (
+            "-m",
+            "Has no effect here, it's only there because Macs have it",
+        ),
+        ("-t seconds", "For this long"),
+        ("-w pid", "Until this process ends"),
+        ("2h", "For this long, also 90m or 1h30m"),
+        ("until 18:00", "Until this time"),
+        ("command ...", "Runs it, and ends with it"),
+    ],
+    examples: &[
+        ("stimulant 2h", "Awake for two hours"),
+        (
+            "stimulant -d until 18:00",
+            "With the screen on, until 18:00",
+        ),
+        ("stimulant -s make", "On the charger, as long as make runs"),
+    ],
+};
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
@@ -119,7 +153,7 @@ fn parse(args: &[String]) -> Option<Options> {
 pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
     // A command's own -h is not for us.
     let Some(mut options) = parse(args) else {
-        return ui::usage(args, USAGE).map_or_else(|| ui::wrong(USAGE), Ok);
+        return ui::usage(args, &HELP).map_or_else(|| ui::wrong(&HELP), Ok);
     };
     let commanded = !options.command.is_empty();
     let useless = [
@@ -431,6 +465,18 @@ mod tests {
         assert_eq!(of("-w 12").unwrap().process, Some(12));
         for wrong in ["-x", "-t", "-t soon", "-w", "-w 0", "until 25:00", "-h"] {
             assert_eq!(of(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn help_has_every_flag() {
+        for flag in 'a'..='z' {
+            let told = HELP
+                .options
+                .iter()
+                .any(|(option, _)| option.starts_with(&format!("-{flag}")));
+            let known = of(&format!("-{flag}")).is_some() || of(&format!("-{flag} 1")).is_some();
+            assert_eq!(told, known, "-{flag}");
         }
     }
 

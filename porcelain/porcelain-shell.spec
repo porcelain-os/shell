@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.14.0
+Version:        0.15.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -54,6 +54,13 @@ Requires(postun): fontconfig
 Requires:       upower
 # USB sticks: finds, opens and ejects them.
 Requires:       udisks2
+# What it formats, checks and resizes with.
+Requires:       btrfs-progs
+Requires:       dosfstools
+Requires:       e2fsprogs
+Requires:       exfatprogs
+Requires:       ntfsprogs
+Requires:       xfsprogs
 # UDisks2 calls its eject.
 Requires:       util-linux
 # The names of the keyboard layouts.
@@ -108,10 +115,10 @@ ln -s ../porcelain-lockdown-restore.service %{buildroot}%{_unitdir}/sysinit.targ
 install -Dpm0644 data/systemd/bootc-fetch-apply-updates.conf %{buildroot}%{_unitdir}/bootc-fetch-apply-updates.service.d/20-porcelain-held.conf
 install -Dpm0644 data/tmpfiles/porcelain-shell.conf -t %{buildroot}%{_tmpfilesdir}
 install -Dpm0644 data/polkit/50-porcelain-commands.rules -t %{buildroot}%{_datadir}/polkit-1/rules.d
-install -Dpm0644 data/profile/porcelain-brew.sh -t %{buildroot}%{_sysconfdir}/profile.d
+install -Dpm0644 data/profile/porcelain-{brew,help}.sh -t %{buildroot}%{_sysconfdir}/profile.d
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
-install -Dpm0644 data/porcelain-files.desktop -t %{buildroot}%{_datadir}/applications
-install -Dpm0644 data/porcelain-files.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
+install -Dpm0644 data/porcelain-{disks,files}.desktop -t %{buildroot}%{_datadir}/applications
+install -Dpm0644 data/porcelain-{disks,files}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 # Red Hat Display's weights, corrected so Medium text gets the Medium face.
@@ -153,15 +160,41 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_tmpfilesdir}/porcelain-shell.conf
 %{_datadir}/polkit-1/rules.d/50-porcelain-commands.rules
 %config(noreplace) %{_sysconfdir}/profile.d/porcelain-brew.sh
+%config(noreplace) %{_sysconfdir}/profile.d/porcelain-help.sh
 %{_datadir}/porcelain-shell/
+%{_datadir}/applications/porcelain-disks.desktop
 %{_datadir}/applications/porcelain-files.desktop
 %{_datadir}/applications/porcelain-settings.desktop
+%{_datadir}/icons/hicolor/scalable/apps/porcelain-disks.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-files.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
 %{_datadir}/fontconfig/conf.avail/62-porcelain-redhat-weights.conf
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.15.0-1
+- Emptying the Trash: it is empty at once, however much is in it, and what was
+  in it is removed in the background. The bar goes by what is really removed.
+  Stopped, what is left is in the Trash again; cut off, it is finished the next
+  time Files opens. Asking again while it runs does nothing twice
+- Files never waits while many things are deleted, moved to the Trash or put
+  back, and a Trash with a lot in it opens much faster
+- Shortcuts in Files work with Caps Lock on. New: Ctrl+Backspace moves to the
+  Trash, Ctrl+W closes the window. Ctrl+A works from everywhere in it
+- Settings, Touchpad: a right click is a press in the bottom right corner, or
+  with two fingers. This needs niri 26.04-15; without it the row isn't there
+- Disks, a window of its own: formats USB sticks and other disks that aren't
+  the system's, and creates, deletes and renames partitions. In Files, a disk
+  has a menu with Format in it
+- View options at the top of Files: hidden items, name extensions, sorting,
+  the size of icons and more, in a panel that stays open
+- Properties, for files, folders, several at once and disks: permissions,
+  checksums, which app opens it. Alt+Enter or Ctrl+I
+- Ctrl+N opens a new window, Ctrl+Shift+N creates a folder
+- A long text stays inside its field
+- help in the Terminal lists our commands, and help with a name explains one
+- Apps stand on small tiles of glass, in the dock and in search
+
 * Fri Dec 25 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.14.0-1
 - Files, the file browser: icons, a list or columns, with a preview; copying,
   moving, renaming, the Trash and undo. A copy that is stopped or breaks off

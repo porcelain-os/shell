@@ -1,0 +1,12 @@
+[Desktop Entry]
+# Porcelain OS: the Disks window, a part of Files.
+Type=Application
+Exec=porcelain-files --disks
+Icon=porcelain-disks
+Terminal=false
+Categories=System;Filesystem;
+StartupWMClass=porcelain-disks
+Keywords=disks;drive;usb;stick;card;format;partition;erase;eject;
+
+Name=Disks
+Comment=Format and divide sticks, cards and disks

@@ -96,7 +96,7 @@ def check(vm, *parts, timeout=600):
 def desktop(vm, password):
     log_in(vm, password)
     # All of them, also when one is wrong: a run takes long.
-    right = [check(vm, "about", "stimulant", "speed", "packets", "open", "ereset", "lockdown"),
+    right = [check(vm, "about", "help", "stimulant", "speed", "packets", "open", "ereset", "lockdown"),
              check(vm, "lid"),
              check(vm, "ereset-all"),
              check(vm, "lockdown-before-restart")]

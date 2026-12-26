@@ -47,6 +47,7 @@ export global Menus {
     in-out property <length> at-y;
     in-out property <length> up;
     in-out property <bool> to-left;
+    private property <int> lent;
 
     public function show(items: [MenuItem], x: length, y: length, up: length, to-left: bool) -> int {
         root.choices = [];
@@ -76,14 +77,14 @@ export global Menus {
         Tips.open = false;
         Theme.look();
         if !root.open {
-            Theme.borrow-keyboard();
+            root.lent = Theme.borrow-keyboard();
         }
         root.open = true;
     }
     public function close() {
         if root.open {
             root.open = false;
-            Theme.return-keyboard();
+            Theme.return-keyboard(root.lent);
         }
     }
     public function pick(index: int, inside: int) {
@@ -538,6 +539,7 @@ export component Popover inherits Rectangle {
     private property <length> at-x;
     private property <length> at-y;
     private property <length> up;
+    private property <int> lent;
     public function show(x: length, y: length, up: length) {
         root.at-x = x - root.absolute-position.x;
         root.at-y = y - root.absolute-position.y;
@@ -545,7 +547,7 @@ export component Popover inherits Rectangle {
         Tips.open = false;
         Theme.look();
         if !root.open {
-            Theme.borrow-keyboard();
+            root.lent = Theme.borrow-keyboard();
         }
         root.open = true;
         keys.focus();
@@ -553,7 +555,7 @@ export component Popover inherits Rectangle {
     public function close() {
         if root.open {
             root.open = false;
-            Theme.return-keyboard();
+            Theme.return-keyboard(root.lent);
         }
         root.closed();
     }

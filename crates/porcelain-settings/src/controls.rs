@@ -1,7 +1,7 @@
 //! What the sliders, switches and times of the pages are set to, and what that means in the
 //! settings file.
 
-use porcelain_ui::config::{Settings, TimeOfDay};
+use porcelain_ui::config::{RightClick, Settings, TimeOfDay};
 
 use crate::pages::{POINTER, REPEAT_SPEED, REPEAT_WAIT, STRENGTH, scroll_slider, scroll_value};
 
@@ -16,6 +16,8 @@ pub struct Pointer {
     pub left_handed: bool,
     /// Only a touchpad has these.
     pub tap: bool,
+    /// A right click is a press with two fingers, not one in the corner.
+    pub two_fingers: bool,
     pub ignore_while_typing: bool,
 }
 
@@ -50,6 +52,7 @@ impl Controls {
                 reversed: mouse.natural_scroll,
                 left_handed: mouse.left_handed,
                 tap: false,
+                two_fingers: false,
                 ignore_while_typing: false,
             },
             touchpad: Pointer {
@@ -58,6 +61,7 @@ impl Controls {
                 reversed: !touchpad.natural_scroll,
                 left_handed: touchpad.left_handed,
                 tap: touchpad.tap_to_click,
+                two_fingers: touchpad.right_click == RightClick::TwoFingers,
                 ignore_while_typing: touchpad.ignore_while_typing,
             },
             repeat_wait: REPEAT_WAIT.slider(keyboard.repeat_delay.into()),
@@ -130,6 +134,16 @@ impl Controls {
             now.left_handed,
         );
         put(&now.tap, &was.tap, &mut to.tap_to_click, now.tap);
+        put(
+            &now.two_fingers,
+            &was.two_fingers,
+            &mut to.right_click,
+            if now.two_fingers {
+                RightClick::TwoFingers
+            } else {
+                RightClick::Corner
+            },
+        );
         put(
             &now.ignore_while_typing,
             &was.ignore_while_typing,
@@ -227,6 +241,10 @@ mod tests {
         check(
             |c| c.touchpad.tap = false,
             |s| s.input.touchpad.tap_to_click = false,
+        );
+        check(
+            |c| c.touchpad.two_fingers = true,
+            |s| s.input.touchpad.right_click = RightClick::TwoFingers,
         );
         check(
             |c| c.touchpad.ignore_while_typing = false,
