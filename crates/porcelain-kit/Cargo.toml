@@ -12,8 +12,10 @@ rust-version = "1.95"
 porcelain-theme.workspace = true
 kurbo.workspace = true
 parley.workspace = true
+skrifa.workspace = true
 slint = { workspace = true, default-features = false, features = ["std", "compat-1-2", "unstable-fontique-012"] }
 tiny-skia.workspace = true
 
 [dev-dependencies]
 roxmltree = "0.21"
+tiny-skia = { workspace = true, features = ["png-format"] }

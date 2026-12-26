@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.16.0
+Version:        0.17.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -133,8 +133,8 @@ install -Dpm0644 data/systemd-user/porcelain-password.service -t %{buildroot}%{_
 install -dm0755 %{buildroot}%{_userunitdir}/graphical-session.target.wants
 ln -s ../porcelain-password.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
-install -Dpm0644 data/porcelain-{disks,files}.desktop -t %{buildroot}%{_datadir}/applications
-install -Dpm0644 data/porcelain-{disks,files}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
+install -Dpm0644 data/porcelain-{disks,files,text-editor}.desktop -t %{buildroot}%{_datadir}/applications
+install -Dpm0644 data/porcelain-{disks,files,text-editor}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 # Red Hat Display's weights, corrected so Medium text gets the Medium face.
@@ -191,14 +191,23 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_datadir}/porcelain-shell/
 %{_datadir}/applications/porcelain-disks.desktop
 %{_datadir}/applications/porcelain-files.desktop
+%{_datadir}/applications/porcelain-text-editor.desktop
 %{_datadir}/applications/porcelain-settings.desktop
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-disks.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-files.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
+%{_datadir}/icons/hicolor/scalable/apps/porcelain-text-editor.svg
 %{_datadir}/fontconfig/conf.avail/62-porcelain-redhat-weights.conf
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Sat Dec 26 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.17.0-1
+- Text Editor, our own: only the text, and a window for each file. Find and
+  replace, old encodings, very large files. What isn't saved is there again
+  after a crash
+- Settings, Files: tabs in Text Editor. The page is always there now
+- A dock that had the old text editor pinned gets this one
+
 * Sat Dec 26 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.16.0-1
 - A window asks for the administrator's password when something needs it, for
   the whole system. While it is open, no other program sees the keys

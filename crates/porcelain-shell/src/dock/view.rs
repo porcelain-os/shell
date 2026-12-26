@@ -702,13 +702,13 @@ mod tests {
 
     #[test]
     fn pinned_first_then_open_apps() {
-        let apps: HashMap<_, _> = [app("foot", "foot"), app("org.gnome.TextEditor", "gte")]
+        let apps: HashMap<_, _> = [app("foot", "foot"), app("porcelain-text-editor", "gte")]
             .into_iter()
             .map(|a| (a.id.clone(), a))
             .collect();
         let pinned = vec!["foot".to_owned(), "missing".to_owned()];
         let windows = [
-            window(1, "org.gnome.TextEditor"),
+            window(1, "porcelain-text-editor"),
             window(2, "foot"),
             window(3, "unknown.App"),
             window(4, "foot"),
@@ -717,7 +717,7 @@ mod tests {
         let keys: Vec<&str> = tiles.iter().map(|t| t.key.as_str()).collect();
         assert_eq!(
             keys,
-            ["foot", "window:org.gnome.TextEditor", "window:unknown.App"]
+            ["foot", "window:porcelain-text-editor", "window:unknown.App"]
         );
         assert_eq!(tiles[0].windows.len(), 2);
         assert_eq!(tiles[1].exec, ["gte"]);

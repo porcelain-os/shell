@@ -204,6 +204,9 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
     on!(on_set_reduce_motion, |settings, _state, on| {
         settings.appearance.reduce_motion = on
     });
+    on!(on_set_text_tabs, |settings, _state, on| {
+        settings.text_editor.tabs = on
+    });
     on!(on_set_resolution, |settings, state, id, index| {
         state.pick(settings, &id, |screen, display| {
             screen.pick_resolution(index as usize, display);
@@ -677,6 +680,8 @@ fn show_settings(window: &ui::SettingsWindow, state: &mut State) {
     }
 
     let can = state.status.clone().unwrap_or_default();
+    page.set_text_tabs(state.settings.text_editor.tabs);
+    page.set_sudo_offered(state.may_sudo);
     page.set_sudo_allowed(state.sudo);
     page.set_sudo_always(state.sudo && state.settings.files.always_sudo);
     page.set_has_battery(can.battery);
@@ -719,7 +724,7 @@ fn installed_options() -> Option<String> {
 fn show_pages(window: &ui::SettingsWindow, state: &Shared) {
     let (old, new) = {
         let mut state = state.borrow_mut();
-        let new = pages::list(state.status.as_ref(), state.may_sudo);
+        let new = pages::list(state.status.as_ref());
         if state.pages == new {
             return;
         }

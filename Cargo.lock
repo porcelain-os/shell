@@ -3694,7 +3694,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-commands"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3710,7 +3710,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-disks"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "dbus",
  "env_logger",
@@ -3720,20 +3720,24 @@ dependencies = [
 
 [[package]]
 name = "porcelain-files"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "dbus",
  "env_logger",
  "image",
  "kamadak-exif",
  "libc",
  "log",
+ "memchr",
+ "parley",
  "porcelain-disks",
  "porcelain-files-engine",
  "porcelain-files-helper",
  "porcelain-kit",
  "porcelain-kit-build",
+ "porcelain-text",
  "porcelain-theme",
  "porcelain-ui",
  "rustix 1.1.6",
@@ -3745,7 +3749,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-files-engine"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "chrono",
  "libc",
@@ -3760,7 +3764,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-files-helper"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "dbus",
  "libc",
@@ -3772,7 +3776,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-gallery"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "chrono",
  "porcelain-kit",
@@ -3783,19 +3787,20 @@ dependencies = [
 
 [[package]]
 name = "porcelain-kit"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "kurbo 0.13.2",
  "parley",
  "porcelain-theme",
  "roxmltree 0.21.3",
+ "skrifa 0.44.0",
  "slint",
  "tiny-skia 0.12.0",
 ]
 
 [[package]]
 name = "porcelain-kit-build"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "porcelain-theme",
  "slint-build",
@@ -3803,7 +3808,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-password"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "calloop 0.14.5",
@@ -3823,7 +3828,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-settings"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -3848,7 +3853,7 @@ dependencies = [
 
 [[package]]
 name = "porcelain-shell"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -3868,12 +3873,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "porcelain-text"
+version = "0.17.0"
+dependencies = [
+ "memchr",
+ "porcelain-files-engine",
+ "ropey",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "porcelain-theme"
 version = "0.1.0"
 
 [[package]]
 name = "porcelain-ui"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -4178,6 +4195,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "ropey"
+version = "1.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93411e420bcd1a75ddd1dc3caf18c23155eda2c090631a85af21ba19e97093b5"
+dependencies = [
+ "smallvec",
+ "str_indices",
 ]
 
 [[package]]
@@ -4756,6 +4783,12 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "str_indices"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d08889ec5408683408db66ad89e0e1f93dff55c73a4ccc71c427d5b277ee47e6"
 
 [[package]]
 name = "strict-num"

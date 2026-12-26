@@ -607,7 +607,7 @@ mod tests {
         [
             app("foot", "Terminal", &["shell", "prompt", "command"]),
             app("porcelain-settings", "Settings", &["display", "resolution"]),
-            app("org.gnome.TextEditor", "Text Editor", &["notes", "txt"]),
+            app("porcelain-text-editor", "Text Editor", &["notes", "txt"]),
         ]
         .into_iter()
         .map(|a| (a.id.clone(), a))

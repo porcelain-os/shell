@@ -39,7 +39,7 @@ pub const HELP: Help = Help {
         ("ls | open -f", "The list in Text Editor"),
     ],
 };
-const TEXT_EDITOR: &str = "org.gnome.TextEditor";
+const TEXT_EDITOR: &str = "porcelain-text-editor";
 /// How long an app has to show its first window.
 const PATIENCE: Duration = Duration::from_secs(30); // not a design value
 
@@ -286,7 +286,7 @@ fn default_for(kind: &str) -> anyhow::Result<Option<App>> {
     Ok(Some(app))
 }
 
-/// "Default application for “text/plain”: org.gnome.TextEditor.desktop"
+/// "Default application for “text/plain”: porcelain-text-editor.desktop"
 fn default_in(said: &str) -> Option<&str> {
     let line = said
         .lines()
@@ -491,8 +491,8 @@ mod tests {
 
     #[test]
     fn reads_the_default_app() {
-        let said = "Default application for “text/plain”: org.gnome.TextEditor.desktop\nRegistered applications:\n";
-        assert_eq!(default_in(said), Some("org.gnome.TextEditor"));
+        let said = "Default application for “text/plain”: porcelain-text-editor.desktop\nRegistered applications:\n";
+        assert_eq!(default_in(said), Some("porcelain-text-editor"));
         assert_eq!(default_in("No default applications for “image/png”"), None);
     }
 }

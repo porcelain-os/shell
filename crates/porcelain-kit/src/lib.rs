@@ -9,6 +9,7 @@
 //! calls [`connect!`] once after creating it.
 
 pub mod art;
+pub mod emoji;
 pub mod glass;
 pub mod keyboard;
 pub mod liquid;

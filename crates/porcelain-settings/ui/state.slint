@@ -81,6 +81,7 @@ export global Settings {
 
     // Files: whether it may turn on sudo mode, and whether it always does. While someone is asked for
     // the password, nothing can be switched.
+    in property <bool> sudo-offered;
     in-out property <bool> sudo-allowed;
     in-out property <bool> sudo-always;
     in property <bool> sudo-asks;
@@ -89,6 +90,10 @@ export global Settings {
     callback always-sudo(on: bool);
     // What the helper said, and whether someone was waiting for it.
     callback sudo-is(allowed: bool, failed: bool, waited: bool);
+
+    // Text Editor
+    in-out property <bool> text-tabs;
+    callback set-text-tabs(on: bool);
 
     // Night light, mouse, touchpad and holding a key down: each is changed right here, and then
     // `changed` says so. `typed` waits for the rest of a time that is being typed.

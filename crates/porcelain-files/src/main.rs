@@ -2,6 +2,8 @@
 //! porcelain-files --properties: what is known about files, whose paths come in with a zero after
 //! each, so that no list of names is too long, and nobody else sees them.
 //! porcelain-files --properties device: the same for a disk.
+//! porcelain-files --text [files...]: the "Text Editor", with these.
+//! porcelain-files --text --left: the same, only for what was left behind unsaved.
 //! porcelain-files --disks [device [--format]]: the "Disks" window, with this one shown.
 
 use std::ffi::OsStr;
@@ -29,6 +31,17 @@ fn main() -> anyhow::Result<()> {
             porcelain_files::disks::run(porcelain_files::disks::Start {
                 device: args.next(),
                 format: args.next().is_some_and(|arg| arg == "--format"),
+            })
+        }
+        Some(arg) if arg == "--text" => {
+            let mut files: Vec<_> = std::env::args_os().skip(2).collect();
+            let left = files.first().is_some_and(|arg| arg == "--left");
+            if left {
+                files.clear();
+            }
+            porcelain_files::text::run(porcelain_files::text::Start {
+                files: files.into_iter().map(PathBuf::from).collect(),
+                left,
             })
         }
         Some(arg) if arg == "--properties" => {

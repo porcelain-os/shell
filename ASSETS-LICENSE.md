@@ -17,11 +17,11 @@ itself, without written permission from Porcelain OS.
 ## Other people's work in this repository
 
 - **Feather icons** (feathericons.com): `icons/feather`, the icons drawn from them by `crates/porcelain-ui`
-  and `crates/porcelain-kit`, and the icons of Settings and Files, `data/porcelain-settings.svg`
-  and `data/porcelain-files.svg`.
+  and `crates/porcelain-kit`, and the icons of Settings, Files and Text Editor,
+  `data/porcelain-settings.svg`, `data/porcelain-files.svg` and `data/porcelain-text-editor.svg`.
   © 2013-2023 Cole Bemis, MIT license: [LICENSES/feather.txt](LICENSES/feather.txt).
 - **Lucide icons** (lucide.dev): `icons/lucide`, and the icons drawn from them (wired network, keyboard,
-  mouse, touchpad). © Lucide Icons and
+  mouse, touchpad, match case). © Lucide Icons and
   Contributors, ISC license: [LICENSES/lucide.txt](LICENSES/lucide.txt).
 - **Red Hat Display** (the gallery's copy, `crates/porcelain-gallery/fonts`): © Red Hat, SIL Open Font
   License 1.1: [OFL.txt](crates/porcelain-gallery/fonts/OFL.txt).

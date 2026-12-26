@@ -1,0 +1,13 @@
+[Desktop Entry]
+# Porcelain OS: the Text Editor, a part of Files.
+Type=Application
+Exec=porcelain-files --text %F
+Icon=porcelain-text-editor
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;text/csv;text/tab-separated-values;text/css;text/x-log;text/x-python;text/x-python3;text/x-script.python;text/rust;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-java;text/x-go;text/x-lua;text/x-makefile;text/x-cmake;text/x-patch;text/x-tex;text/x-sql;text/x-readme;text/javascript;text/vtt;application/json;application/toml;application/yaml;application/xml;application/sql;application/x-shellscript;application/x-desktop;application/x-subrip;application/x-perl;application/x-ruby;application/x-php;application/x-zerosize;
+StartupWMClass=porcelain-text-editor
+Keywords=text;notes;notepad;txt;write;code;edit;
+
+Name=Text Editor
+Comment=Notes and other plain text

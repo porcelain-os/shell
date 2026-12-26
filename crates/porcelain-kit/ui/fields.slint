@@ -575,6 +575,10 @@ export component Finder inherits VerticalLayout {
     in property <int> found;
     // Which of them is shown, counted from 0.
     in property <int> at;
+    // Offers to tell "a" from "A".
+    in property <bool> has-exact;
+    in-out property <bool> exact;
+    callback exact-changed(on: bool);
     callback searched(text: string);
     callback stepped(way: int);
     callback replaced(all: bool);
@@ -597,6 +601,14 @@ export component Finder inherits VerticalLayout {
             }
             accepted => {
                 root.stepped(1);
+            }
+        }
+        if root.has-exact: Joined {
+            stay: true;
+            items: [{ icon: "case-sensitive", name: "Match case", on: root.exact }];
+            clicked(_) => {
+                root.exact = !root.exact;
+                root.exact-changed(root.exact);
             }
         }
         Joined {

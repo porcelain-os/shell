@@ -271,7 +271,8 @@ displays in it, with the resolutions they offer.
   "power": {
     "battery": { "screen_off": 5, "sleep": 15 },
     "charger": { "screen_off": 10, "sleep": "never" }
-  }
+  },
+  "text_editor": { "tabs": false }
 }
 ```
 
@@ -308,6 +309,23 @@ window-rule {
     }
 }
 ```
+
+## Text Editor
+
+`porcelain-files --text [files...]`, a part of the program of Files so that it costs little room. Its
+app id is `porcelain-text-editor`. Every window is a process of its own; they find each other over
+sockets in `$XDG_RUNTIME_DIR/porcelain/text-editor`, so a file that is open already comes to the front.
+
+- The text is a rope and only the lines in sight are laid out, so typing costs the same in a file of
+  any size. The part without a window is `crates/porcelain-text`.
+- A file is saved next to the old one, made safe on the disk, and then takes its place: after a power
+  cut there is the old one or the new one. Where that can't be, it is written in place.
+- What isn't saved is kept in `~/.local/state/porcelain/text-editor`, readable only by its owner, 2
+  seconds after a change (bigger files less often), and is there again after a crash.
+- UTF-8, UTF-16, Windows-1250, 1251 and 1252, ISO 8859-2, and both kinds of line endings are recognized
+  and kept.
+- It never writes as root. A file that only the system can change is read only, with "Save a copy".
+- Tabs are off; `text_editor.tabs` in the settings turns them on.
 
 ## The settings daemon
 
@@ -431,11 +449,13 @@ a real niri without a screen (it needs niri, sway and wlrctl), and
 `porcelain/test-settings.sh target/release/porcelain-settings` opens Settings there, clicks, and
 checks the picture and the settings file (it needs grim too).
 `porcelain/test-settings-pages.sh target/release/porcelain-settings` uses every control of the
-Night light, Mouse, Touchpad, Keyboard and Power pages with the keyboard, and checks what the
+Night light, Mouse, Touchpad, Keyboard, Power and Files pages with the keyboard, and checks what the
 settings file says after each.
+`porcelain/test-text.sh target/release/porcelain-files` writes in the Text Editor, saves, opens its
+menu, and ends it in the middle of a sentence to see that the text comes back.
 `porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off and the
 computer "sleep", with stand-ins for logind and UPower (see the script for what it needs). CI runs
-all four.
+all of them.
 
 `porcelain/test-password.sh target/release` answers, cancels and attacks the password window with a
 real polkit and a made-up person. It changes the system it runs on, so it needs a container with
