@@ -163,8 +163,9 @@ jobs:
           docker run -d --name system --privileged --cgroupns=private --tmpfs /run --shm-size 1g \
             -e container=docker -v "$PWD:/src" -w /src quay.io/fedora/fedora:45 bash -c '
               dnf5 -y install --setopt=install_weak_deps=False rpm-build dnf5-plugins systemd \
-                polkit sudo util-linux glib2 &&
+                polkit sudo util-linux glib2 e2fsprogs &&
               dnf5 -y builddep --setopt=install_weak_deps=False porcelain/porcelain-shell.spec &&
+              cargo fetch --locked &&
               exec /usr/lib/systemd/systemd --unit=basic.target'
           for _ in $(seq 600); do
             docker exec system systemctl is-system-running 2>/dev/null | grep -q "running\|degraded" && exit
@@ -175,7 +176,8 @@ jobs:
           exit 1
 
       - name: Change the system, and be refused
-        run: docker exec -e CARGO_ARGS=--locked system porcelain/test-files-sudo.sh
+        # The crates are there already: once systemd runs, names of servers may not be found in here.
+        run: docker exec -e CARGO_ARGS="--locked --offline" system porcelain/test-files-sudo.sh
 
   # Pretended USB sticks in the real kernel, with the real UDisks2. A job of its own, as pulling one
   # out can crash the kernel.
@@ -329,7 +331,7 @@ jobs:
           EOF
           docker run -d --name system --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp \
             -v "$PWD:/repo:ro" system /sbin/init
-          docker exec system sh -c 'dnf5 -y install --setopt=install_weak_deps=False /repo/rpm/*.rpm'
+          docker exec system sh -c 'dnf5 -y install --setopt=install_weak_deps=False $(find /repo/rpm -name "*.rpm") && rpm -q porcelain-shell'
           # "degraded" is fine: a container has no use for some of it.
           docker exec system systemctl is-system-running --wait || true
 

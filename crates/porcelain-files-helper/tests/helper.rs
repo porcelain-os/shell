@@ -1233,10 +1233,10 @@ fn stopping_and_asking() {
                 let found = status.lines().find_map(|line| line.strip_prefix(name));
                 found.unwrap().trim().to_owned()
             };
-            // CHOWN 0, DAC_OVERRIDE 1, DAC_READ_SEARCH 2, FOWNER 3, LEASE 28.
+            // CHOWN 0, DAC_OVERRIDE 1, DAC_READ_SEARCH 2, FOWNER 3, FSETID 4, LEASE 28.
             for name in ["CapEff:", "CapPrm:", "CapBnd:"] {
                 let rights = u64::from_str_radix(&line(name), 16).unwrap();
-                assert_eq!(rights, 0x1000_000f, "{name}");
+                assert_eq!(rights, 0x1000_001f, "{name}");
             }
             assert_eq!(line("NoNewPrivs:"), "1");
             control.pause(false);
