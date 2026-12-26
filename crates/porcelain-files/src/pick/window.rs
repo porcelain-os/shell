@@ -73,7 +73,7 @@ impl Room {
 enum Told {
     Room(PathBuf, Room),
     /// Which of these names are taken there, and whether by a folder.
-    Taken(PathBuf, io::Result<Vec<(OsString, bool)>>),
+    Taken(PathBuf, Vec<OsString>, io::Result<Vec<(OsString, bool)>>),
     Made(String, Result<PathBuf, Fault>),
 }
 
@@ -882,20 +882,28 @@ impl App {
         self.show_state();
         let (here, tell, wake) = (self.here(), self.tell.clone(), self.teller());
         thread::spawn(move || {
-            let taken = taken(&here, names);
+            let taken = taken(&here, &names);
             let room = Room::of(&here);
             let _ = tell.send(Told::Room(here.clone(), room));
-            let _ = tell.send(Told::Taken(here, taken));
+            let _ = tell.send(Told::Taken(here, names, taken));
             wake();
         });
     }
 
-    fn save_or_ask(self: &Rc<Self>, folder: PathBuf, taken: io::Result<Vec<(OsString, bool)>>) {
+    fn save_or_ask(
+        self: &Rc<Self>,
+        folder: PathBuf,
+        names: Vec<OsString>,
+        taken: io::Result<Vec<(OsString, bool)>>,
+    ) {
         self.state.borrow_mut().looks_up = false;
         self.show_state();
         let window = self.window();
-        // They went on meanwhile, or it turned out that nothing can be saved there.
-        if self.here() != folder || !window.get_ready() {
+        // They went on meanwhile, or it turned out that nothing can be saved there. Nobody looked
+        // whether a name that changed since then is taken.
+        let renamed = matches!(self.what(), What::Save { .. })
+            && names != [OsString::from(window.get_file_name().as_str())];
+        if self.here() != folder || renamed || !window.get_ready() {
             return;
         }
         let taken = match taken {
@@ -903,10 +911,6 @@ impl App {
             Err(error) => {
                 return self.tell("It can't be saved here", &Fault::from(error).to_string());
             }
-        };
-        let names: Vec<OsString> = match self.what() {
-            What::SaveAll { names } => names.into_iter().map(|raw| raw.0.into()).collect(),
-            _ => vec![OsString::from(window.get_file_name().as_str())],
         };
         let all = |names: &[OsString]| names.iter().map(|name| folder.join(name)).collect();
         let Some((first, _)) = taken.first() else {
@@ -1035,9 +1039,9 @@ impl App {
                     self.state.borrow_mut().room = room;
                 }
             }
-            Told::Taken(folder, taken) => {
+            Told::Taken(folder, names, taken) => {
                 if let Some(app) = self.me.upgrade() {
-                    app.save_or_ask(folder, taken);
+                    app.save_or_ask(folder, names, taken);
                 }
             }
             // It was made to be used.
@@ -1119,14 +1123,14 @@ fn button(text: &str, main: bool, red: bool) -> ui::DialogButton {
 }
 
 /// Which of these names are taken, and whether by a folder.
-fn taken(folder: &Path, names: Vec<OsString>) -> io::Result<Vec<(OsString, bool)>> {
+fn taken(folder: &Path, names: &[OsString]) -> io::Result<Vec<(OsString, bool)>> {
     // It may be gone itself.
     fs::metadata(folder)?;
     let mut taken = Vec::new();
     for name in names {
-        let path = folder.join(&name);
+        let path = folder.join(name);
         match fs::symlink_metadata(&path) {
-            Ok(_) => taken.push((name, path.is_dir())),
+            Ok(_) => taken.push((name.clone(), path.is_dir())),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }

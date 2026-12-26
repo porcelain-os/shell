@@ -382,6 +382,16 @@ fn never_replaces_by_itself(desk: &Desk) {
     desk.file("Documents/late.txt", "late");
     accept(&mut screen);
     reply(&mut screen, "“late.txt” is already there", "Cancel", None);
+
+    // The name changes while it still looks whether the first one is taken.
+    let mut screen = show(desk, save("new.txt"));
+    let window = screen.files.window.as_weak().unwrap();
+    window.invoke_accepted();
+    window.set_file_name("old.txt".into());
+    screen.until("the end of looking", |screen| !Pick::waits(&screen.files));
+    assert_eq!(screen.files.answer(), None);
+    accept(&mut screen);
+    reply(&mut screen, title, "Cancel", None);
 }
 
 fn odd_names(desk: &Desk) {

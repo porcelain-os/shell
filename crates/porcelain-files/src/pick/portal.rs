@@ -19,6 +19,7 @@ use dbus::arg::{PropMap, RefArg, Variant};
 use dbus::channel::{BusType, Channel};
 use dbus::strings::{BusName, ErrorName};
 use dbus::{Message, MessageType};
+use porcelain_files_engine::check_name;
 use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
 use rustix::time::Timespec;
 
@@ -364,10 +365,19 @@ fn is_shown(out: &mut ChildStdout) -> bool {
 fn read(message: &Message, method: &str) -> anyhow::Result<(String, Question)> {
     let (handle, app, parent, title, options) =
         message.read5::<dbus::Path, String, String, String, PropMap>()?;
-    Ok((
-        handle.to_string(),
-        question(method, app, parent, title, &options),
-    ))
+    let question = question(method, app, parent, title, &options);
+    check(&question)?;
+    Ok((handle.to_string(), question))
+}
+
+/// Only names: with a way in them, files would land outside the folder that the person picks.
+fn check(question: &Question) -> anyhow::Result<()> {
+    if let What::SaveAll { names } = &question.what {
+        for name in names {
+            check_name(name.0.as_os_str())?;
+        }
+    }
+    Ok(())
 }
 
 pub fn question(
@@ -561,6 +571,18 @@ mod tests {
         assert_eq!(question.folder, None);
         assert!(question.types.is_empty() && question.extras.is_empty());
         assert_eq!(question.what, What::Files { several: false });
+    }
+
+    #[test]
+    fn files_only_land_in_the_folder_that_is_picked() {
+        let several = |name: &str| {
+            let names = vec![b"a.png\0".to_vec(), [name.as_bytes(), b"\0"].concat()];
+            check(&asked("SaveFiles", vec![("files", Box::new(names))]))
+        };
+        assert!(several("b c.png").is_ok());
+        for name in ["../b.png", "/tmp/b.png", "..", "b/c.png"] {
+            assert!(several(name).is_err(), "{name}");
+        }
     }
 
     #[test]
