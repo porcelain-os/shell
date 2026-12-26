@@ -8,6 +8,7 @@ use std::io::{ErrorKind, Read as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use porcelain_files_engine::{
     self as engine, About, Control, Count, Done, Entry, Fault, Quiet, Report, Step, Talk, Trashed,
@@ -18,7 +19,6 @@ use rustix::fs::{Access, access};
 use rustix::io::Errno;
 
 pub use porcelain_files_helper::Way;
-pub use porcelain_files_helper::mode::is_on;
 
 /// Files that do something when they are opened, by their endings.
 const PROGRAMS: [&str; 13] = [
@@ -40,6 +40,17 @@ const PROGRAMS: [&str; 13] = [
 const FROM: &str = "user.xdg.origin.url";
 
 // ---- Turning it on
+
+/// This window never uses it, even if Files does.
+static LEFT_OUT: AtomicBool = AtomicBool::new(false);
+
+pub fn leave_out() {
+    LEFT_OUT.store(true, Ordering::Relaxed);
+}
+
+pub fn is_on() -> bool {
+    !LEFT_OUT.load(Ordering::Relaxed) && mode::is_on()
+}
 
 /// How it is for this person, and whether the window may offer it: only an administrator, and only
 /// where something can ask for their password.

@@ -5,6 +5,9 @@
 //! porcelain-files --text [files...]: the "Text Editor", with these.
 //! porcelain-files --text --left: the same, only for what was left behind unsaved.
 //! porcelain-files --disks [device [--format]]: the "Disks" window, with this one shown.
+//! porcelain-files --portal: waits on the bus for programs that open or save files, and ends when
+//! none does.
+//! porcelain-files --pick: the window for that. What is asked comes in, and the answer goes out.
 
 use std::ffi::OsStr;
 use std::io::Read as _;
@@ -58,6 +61,8 @@ fn main() -> anyhow::Result<()> {
             };
             porcelain_files::properties::run(of)
         }
+        Some(arg) if arg == "--pick" => porcelain_files::pick::run(),
+        Some(arg) if arg == "--portal" => porcelain_files::pick::portal::run(),
         folder => porcelain_files::run(folder.map(PathBuf::from)),
     }
 }

@@ -69,6 +69,10 @@ export component Field inherits Rectangle {
     public function choose-all() {
         input.select-all();
     }
+    // Only a part of it, like a name without its ending. Counted in bytes.
+    public function choose-part(from: int, to: int) {
+        input.set-selection-offsets(from, to);
+    }
     private property <bool> shows;
     private property <float> strength: root.enabled ? 1 : Tokens.control-disabled;
     height: Tokens.menu-field-height;

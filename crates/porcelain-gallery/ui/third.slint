@@ -135,6 +135,19 @@ export component FilesPage inherits Page {
             }
         }
         Row {
+            Cell {
+                name: "Files: only the pictures are asked for";
+                colspan: 3;
+                look: Look.flush;
+                asked := FileList {
+                    height: 144px;
+                    columns: [{ name: "Size", width: Tokens.file-size-width, end: true }, { name: "Kind", width: Tokens.file-kind-width }];
+                    files: [{ name: "Holiday", folder: true, facts: ["12 items", "Folder"] }, { name: "Harbour.jpg", icon: "image", facts: ["3 MB", "JPEG picture"], chosen: true }, { name: "Letter.txt", icon: "file-text", facts: ["2 KB", "Text"], off: true }];
+                    chosen: 1;
+                }
+            }
+        }
+        Row {
             Cell { name: "Drop files here"; look: Look.column; DropZone { text: "Drop files here"; action: "Choose files"; acted => { Toasts.say("Opens your files", ""); } } }
             Cell { name: "Copying or downloading"; look: Look.column; VerticalLayout { alignment: center; spacing: 18px; Transfer { icon: "film"; name: "Birthday.mp4"; value: 0.35; under: "144 of 412 MB"; stopped => { Toasts.say("Stopped", ""); } } Transfer { icon: "hard-drive"; name: "HOLIDAY"; busy: true; pauses: false; under: "Formatting"; stopped => { Toasts.say("Stopped", ""); } } } }
             Cell { name: "Details"; look: Look.column; Facts { facts: [{ name: "Kind", value: "Picture" }, { name: "Size", value: "3 MB" }, { name: "Taken", value: "12 July 2026" }, { name: "Where", value: "Pictures" }]; } }

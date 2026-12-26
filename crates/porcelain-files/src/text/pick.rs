@@ -19,23 +19,29 @@ const REQUEST: &str = "org.freedesktop.portal.Request";
 // How long to wait for another program, not a design value.
 const ANSWER: Duration = Duration::from_secs(25);
 
-/// Files to open. None if the user thought better of it.
-pub fn open(folder: Option<&Path>) -> anyhow::Result<Vec<PathBuf>> {
+/// Files to open. `parent` is the name of the window that asks, or nothing. None if the user thought better of it.
+pub fn open(parent: &str, folder: Option<&Path>) -> anyhow::Result<Vec<PathBuf>> {
     let mut options = PropMap::new();
     options.insert("multiple".into(), Variant(Box::new(true)));
-    ask("OpenFile", "Open", folder, options)
+    let kinds = vec![
+        ("Text".to_owned(), vec![(1u32, "text/plain".to_owned())]),
+        ("All files".to_owned(), vec![(0, "*".to_owned())]),
+    ];
+    options.insert("filters".into(), Variant(Box::new(kinds)));
+    ask("OpenFile", "Open", parent, folder, options)
 }
 
-pub fn save(folder: Option<&Path>, name: &str) -> anyhow::Result<Option<PathBuf>> {
+pub fn save(parent: &str, folder: Option<&Path>, name: &str) -> anyhow::Result<Option<PathBuf>> {
     let mut options = PropMap::new();
     options.insert("current_name".into(), Variant(Box::new(name.to_owned())));
-    Ok(ask("SaveFile", "Save", folder, options)?.pop())
+    Ok(ask("SaveFile", "Save", parent, folder, options)?.pop())
 }
 
 /// Waits until the user has answered, however long that takes.
 fn ask(
     method: &str,
     title: &str,
+    parent: &str,
     folder: Option<&Path>,
     mut options: PropMap,
 ) -> anyhow::Result<Vec<PathBuf>> {
@@ -58,14 +64,15 @@ fn ask(
     })?;
     let portal = bus.with_proxy(PORTAL, DESKTOP, ANSWER);
     let _: (dbus::Path,) = portal
-        .method_call(CHOOSER, method, ("", title, options))
+        .method_call(CHOOSER, method, (parent, title, options))
         .context("the system's window for files didn't open")?;
     loop {
         // How long to wait for another program, not a design value.
         bus.process(Duration::from_secs(3600))?;
         match told.try_recv() {
             Ok((0, paths)) => return Ok(paths),
-            Ok(_) => return Ok(Vec::new()),
+            Ok((1, _)) => return Ok(Vec::new()),
+            Ok(_) => anyhow::bail!("the system's window for files failed"),
             Err(_) => {}
         }
     }

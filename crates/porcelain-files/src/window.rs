@@ -57,20 +57,20 @@ const COLUMNS: i32 = 2;
 /// How the user likes it, for the next window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-struct Likes {
+pub(crate) struct Likes {
     /// 0 icons, 1 list, 2 columns.
-    view: i32,
+    pub(crate) view: i32,
     /// 0 the name, or one of the list's columns, counted from 1.
-    sort_by: i32,
-    down: bool,
-    hidden: bool,
+    pub(crate) sort_by: i32,
+    pub(crate) down: bool,
+    pub(crate) hidden: bool,
     preview: bool,
     /// Names show their endings, like ".jpg".
-    endings: bool,
-    folders_first: bool,
-    compact: bool,
+    pub(crate) endings: bool,
+    pub(crate) folders_first: bool,
+    pub(crate) compact: bool,
     /// How large the icons are.
-    picture: i32,
+    pub(crate) picture: i32,
     /// Turning on sudo mode asks first.
     asks_sudo: bool,
 }
@@ -93,7 +93,7 @@ impl Default for Likes {
 }
 
 impl Likes {
-    fn path() -> PathBuf {
+    pub(crate) fn path() -> PathBuf {
         let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
         let state = state.filter(|path| path.is_absolute());
         state
@@ -101,7 +101,7 @@ impl Likes {
             .join("porcelain/files.json")
     }
 
-    fn load() -> Self {
+    pub(crate) fn load() -> Self {
         let text = fs::read_to_string(Self::path()).unwrap_or_default();
         let likes: Self = serde_json::from_str(&text).unwrap_or_default();
         Self {
@@ -127,7 +127,7 @@ impl Likes {
         }
     }
 
-    fn order(&self) -> Order {
+    pub(crate) fn order(&self) -> Order {
         Order {
             by: pane::by(self.sort_by),
             down: self.down,

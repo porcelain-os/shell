@@ -10,7 +10,7 @@ mod others;
 mod pick;
 pub mod view;
 
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -36,6 +36,7 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString,
 use self::doc::Doc;
 use self::others::Wish;
 use self::view::{Grain, Mark, View};
+use crate::pick::parent;
 use crate::{places, ui};
 
 /// The app id, which the dock and niri's rules know the window by.
@@ -221,6 +222,10 @@ pub struct App {
     counts: Timer,
     /// Says when something in the files' folders changes.
     folders: Option<Arc<OwnedFd>>,
+    /// The window for files is open. One is enough.
+    asks: Cell<bool>,
+    /// What that one knows this window by.
+    named: OnceCell<Option<parent::Named>>,
 }
 
 /// An open window.
@@ -354,6 +359,8 @@ pub fn open(start: Start, tabs: bool) -> anyhow::Result<Option<TextApp>> {
         keeps: Timer::default(),
         counts: Timer::default(),
         folders: folders.ok().map(Arc::new),
+        asks: Cell::new(false),
+        named: OnceCell::new(),
     });
     connect(&window, &app);
     for id in to_open {
@@ -1063,9 +1070,27 @@ impl App {
         })
     }
 
+    fn my_name(&self) -> String {
+        let named = self.named.get_or_init(|| {
+            let window = self.window.upgrade()?;
+            let named = parent::name(window.window());
+            // It opens on its own then.
+            named
+                .inspect_err(|err| log::info!("no name for this window: {err:#}"))
+                .ok()
+        });
+        named
+            .as_ref()
+            .map(|named| named.name.clone())
+            .unwrap_or_default()
+    }
+
     fn ask_what_to_open(&self) {
-        let (tell, folder) = (self.teller(), self.folder());
-        thread::spawn(move || tell(Told::ToOpen(pick::open(folder.as_deref()))));
+        if self.asks.replace(true) {
+            return;
+        }
+        let (tell, folder, me) = (self.teller(), self.folder(), self.my_name());
+        thread::spawn(move || tell(Told::ToOpen(pick::open(&me, folder.as_deref()))));
     }
 
     fn save_as(&self, id: u64, then: Then) {
@@ -1078,9 +1103,13 @@ impl App {
         }) else {
             return;
         };
-        let (tell, folder) = (self.teller(), self.folder());
+        if self.asks.replace(true) {
+            return;
+        }
+        let (tell, folder, me) = (self.teller(), self.folder(), self.my_name());
         thread::spawn(move || {
-            tell(Told::ToSave(id, pick::save(folder.as_deref(), &name), then));
+            let answer = pick::save(&me, folder.as_deref(), &name);
+            tell(Told::ToSave(id, answer, then));
         });
     }
 
@@ -1149,6 +1178,9 @@ impl App {
     }
 
     fn hear(self: &Rc<Self>, told: Told) {
+        if matches!(told, Told::ToOpen(_) | Told::ToSave(..)) {
+            self.asks.set(false);
+        }
         match told {
             Told::Opened(id, path, Ok(opened)) => {
                 self.doc(id, |doc| {

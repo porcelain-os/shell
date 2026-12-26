@@ -19,6 +19,9 @@ use porcelain_ui::theme::*;
 use crate::dock::apps::{self, App, Picture};
 use crate::dock::tile::{self, Fits, Place};
 
+/// The app id of the window that opens and saves files, in porcelain-files.
+const FILE_WINDOW: &str = "porcelain-file-window";
+
 /// A tile in the middle of the dock.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tile {
@@ -73,6 +76,10 @@ pub fn tiles(
         let Some(app_id) = window.app_id.as_deref() else {
             continue;
         };
+        // It belongs to the program that opens or saves a file.
+        if app_id == FILE_WINDOW {
+            continue;
+        }
         let owner = apps.values().find(|a| a.owns(app_id));
         let pinned_tile = owner.and_then(|a| tiles.iter_mut().find(|t| t.key == a.id));
         if let Some(tile) = pinned_tile {
@@ -712,6 +719,7 @@ mod tests {
             window(2, "foot"),
             window(3, "unknown.App"),
             window(4, "foot"),
+            window(5, FILE_WINDOW),
         ];
         let tiles = tiles(&pinned, &apps, &windows);
         let keys: Vec<&str> = tiles.iter().map(|t| t.key.as_str()).collect();

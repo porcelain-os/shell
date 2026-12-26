@@ -41,11 +41,11 @@ pub use follow::{Follow, News, follow};
 pub use gone::{delete, delete_all, finish, leftovers};
 pub use job::{Clash, Control, OnClash, OnProblem, Phase, Problem, Progress, Quiet, Report, Talk};
 pub use list::{By, Entry, Kind, Order, list, sort};
-pub use name::check as check_name;
+pub use name::{check as check_name, numbered};
 pub use parts::{Part, Parts, clean_up};
 pub use person::{Person, works_for};
 pub use sums::{Sums, sums};
-pub use sys::{Id, xdg};
+pub use sys::{Id, holds_fewer_names, xdg};
 pub use trash::{
     Trash, Trashed, delete_for_good, is_in_trash, restore, restore_all, trash, trash_all, trashed,
 };
