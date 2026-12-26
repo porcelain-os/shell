@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::fd::AsFd as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, OnceLock};
@@ -24,12 +25,14 @@ use slint::{
 };
 
 use crate::openers::{self, Openers};
+use crate::paper;
 use crate::properties::Of;
 use crate::sticks::{self, Keeper};
 use crate::ui;
 pub use copied::serve as hand_over;
 use levels::Levels;
 pub use loader::{Frame, Frames, Pixels, Source, Trouble};
+pub use view::Rect;
 use view::View;
 
 mod copied;
@@ -198,6 +201,24 @@ pub struct Viewer {
 pub fn run(files: Vec<PathBuf>) -> anyhow::Result<()> {
     let files: Vec<_> = files.iter().map(|path| whole(path)).collect();
     anyhow::ensure!(!files.is_empty(), "which file?");
+    // Each document has its own window, and so do the pictures.
+    let (papers, files): (Vec<_>, Vec<_>) =
+        files.into_iter().partition(|path| paper::is_paper(path));
+    let mut papers = papers.into_iter();
+    let mine = if files.is_empty() {
+        papers.next()
+    } else {
+        None
+    };
+    for other in papers {
+        let program = std::env::current_exe()?;
+        if let Err(err) = Command::new(program).arg("--view").arg(&other).spawn() {
+            log::warn!("can't open {}: {err}", other.display());
+        }
+    }
+    if let Some(mine) = mine {
+        return paper::run(mine);
+    }
     let viewer = open(files, Arc::new(loader::Glycin), Arc::new(sticks::System))?;
     slint::set_xdg_app_id(APP_ID)?;
     follow_settings(&viewer.window)?;

@@ -344,6 +344,19 @@ sockets in `$XDG_RUNTIME_DIR/porcelain/text-editor`, so a file that is open alre
 - The glass under the buttons is worked out from the picture for every step, since the window can't
   see through itself.
 
+PDFs open in a window of their own.
+
+- `porcelain-pdf-reader` reads them, with [hayro](https://github.com/LaurenzV/hayro). It runs in a
+  bubblewrap without the network and with no file but the PDF, and gives up all but a few system calls
+  before it looks at it. It only draws parts of pages and lists their letters; a page's scripts and
+  forms don't run. What it says is checked, too.
+- A page that takes longer than 5 s or too much memory stays empty, and the others go on.
+- Only what is seen is drawn, and the page before and after. Of a page that is very large on the
+  screen, the part in the window is.
+- Finding ignores accents and joined letters, and finds words that go on in the next line.
+- It opens a PDF where it was left (`~/.local/state/porcelain/viewer.json`), and shows it again
+  when another program saves it.
+
 ## The settings daemon
 
 Besides passing settings on, it does what needs someone there all the time. It sleeps until
@@ -470,8 +483,9 @@ Night light, Mouse, Touchpad, Keyboard, Power and Files pages with the keyboard,
 settings file says after each.
 `porcelain/test-text.sh target/release/porcelain-files` writes in the Text Editor, saves, opens its
 menu, and ends it in the middle of a sentence to see that the text comes back.
-`porcelain/test-viewer.sh target/release/porcelain-files` opens pictures in the Viewer with the real
-loaders, looks at the colors on the screen, and checks that a loader has no network.
+`porcelain/test-viewer.sh target/release/porcelain-files` opens pictures and PDFs in the Viewer with
+the real loaders, looks at the colors on the screen, and checks that what reads them has no network.
+For PDFs, `porcelain-pdf-reader` has to be next to it.
 `porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off and the
 computer "sleep", with stand-ins for logind and UPower (see the script for what it needs). CI runs
 all of them.

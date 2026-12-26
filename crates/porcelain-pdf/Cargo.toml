@@ -1,0 +1,20 @@
+[package]
+name = "porcelain-pdf"
+description = "Reads PDFs for the Viewer, in a locked room, and finds words in them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "porcelain-pdf-reader"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+hayro.workspace = true
+libc.workspace = true
+log.workspace = true
+rustix.workspace = true
+unicode-normalization.workspace = true

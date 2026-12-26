@@ -1,117 +1,9 @@
 // The Viewer: the picture has the whole window, and a pill of buttons floats over it while the mouse
 // moves.
 import {
-    PorcelainWindow, Theme, Tokens, Colors, Middle, IconButton, UprightLine, Words, OverGlass, Menus, MenuItem, Answer, State, Loader, Toasts, Touch,
+    PorcelainWindow, Theme, Tokens, Colors, Middle, UprightLine, Words, Menus, MenuItem, Answer, State, Loader, Toasts, Touch,
 } from "@porcelain";
-
-component Pill inherits Rectangle {
-    in property <image> look;
-    in property <string> zoom;
-    in property <bool> several;
-    in property <bool> first;
-    in property <bool> last;
-    in property <bool> whole;
-    in property <bool> has-picture;
-    in property <bool> can-trash;
-    out property <bool> hovered: over.has-hover;
-    callback act(what: string);
-    width: inside.preferred-width;
-    height: Tokens.file-toolbar-height;
-    OverGlass {
-        width: 100%;
-        height: 100%;
-        radius: Tokens.radius-control;
-        own-look: true;
-        look: root.look;
-    }
-    // A click beside a button isn't one on the picture.
-    over := TouchArea {
-        width: 100%;
-        height: 100%;
-        inside := HorizontalLayout {
-            height: 100%;
-            padding-left: Tokens.space-medium;
-            padding-right: Tokens.space-medium;
-            spacing: Tokens.space-tight;
-            if root.several: Middle {
-                IconButton {
-                    icon: "chevron-left";
-                    name: "Previous";
-                    enabled: !root.first;
-                    clicked => {
-                        root.act("previous");
-                    }
-                }
-            }
-            if root.several: Middle {
-                IconButton {
-                    icon: "chevron-right";
-                    name: "Next";
-                    enabled: !root.last;
-                    clicked => {
-                        root.act("next");
-                    }
-                }
-            }
-            if root.several: UprightLine { }
-            Middle {
-                IconButton {
-                    icon: "zoom-out";
-                    name: "Smaller";
-                    enabled: root.has-picture;
-                    clicked => {
-                        root.act("smaller");
-                    }
-                }
-            }
-            Words {
-                width: 42px; // not a design value
-                text: root.zoom;
-                horizontal-alignment: center;
-            }
-            Middle {
-                IconButton {
-                    icon: "zoom-in";
-                    name: "Larger";
-                    enabled: root.has-picture;
-                    clicked => {
-                        root.act("larger");
-                    }
-                }
-            }
-            UprightLine { }
-            Middle {
-                IconButton {
-                    icon: "rotate-cw";
-                    name: "Rotate";
-                    enabled: root.has-picture;
-                    clicked => {
-                        root.act("rotate");
-                    }
-                }
-            }
-            Middle {
-                IconButton {
-                    icon: "trash-2";
-                    name: "Move to Trash";
-                    enabled: root.can-trash;
-                    clicked => {
-                        root.act("trash");
-                    }
-                }
-            }
-            Middle {
-                IconButton {
-                    icon: root.whole ? "x" : "maximize-2";
-                    name: root.whole ? "Leave full screen" : "Full screen";
-                    clicked => {
-                        root.act("full-screen");
-                    }
-                }
-            }
-        }
-    }
-}
+import { Pill, PillButton } from "pill.slint";
 
 export component ViewerWindow inherits PorcelainWindow {
     in property <string> name: "Viewer";
@@ -286,15 +178,67 @@ export component ViewerWindow inherits PorcelainWindow {
                 duration: root.pill-shown ? Theme.open : Tokens.motion-hover-out;
             }
             look: root.look;
-            zoom: root.zoom;
-            several: root.several;
-            first: root.first;
-            last: root.last;
-            whole: root.whole;
-            has-picture: root.has-picture;
-            can-trash: root.can-trash;
-            act(what) => {
-                root.act(what);
+            if root.several: PillButton {
+                icon: "chevron-left";
+                name: "Previous";
+                enabled: !root.first;
+                clicked => {
+                    root.act("previous");
+                }
+            }
+            if root.several: PillButton {
+                icon: "chevron-right";
+                name: "Next";
+                enabled: !root.last;
+                clicked => {
+                    root.act("next");
+                }
+            }
+            if root.several: UprightLine { }
+            PillButton {
+                icon: "zoom-out";
+                name: "Smaller";
+                enabled: root.has-picture;
+                clicked => {
+                    root.act("smaller");
+                }
+            }
+            Words {
+                width: 42px; // not a design value
+                text: root.zoom;
+                horizontal-alignment: center;
+            }
+            PillButton {
+                icon: "zoom-in";
+                name: "Larger";
+                enabled: root.has-picture;
+                clicked => {
+                    root.act("larger");
+                }
+            }
+            UprightLine { }
+            PillButton {
+                icon: "rotate-cw";
+                name: "Rotate";
+                enabled: root.has-picture;
+                clicked => {
+                    root.act("rotate");
+                }
+            }
+            PillButton {
+                icon: "trash-2";
+                name: "Move to Trash";
+                enabled: root.can-trash;
+                clicked => {
+                    root.act("trash");
+                }
+            }
+            PillButton {
+                icon: root.whole ? "x" : "maximize-2";
+                name: root.whole ? "Leave full screen" : "Full screen";
+                clicked => {
+                    root.act("full-screen");
+                }
             }
         }
     }

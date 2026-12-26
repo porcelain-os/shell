@@ -15,9 +15,10 @@ Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
 # The code is GPL-3.0-or-later. Slint, which draws Settings, is used under GPL-3.0-only; the
-# other vendored crates and the Feather (MIT) and Lucide (ISC) icon paths bring the rest. The
+# other vendored crates, the Feather (MIT) and Lucide (ISC) icon paths, and the fonts and tables
+# for PDFs without their own (Foxit's and Adobe's, BSD-3-Clause) bring the rest. The
 # logo and the Settings icon are Porcelain OS artwork, all rights reserved (ASSETS-LICENSE.md).
-License:        GPL-3.0-or-later AND GPL-3.0-only AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT AND Unicode-3.0 AND Unlicense AND Zlib AND LicenseRef-Porcelain-All-Rights-Reserved
+License:        GPL-3.0-or-later AND GPL-3.0-only AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND ISC AND MIT AND Unicode-3.0 AND Unlicense AND Zlib AND LicenseRef-Porcelain-All-Rights-Reserved
 URL:            https://github.com/porcelain-os/shell
 # git archive of the source, and its crates from `cargo vendor`.
 Source0:        porcelain-shell-%{version}.tar.gz
@@ -63,8 +64,9 @@ Requires:       ntfsprogs
 Requires:       xfsprogs
 # UDisks2 calls its eject.
 Requires:       util-linux
-# What the Viewer reads pictures with, each in a locked room of its own.
+# What the Viewer reads pictures and PDFs in, each in a locked room of its own.
 Requires:       bubblewrap
+# What reads the pictures. PDFs have our own reader.
 Requires:       glycin-libs >= 2.2
 Requires:       glycin-loaders
 # The names of the keyboard layouts.
@@ -102,7 +104,7 @@ cat %{SOURCE2} >> .cargo/config.toml
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
-cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password -p porcelain-pdf
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
@@ -115,6 +117,8 @@ install -Dpm0644 data/systemd/porcelain-files-helper.socket "data/systemd/porcel
 install -dm0755 %{buildroot}%{_unitdir}/sockets.target.wants
 ln -s ../porcelain-files-helper.socket %{buildroot}%{_unitdir}/sockets.target.wants/
 install -Dpm0644 data/polkit/org.porcelain.files.policy -t %{buildroot}%{_datadir}/polkit-1/actions
+# Reads PDFs for the Viewer, which starts it in a locked room.
+install -Dpm0755 target/release/porcelain-pdf-reader -t %{buildroot}%{_libexecdir}
 # The Terminal commands are one program, which goes by the name it's started with.
 install -Dpm0755 target/release/porcelain-commands -t %{buildroot}%{_libexecdir}
 for command in about brew ereset lockdown open packets speed stimulant unupdate update; do
@@ -159,7 +163,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 fc-cache -sf >/dev/null 2>&1 || :
 
 %files
-%license LICENSE ASSETS-LICENSE.md LICENSES/feather.txt LICENSES/lucide.txt
+%license LICENSE ASSETS-LICENSE.md LICENSES/feather.txt LICENSES/lucide.txt LICENSES/foxit-fonts.txt LICENSES/adobe-cmaps.txt
 %doc README.md
 %{_bindir}/porcelain-shell
 %{_bindir}/porcelain-files
@@ -185,6 +189,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_datadir}/xdg-desktop-portal/portals/porcelain.portal
 %{_userunitdir}/graphical-session.target.wants/porcelain-password.service
 %{_libexecdir}/porcelain-files-helper
+%{_libexecdir}/porcelain-pdf-reader
 %{_unitdir}/porcelain-files-helper.socket
 %{_unitdir}/porcelain-files-helper@.service
 %{_unitdir}/porcelainfiles.slice

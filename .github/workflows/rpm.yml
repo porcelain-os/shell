@@ -28,7 +28,10 @@ jobs:
     container:
       image: quay.io/fedora/fedora:45
       # The memory is the other disk in the tests of Files. Without this it has 64 MB.
-      options: --shm-size=1g
+      # The rest is for bubblewrap, which makes the rooms that the Viewer reads files in.
+      options: >-
+        --shm-size=1g --cap-add SYS_ADMIN --security-opt seccomp=unconfined
+        --security-opt apparmor=unconfined
     steps:
       - name: Install tools
         run: dnf5 -y install --setopt=install_weak_deps=False $BOOTSTRAP_DEPS rustfmt
@@ -38,7 +41,10 @@ jobs:
           show-progress: false
 
       - name: Install build dependencies
-        run: dnf5 -y builddep --setopt=install_weak_deps=False porcelain/porcelain-shell.spec
+        run: |
+          dnf5 -y builddep --setopt=install_weak_deps=False porcelain/porcelain-shell.spec
+          # The tests read PDFs in the real room.
+          dnf5 -y install --setopt=install_weak_deps=False bubblewrap
 
       - name: Spec and Cargo versions match
         run: |
@@ -105,6 +111,7 @@ jobs:
         run: |
           dnf5 -y install --setopt=install_weak_deps=False bubblewrap glycin-libs glycin-loaders wl-clipboard \
             python3
+          cargo build --locked -p porcelain-pdf
           porcelain/test-viewer.sh target/debug/porcelain-files
 
       - name: Turn the screen off and sleep in niri

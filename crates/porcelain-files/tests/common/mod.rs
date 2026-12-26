@@ -11,6 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use porcelain_files::disks::DisksApp;
+use porcelain_files::paper::Paper;
 use porcelain_files::properties::Properties;
 use porcelain_files::text::TextApp;
 use porcelain_files::viewer::Viewer;
@@ -283,6 +284,27 @@ impl Open for TextApp {
         let asks = dialogs.get_open().then(|| dialogs.get_question());
         let rows: Vec<_> = self.window.get_rows().iter().map(|row| row.text).collect();
         format!("“{}” {rows:?} question: {asks:?}", self.window.get_name())
+    }
+}
+
+impl Open for Paper {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let window = &self.window;
+        format!(
+            "“{}” {} of {} at {}, moved {}, “{}” find “{}” {}",
+            window.get_name(),
+            window.get_at() + 1,
+            window.get_count(),
+            window.get_zoom(),
+            window.get_bar_at(),
+            window.get_state_title(),
+            window.get_find_text(),
+            window.get_find_note(),
+        )
     }
 }
 

@@ -3,6 +3,7 @@
 # software. The pictures are read by the real glycin. Checks that a picture opens in its shape, that
 # its colors arrive on the screen, that the arrows, the zoom, full screen, turning and the trash
 # work, that a copy can be pasted, that a broken file says so, and that what reads a picture is locked in.
+# Then the same for a PDF, whose reader has to be next to porcelain-files.
 #   test-viewer.sh path/to/porcelain-files [folder for the pictures]
 # Needs niri, sway, wtype, wlrctl, grim, jq, wl-clipboard, python3, glycin with its loaders, bubblewrap, and
 # Mesa's software renderer. In a container, bubblewrap needs CAP_SYS_ADMIN.
@@ -146,4 +147,58 @@ wait_for "end" bash -c "! kill -0 $viewer"
 wl-copy other
 wait_for "end of what handed it over" bash -c "! pgrep -f -- [-]-copied"
 ! grep -q CRITICAL "$dir/viewer.log" || fail "clean log"
+
+# A PDF: its first page is red, the second green, and the third blue with a word on it.
+python3 - <<'P'
+words = b"BT /F 40 Tf 1 g 100 700 Td (Harbour) Tj ET"
+pages = [b"0.8 0.1 0.1 rg 0 0 595 842 re f", b"0.1 0.7 0.2 rg 0 0 595 842 re f",
+         b"0.1 0.2 0.8 rg 0 0 595 842 re f " + words]
+parts = [b"<< /Type /Catalog /Pages 2 0 R >>",
+         b"<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>",
+         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+for i, page in enumerate(pages):
+    parts.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents %d 0 R"
+                 b" /Resources << /Font << /F 3 0 R >> >> >>" % (5 + 2 * i))
+    parts.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(page), page))
+out, places = b"%PDF-1.7\n", []
+for i, part in enumerate(parts):
+    places.append(len(out))
+    out += b"%d 0 obj\n%s\nendobj\n" % (i + 1, part)
+table = len(out)
+out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(parts) + 1)
+out += b"".join(b"%010d 00000 n \n" % place for place in places)
+out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(parts) + 1, table)
+open("trip/trip.pdf", "wb").write(out)
+P
+"$files" --view trip/trip.pdf > "$dir/paper.log" 2>&1 &
+viewer=$!
+wait_for "window for a PDF" titled trip.pdf
+wait_for "its red page" is red
+at 700 500
+picture pdf
+reader=$(pgrep -f '^/reader' | tail -n 1)
+[ -n "$reader" ] || fail "no reader is running"
+[ "$(readlink "/proc/$reader/ns/net")" != "$(readlink "/proc/$viewer/ns/net")" ] || fail "the reader has the network"
+[ ! -e "/proc/$reader/root$dir/trip" ] || fail "the reader sees the files"
+[ "$(awk '/^Seccomp:/{print $2}' "/proc/$reader/status")" = 2 ] || fail "the reader may do anything"
+keys -k Next
+wait_for "its green page" is green
+# From a red page to the only word there is.
+keys -k Home -s 300 -P Control_L -k f -p Control_L -s 300 harbour
+wait_for "its blue page" is blue
+sleep 0.5
+picture pdf-found
+keys -k Escape -s 100 -P Control_L -k a -k c -p Control_L
+wait_for "its words in the clipboard" bash -c "wl-paste -n | grep -q '^Harbour$'"
+# When the reader is killed, another one goes on.
+kill -9 "$reader"
+keys -k Home
+wait_for "the red page again" is red
+keys f
+wait_for "full screen" sized 1600x900
+keys -k Escape -s 300 -k Escape
+wait_for "end" bash -c "! kill -0 $viewer"
+sleep 0.3
+! pgrep -f '^/reader' || fail "end of the reader"
+! grep -q 'CRITICAL\|panicked' "$dir/paper.log" || fail "clean log"
 echo "The Viewer works."

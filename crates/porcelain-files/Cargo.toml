@@ -14,6 +14,7 @@ porcelain-disks.workspace = true
 porcelain-files-engine.workspace = true
 porcelain-files-helper.workspace = true
 porcelain-kit.workspace = true
+porcelain-pdf.workspace = true
 porcelain-text.workspace = true
 porcelain-theme.workspace = true
 porcelain-ui.workspace = true

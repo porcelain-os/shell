@@ -5,6 +5,7 @@ mod looks;
 mod model;
 mod openers;
 mod pane;
+pub mod paper;
 pub mod pick;
 pub mod places;
 pub mod properties;
