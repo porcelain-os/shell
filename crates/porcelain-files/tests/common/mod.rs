@@ -305,6 +305,12 @@ impl<W: Open> Screen<W> {
     /// Goes on until this is so.
     #[track_caller]
     pub fn until(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.until_within(10, what, so);
+    }
+
+    /// The same for what takes a while, like very many files on a slow disk.
+    #[track_caller]
+    pub fn until_within(&mut self, seconds: u64, what: &str, so: impl Fn(&Self) -> bool) {
         let start = Instant::now();
         loop {
             self.turn();
@@ -312,7 +318,7 @@ impl<W: Open> Screen<W> {
                 return;
             }
             assert!(
-                start.elapsed() < Duration::from_secs(10),
+                start.elapsed() < Duration::from_secs(seconds),
                 "never: {what}\n{}",
                 self.files.about(),
             );

@@ -324,6 +324,9 @@ jobs:
 
       - name: Start a system with this package
         run: |
+          # Ubuntu keeps programs from looking into each other. Off, or the test couldn't tell
+          # whether the password window keeps them out by itself.
+          sudo sysctl kernel.yama.ptrace_scope=0
           docker build -t system - <<'EOF'
           FROM quay.io/fedora/fedora:45
           RUN dnf5 -y install --setopt=install_weak_deps=False systemd systemd-pam dbus-daemon polkit \

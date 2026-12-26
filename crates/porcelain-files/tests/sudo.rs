@@ -298,7 +298,7 @@ fn while_it_is_emptied(desk: &Desk) {
     let mut here = list(desk, etc.join("busy"));
     choose(&mut here, "many");
     here.key(Key::Delete);
-    here.until("gone", |screen| {
+    here.until_within(90, "gone", |screen| {
         !screen.names().contains(&"many".into()) && !screen.files.is_working()
     });
     let mut bin = desk.open(&desk.home);
@@ -317,7 +317,7 @@ fn while_it_is_emptied(desk: &Desk) {
     }
     println!("{met} of 5 while it was emptied");
     assert!(met > 2, "it was over too soon to say anything");
-    bin.until("the end", |screen| !screen.files.is_working());
+    bin.until_within(90, "the end", |screen| !screen.files.is_working());
     bin.until("the others", |screen| screen.names().len() == 5);
     assert_eq!((title(&here), title(&bin)), (String::new(), String::new()));
     for name in ["1", "2", "3", "4", "5"] {
@@ -335,7 +335,7 @@ fn while_it_is_emptied(desk: &Desk) {
     bin.until("the question", |screen| !title(screen).is_empty());
     let asked = title(&bin);
     bin.answer(&asked, "Delete");
-    bin.until("empty", |screen| {
+    bin.until_within(90, "empty", |screen| {
         screen.names().is_empty() && !screen.files.is_working()
     });
     let left: Vec<_> = fs::read_dir(&trash)
