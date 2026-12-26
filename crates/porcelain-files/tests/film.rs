@@ -231,12 +231,14 @@ fn is_played(desk: &Desk) {
     let at = window.get_at();
     assert!((1.2..2.6).contains(&at) && !window.get_playing(), "at {at}");
 
-    // To the end, and once more from the start.
+    // To the end, and once more from the start. The line goes along, also after it was used.
     screen.key(Key::RightArrow);
     screen.write(" ");
     screen.until("it is over", |screen| {
         !screen.files.window.get_playing() && screen.files.window.get_at() > 3.9
     });
+    screen.wait(50);
+    assert!(window.get_line_at() > 0.95, "{}", window.get_line_at());
     screen.write(" ");
     screen.until("it begins again", |screen| {
         screen.files.window.get_playing() && color(screen) == "red"

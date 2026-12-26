@@ -72,11 +72,39 @@ fn turned(turn: u8) -> [[f32; 3]; 2] {
     }
 }
 
-/// The numbers the shader calls `number`: two bytes are one number of ten bits.
-fn number(deep: bool) -> (f32, f32) {
-    match deep {
-        true => (255. / 1023., 255. * 256. / 1023.),
-        false => (1., 0.),
+/// How the numbers of a plane go to the graphics chip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Eight,
+    /// Ten bits in a number of sixteen, which not every chip knows.
+    Sixteen,
+    /// The same as two bytes. What lies between two pixels can't be asked for then: the chip would
+    /// round each byte.
+    Two,
+}
+
+const R16: u32 = 0x822A;
+
+impl Kind {
+    /// What the chip calls it: how it keeps it, how it comes, and in which steps.
+    fn names(self) -> (u32, u32, u32) {
+        match self {
+            Self::Eight => (glow::LUMINANCE, glow::LUMINANCE, glow::UNSIGNED_BYTE),
+            Self::Sixteen => (R16, glow::RED, glow::UNSIGNED_SHORT),
+            Self::Two => (
+                glow::LUMINANCE_ALPHA,
+                glow::LUMINANCE_ALPHA,
+                glow::UNSIGNED_BYTE,
+            ),
+        }
+    }
+    /// What the shader calls `number`: how much the first and the second byte count.
+    fn number(self) -> (f32, f32) {
+        match self {
+            Self::Eight => (1., 0.),
+            Self::Sixteen => (65535. / 1023., 0.),
+            Self::Two => (255. / 1023., 255. * 256. / 1023.),
+        }
     }
 }
 
@@ -86,7 +114,8 @@ pub struct Canvas {
     corners: glow::Buffer,
     planes: [glow::Texture; 3],
     /// What the planes have room for now.
-    room: Option<(u32, u32, bool)>,
+    room: Option<(u32, u32, Kind)>,
+    has_sixteen: bool,
     target: glow::Framebuffer,
     shown: Option<(glow::Texture, (u32, u32))>,
 }
@@ -162,8 +191,10 @@ impl Canvas {
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &all, glow::STATIC_DRAW);
             let planes = [texture(&gl)?, texture(&gl)?, texture(&gl)?];
             let target = gl.create_framebuffer().map_err(anyhow::Error::msg)?;
+            let has_sixteen = gl.supported_extensions().contains("GL_EXT_texture_norm16");
             before.again(&gl);
             Ok(Self {
+                has_sixteen,
                 gl,
                 program,
                 corners,
@@ -213,15 +244,10 @@ impl Canvas {
                 gl.disable(what);
             }
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-            let (format, half) = (
-                if facts.deep {
-                    glow::LUMINANCE_ALPHA
-                } else {
-                    glow::LUMINANCE
-                },
-                facts.half(),
-            );
-            let now = (facts.width, facts.height, facts.deep);
+            let half = facts.half();
+            let kind = self.kind(facts);
+            let (keeps, format, steps) = kind.names();
+            let now = (facts.width, facts.height, kind);
             let mut from = frame.bytes(facts);
             for (i, bytes) in facts.planes().into_iter().enumerate() {
                 let (wide, high) = if i == 0 {
@@ -233,12 +259,20 @@ impl Canvas {
                 let pixels = PixelUnpackData::Slice(Some(std::slice::from_raw_parts(from, bytes)));
                 gl.active_texture(glow::TEXTURE0 + i as u32);
                 gl.bind_texture(glow::TEXTURE_2D, Some(self.planes[i]));
-                let (all, byte) = (glow::TEXTURE_2D, glow::UNSIGNED_BYTE);
+                let all = glow::TEXTURE_2D;
                 if self.room == Some(now) {
-                    gl.tex_sub_image_2d(all, 0, 0, 0, wide, high, format, byte, pixels);
+                    gl.tex_sub_image_2d(all, 0, 0, 0, wide, high, format, steps, pixels);
                 } else {
-                    let kind = format as i32;
-                    gl.tex_image_2d(all, 0, kind, wide, high, 0, format, byte, pixels);
+                    let near = if kind == Kind::Two {
+                        glow::NEAREST
+                    } else {
+                        glow::LINEAR
+                    };
+                    for what in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                        gl.tex_parameter_i32(all, what, near as i32);
+                    }
+                    let keeps = keeps as i32;
+                    gl.tex_image_2d(all, 0, keeps, wide, high, 0, format, steps, pixels);
                 }
                 from = from.add(bytes);
             }
@@ -289,6 +323,14 @@ impl Canvas {
         }
     }
 
+    fn kind(&self, facts: &Facts) -> Kind {
+        match (facts.deep, self.has_sixteen) {
+            (false, _) => Kind::Eight,
+            (true, true) => Kind::Sixteen,
+            (true, false) => Kind::Two,
+        }
+    }
+
     unsafe fn tell(&self, facts: &Facts, look: Look, size: (u32, u32)) {
         let gl = &self.gl;
         // SAFETY: see `draw`.
@@ -303,9 +345,14 @@ impl Canvas {
                 0 => size,
                 _ => (size.1, size.0),
             };
+            let kind = self.kind(facts);
             let by = |many: u32, pixels: u32| {
                 let much = many as f32 / pixels as f32;
-                if much > 1. { 0.25 / pixels as f32 } else { 0. }
+                if much > 1. || kind == Kind::Two {
+                    0.25 / pixels as f32
+                } else {
+                    0.
+                }
             };
             let (x, y) = (by(facts.width, wide), by(facts.height, high));
             gl.uniform_2_f32(at("apart").as_ref(), x, y);
@@ -315,7 +362,7 @@ impl Canvas {
             {
                 gl.uniform_4_f32(at(name).as_ref(), y, u, v, more);
             }
-            let (low, high) = number(facts.deep);
+            let (low, high) = kind.number();
             gl.uniform_2_f32(at("number").as_ref(), low, high);
             let light = match look.light {
                 Light::Usual => 0,
@@ -442,7 +489,7 @@ mod tests {
 
     #[test]
     fn two_bytes_are_one_number() {
-        let (low, high) = number(true);
+        let (low, high) = Kind::Two.number();
         let of = |v: u16| {
             let [a, b] = v.to_le_bytes().map(|v| f32::from(v) / 255.);
             a * low + b * high

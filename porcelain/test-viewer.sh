@@ -4,11 +4,14 @@
 # its colors arrive on the screen, that the arrows, the zoom, full screen, turning and the trash
 # work, that a copy can be pasted, that a broken file says so, and that what reads a picture is locked in.
 # Then the same for a PDF, whose reader has to be next to porcelain-files.
+# With VIDEO_DECODER=folder, where FFmpeg from Flathub is, a video is played, too. Without it, only the window
+# that asks for it is looked at. It is never a part of this repository.
 #   test-viewer.sh path/to/porcelain-files [folder for the pictures]
 # Needs niri, sway, wtype, wlrctl, grim, jq, wl-clipboard, python3, glycin with its loaders, bubblewrap, and
 # Mesa's software renderer. In a container, bubblewrap needs CAP_SYS_ADMIN.
 set -euo pipefail
 files=$(realpath "$1")
+clips=$(realpath "$(dirname "$0")/../crates/porcelain-video/tests/clips")
 dir=$(mktemp -d)
 pictures=${2:-$dir}
 mkdir -p "$pictures" "$dir/porcelain"
@@ -34,6 +37,7 @@ cp "$(command -v sway)" "$dir/sway"
 wait_for sway test -S "$dir/wayland-1"
 cat > "$dir/niri.kdl" <<'K'
 hotkey-overlay { skip-at-startup; }
+prefer-no-csd
 gestures { hot-corners { off; }; }
 window-rule { open-floating true; }
 K
@@ -209,4 +213,51 @@ wait_for "end" bash -c "! kill -0 $viewer"
 sleep 0.3
 ! pgrep -f '^/reader' || fail "end of the reader"
 ! grep -q 'CRITICAL\|panicked' "$dir/paper.log" || fail "clean log"
+
+# A video: each second has another color. Without the decoder, there is a window that asks for it.
+cp "$clips/h264.mp4" "$clips/hlg.mov" trip/
+"$files" --view trip/h264.mp4 > "$dir/film.log" 2>&1 &
+viewer=$!
+wait_for "window for a video" titled h264.mp4
+sleep 1
+picture video-decoder-needed
+keys -k Escape
+wait_for "end" bash -c "! kill -0 $viewer"
+if [ -n "${VIDEO_DECODER:-}" ]; then
+  mkdir -p "$dir/.local/share/porcelain"
+  cp -r "$VIDEO_DECODER" "$dir/.local/share/porcelain/video-decoder"
+  for clip in hlg.mov h264.mp4; do
+    "$files" --view "trip/$clip" > "$dir/film.log" 2>&1 &
+    viewer=$!
+    wait_for "window for a video" titled "$clip"
+    wait_for "its red second" is red
+    wait_for "its green second" is green
+    wait_for "its blue second" is blue
+    at 700 500
+    picture "video-${clip%.*}"
+    [ "$clip" = h264.mp4 ] || { keys -k Escape; wait_for "end" bash -c "! kill -0 $viewer"; }
+  done
+  reader=$(pgrep -f '^/reader' | tail -n 1)
+  [ -n "$reader" ] || fail "no decoder is running"
+  [ "$(readlink "/proc/$reader/ns/net")" != "$(readlink "/proc/$viewer/ns/net")" ] || fail "the decoder has the network"
+  [ ! -e "/proc/$reader/root$dir/trip" ] || fail "the decoder sees the files"
+  [ "$(awk '/^Seccomp:/{print $2}' "/proc/$reader/status")" = 2 ] || fail "the decoder may do anything"
+  # Over, it goes on from the start, and stands still when it is told to.
+  sleep 3
+  keys -k space
+  wait_for "red again" is red
+  keys -k space
+  sleep 1.5
+  picture video-stopped
+  is red || fail "it doesn't stand still"
+  keys f
+  wait_for "full screen" sized 1600x900
+  sleep 0.6
+  picture video-full-screen
+  keys -k Escape -s 300 -k Escape
+  wait_for "end" bash -c "! kill -0 $viewer"
+  sleep 0.3
+  ! pgrep -f '^/reader' || fail "end of the decoder"
+fi
+! grep -q 'CRITICAL\|panicked\|the processor draws' "$dir/film.log" || fail "clean log"
 echo "The Viewer works."

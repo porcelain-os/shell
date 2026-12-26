@@ -94,6 +94,14 @@ export component FilmWindow inherits PorcelainWindow {
     changed height => {
         root.resized();
     }
+    // The line sets its own value when it is used, which would end a binding.
+    private property <float> part: root.long > 0 ? clamp(root.at / root.long, 0, 1) : 0;
+    changed part => {
+        if !root.held {
+            line.value = root.part;
+        }
+    }
+    out property <float> line-at: line.value;
     changed held => {
         root.holds(root.held);
         // The arrow keys go on as before.
@@ -203,7 +211,6 @@ export component FilmWindow inherits PorcelainWindow {
                     line := Slider {
                         name: "Position";
                         enabled: root.long > 0;
-                        value: root.long > 0 ? clamp(root.at / root.long, 0, 1) : 0;
                         changed-to(value) => {
                             root.went(value * root.long);
                         }
