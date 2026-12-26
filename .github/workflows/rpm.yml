@@ -114,6 +114,16 @@ jobs:
           cargo build --locked -p porcelain-pdf
           porcelain/test-viewer.sh target/debug/porcelain-files
 
+      # With the decoder that people download, from where they do. It is only used here, never kept.
+      - name: Play videos
+        run: |
+          dnf5 -y install --setopt=install_weak_deps=False flatpak libdav1d
+          porcelain/get-video-decoder.sh "$RUNNER_TEMP/decoder"
+          cargo build --locked -p porcelain-video -p porcelain-video-nothing
+          PORCELAIN_VIDEO_DECODER="$RUNNER_TEMP/decoder" cargo test --locked -p porcelain-video
+          PORCELAIN_VIDEO_DECODER="$RUNNER_TEMP/decoder" cargo test --locked -p porcelain-files --test film
+          VIDEO_DECODER="$RUNNER_TEMP/decoder" porcelain/test-viewer.sh target/debug/porcelain-files
+
       - name: Turn the screen off and sleep in niri
         run: |
           dnf5 -y install --setopt=install_weak_deps=False wayland-utils \

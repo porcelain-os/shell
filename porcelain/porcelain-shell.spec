@@ -64,11 +64,19 @@ Requires:       ntfsprogs
 Requires:       xfsprogs
 # UDisks2 calls its eject.
 Requires:       util-linux
-# What the Viewer reads pictures and PDFs in, each in a locked room of its own.
+# What the Viewer reads pictures, PDFs and videos in, each in a locked room of its own.
 Requires:       bubblewrap
 # What reads the pictures. PDFs have our own reader.
 Requires:       glycin-libs >= 2.2
 Requires:       glycin-loaders
+# Downloads the decoder for videos from Flathub, when somebody wants one. We never hand it out.
+Requires:       flatpak
+# What that decoder is loaded with; nothing here is linked to them.
+Requires:       libdav1d.so.7()(64bit)
+Requires:       libbz2.so.1()(64bit)
+Requires:       liblzma.so.5()(64bit)
+Requires:       libstdc++.so.6()(64bit)
+Requires:       libz.so.1()(64bit)
 # The names of the keyboard layouts.
 Requires:       xkeyboard-config
 # The names of the graphics chips, for About.
@@ -104,7 +112,7 @@ cat %{SOURCE2} >> .cargo/config.toml
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
-cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password -p porcelain-pdf
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password -p porcelain-pdf -p porcelain-video -p porcelain-video-nothing
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
@@ -119,6 +127,8 @@ ln -s ../porcelain-files-helper.socket %{buildroot}%{_unitdir}/sockets.target.wa
 install -Dpm0644 data/polkit/org.porcelain.files.policy -t %{buildroot}%{_datadir}/polkit-1/actions
 # Reads PDFs for the Viewer, which starts it in a locked room.
 install -Dpm0755 target/release/porcelain-pdf-reader -t %{buildroot}%{_libexecdir}
+# The same for videos, with what stands in for the libraries that they don't need.
+install -Dpm0755 target/release/porcelain-video-decoder target/release/libporcelain_video_nothing.so -t %{buildroot}%{_libexecdir}
 # The Terminal commands are one program, which goes by the name it's started with.
 install -Dpm0755 target/release/porcelain-commands -t %{buildroot}%{_libexecdir}
 for command in about brew ereset lockdown open packets speed stimulant unupdate update; do
@@ -190,6 +200,8 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_userunitdir}/graphical-session.target.wants/porcelain-password.service
 %{_libexecdir}/porcelain-files-helper
 %{_libexecdir}/porcelain-pdf-reader
+%{_libexecdir}/porcelain-video-decoder
+%{_libexecdir}/libporcelain_video_nothing.so
 %{_unitdir}/porcelain-files-helper.socket
 %{_unitdir}/porcelain-files-helper@.service
 %{_unitdir}/porcelainfiles.slice

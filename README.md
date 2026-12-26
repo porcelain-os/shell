@@ -357,6 +357,21 @@ PDFs open in a window of their own.
 - It opens a PDF where it was left (`~/.local/state/porcelain/viewer.json`), and shows it again
   when another program saves it.
 
+Videos do, too.
+
+- There is no decoder in here, and there never may be one: some of what videos use is patented. The
+  first video asks for it, and `flatpak` downloads FFmpeg from Flathub (`codecs-extra`), only for
+  this person, to `~/.local/share/porcelain/video-decoder`. It stays as it is; nothing updates it.
+- `/usr/share/porcelain/video-decoder`, which the image brings, says which version was tried. When
+  Flathub no longer has that one, it is the newest of the same series.
+- `porcelain-video-decoder` uses it, in a bubblewrap without the network and with no file but the
+  video, and gives up all but a few system calls before it looks at it. What it says is checked, too.
+- That FFmpeg was built with 29 libraries that no video needs. `libporcelain_video_nothing.so` stands
+  in for all of them; `porcelain/video-names.sh` lists them.
+- The graphics chip turns the pictures into colors, HDR included, and the sound is the clock. While
+  a video is paused, nothing runs.
+- `porcelain-video-decoder --try folder videos...` plays videos as fast as it can, to try a decoder.
+
 ## The settings daemon
 
 Besides passing settings on, it does what needs someone there all the time. It sleeps until
@@ -485,7 +500,9 @@ settings file says after each.
 menu, and ends it in the middle of a sentence to see that the text comes back.
 `porcelain/test-viewer.sh target/release/porcelain-files` opens pictures and PDFs in the Viewer with
 the real loaders, looks at the colors on the screen, and checks that what reads them has no network.
-For PDFs, `porcelain-pdf-reader` has to be next to it.
+For PDFs, `porcelain-pdf-reader` has to be next to it. With `VIDEO_DECODER=folder` it plays videos, too;
+`porcelain/get-video-decoder.sh folder` downloads one from Flathub. The tests of the video crates want it in
+`PORCELAIN_VIDEO_DECODER`, and skip what needs it without.
 `porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off and the
 computer "sleep", with stand-ins for logind and UPower (see the script for what it needs). CI runs
 all of them.
