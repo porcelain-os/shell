@@ -376,7 +376,8 @@ jobs:
         run: |
           # The image needs more room than there is.
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          docker build -t porcelain -f - rpm <<'EOF'
+          # Podman, as the image has more layers than Docker can put another on top of.
+          sudo podman build -t porcelain -f - rpm <<'EOF'
           FROM ghcr.io/porcelain-os/porcelain-os:latest
           COPY . /rpm/
           # Its number is lower than that of the one in there.
@@ -387,8 +388,8 @@ jobs:
       - name: Open and save files
         run: |
           mkdir pictures && chmod 777 pictures
-          docker run --rm --user 1000 --shm-size 1g -v "$PWD:/repo:ro" -v "$PWD/pictures:/pictures" \
-            porcelain /repo/porcelain/test-pick.sh /usr/bin/porcelain-files /pictures
+          sudo podman run --rm --user 1000 --shm-size 1g -v "$PWD:/repo:ro" -v "$PWD/pictures:/pictures" \
+            localhost/porcelain /repo/porcelain/test-pick.sh /usr/bin/porcelain-files /pictures
 
       - if: always()
         uses: actions/upload-artifact@v7
