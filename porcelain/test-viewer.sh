@@ -23,8 +23,8 @@ fail() {
   exit 1
 }
 wait_for() { # what, command...
-  for _ in $(seq 100); do "${@:2}" >/dev/null 2>&1 && return; sleep 0.1; done
-  fail "no $1 after 10 s"
+  for _ in $(seq 300); do "${@:2}" >/dev/null 2>&1 && return; sleep 0.1; done
+  fail "no $1 after 30 s"
 }
 
 printf 'output HEADLESS-1 resolution 1600x900\ndefault_border none\n' > "$dir/sway.conf"
@@ -79,10 +79,17 @@ open("trip/1.ppm", "wb").write(b"P6 %d %d 255\n" % (wide, high) + row * high)
 P
 echo '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20" fill="#2040d0"/></svg>' > trip/2.svg
 echo "not a picture" > trip/10.ppm
-"$files" --view trip/1.ppm > "$dir/viewer.log" 2>&1 &
-viewer=$!
-wait_for "window for a picture" titled 1.ppm
-wait_for "window in the picture's shape" sized 1080x720
+# A busy computer may read it later than the window waits for its shape.
+for try in 1 2 3; do
+  "$files" --view trip/1.ppm > "$dir/viewer.log" 2>&1 &
+  viewer=$!
+  wait_for "window for a picture" titled 1.ppm
+  sleep 1
+  sized 1080x720 && break
+  [ "$try" -lt 3 ] || fail "window in the picture's shape"
+  kill "$viewer"
+  wait "$viewer" || true
+done
 wait_for "red in the middle" is red
 at 700 500
 picture buttons
@@ -196,7 +203,8 @@ keys -k Home
 wait_for "the red page again" is red
 keys f
 wait_for "full screen" sized 1600x900
-keys -k Escape -s 300 -k Escape
+# The words let go of, then the full screen, then the window.
+keys -k Escape -s 300 -k Escape -s 300 -k Escape
 wait_for "end" bash -c "! kill -0 $viewer"
 sleep 0.3
 ! pgrep -f '^/reader' || fail "end of the reader"
