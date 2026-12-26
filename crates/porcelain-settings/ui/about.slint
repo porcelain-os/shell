@@ -41,23 +41,26 @@ export component AboutPage inherits Page {
         }
     }
     Group {
-        for detail in Settings.details: VerticalLayout {
+        for detail[i] in Settings.details: VerticalLayout {
+            if i > 0: Line { }
             FactRow {
                 text: detail.name;
                 values: detail.values;
             }
-            Line { }
         }
-        ListRow {
-            height: Tokens.settings-fact-row-height;
-            text: "Credits";
-            presses: true;
-            clicked => {
-                root.credits();
-            }
-            Icon {
-                name: "chevron-right";
-                size: Tokens.settings-small-icon;
+        if Settings.credits.length > 0: VerticalLayout {
+            Line { }
+            ListRow {
+                height: Tokens.settings-fact-row-height;
+                text: "Credits";
+                presses: true;
+                clicked => {
+                    root.credits();
+                }
+                Icon {
+                    name: "chevron-right";
+                    size: Tokens.settings-small-icon;
+                }
             }
         }
     }
@@ -76,19 +79,13 @@ export component CreditsPage inherits Page {
             root.back();
         }
     }
-    Group {
-        for credit[i] in [
-            { name: "Fedora Linux", value: "The system Porcelain is built on" },
-            { name: "niri", value: "The window system ours grew from" },
-            { name: "Slint", value: "Draws Porcelain's apps" },
-            { name: "Feather", value: "Icons" },
-            { name: "Lucide", value: "Icons" },
-            { name: "Red Hat Display and Mono", value: "Fonts" },
-        ]: VerticalLayout {
+    for group in Settings.credits: Group {
+        name: group.name;
+        for credit[i] in group.rows: VerticalLayout {
             if i > 0: Line { }
             FactRow {
                 text: credit.name;
-                values: [credit.value];
+                values: credit.values;
             }
         }
     }
