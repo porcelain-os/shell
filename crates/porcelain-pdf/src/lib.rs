@@ -4,7 +4,6 @@
 //! answers two questions only: how a part of a page looks, and which letters are where.
 
 mod line;
-mod lock;
 pub mod reader;
 mod room;
 mod words;

@@ -20,11 +20,14 @@ use hayro::vello_cpu::{
     Pixmap, RasterizerSettings, RenderContext, RenderSettings as Drawing, Resources, TargetInit,
 };
 use hayro::{RenderCache, RenderSettings, render_into};
+use porcelain_room::May;
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 
 use crate::line::{self, Ask};
-pub use crate::lock::lock;
 use crate::{Fault, Letters, Part, Rect};
+
+/// Memory, and what is only mapped, on top of the file itself.
+const MOST_MEMORY: u64 = 2 << 30;
 
 /// What was read stays for the next page, but not forever.
 const FRESH_AFTER: usize = 24;
@@ -81,6 +84,11 @@ pub fn run() -> anyhow::Result<()> {
     let data = Mapped::new(&file)?;
     lock(data.size as u64).context("this isn't locked")?;
     Ok(serve(line, data)?)
+}
+
+/// `file` is how large it is. There is no way back.
+pub fn lock(file: u64) -> io::Result<()> {
+    porcelain_room::lock(MOST_MEMORY.saturating_add(file), May::Nothing)
 }
 
 /// The same without being locked, for tests.

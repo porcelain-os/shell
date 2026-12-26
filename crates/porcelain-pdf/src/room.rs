@@ -2,10 +2,9 @@
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -31,34 +30,16 @@ pub struct Locked {
 }
 
 impl Default for Locked {
-    /// The one next to this program, when that was just built; otherwise the installed one.
     fn default() -> Self {
-        let here = std::env::current_exe().ok();
-        let near = here.map(|here| here.with_file_name(PROGRAM));
-        let near = near.filter(|near| near.exists());
         Self {
-            program: near.unwrap_or_else(|| PathBuf::from("/usr/libexec").join(PROGRAM)),
+            program: porcelain_room::program(PROGRAM),
         }
     }
 }
 
 impl Start for Locked {
     fn start(&self, file: File, line: UnixStream) -> io::Result<Option<Child>> {
-        let mut room = Command::new("/usr/bin/bwrap");
-        // Nothing is shared: no network, no other programs. It sees the system's libraries and
-        // itself, and ends with the thread that started it.
-        room.args(["--unshare-all", "--die-with-parent", "--new-session"])
-            .args(["--cap-drop", "ALL", "--clearenv", "--chdir", "/"])
-            .args(["--ro-bind", "/usr", "/usr"])
-            .args(["--symlink", "usr/lib", "/lib"])
-            .args(["--symlink", "usr/lib64", "/lib64"])
-            .args(["--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache"])
-            .arg("--ro-bind")
-            .arg(&self.program)
-            .args(["/reader", "--", "/reader"])
-            .env_clear()
-            .stdin(OwnedFd::from(line))
-            .stdout(Stdio::from(file));
+        let mut room = porcelain_room::command(&self.program, line.into(), file.into(), |_| {});
         room.spawn().map(Some)
     }
 }

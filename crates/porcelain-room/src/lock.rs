@@ -1,10 +1,6 @@
-//! What the reader gives up before it looks at the file. The room around it takes away the network
-//! and the files; this takes away nearly everything a program can ask of the system.
+//! What the program gives up before it looks at the file.
 
 use std::io;
-
-/// Memory, and what is only mapped, on top of the file itself.
-const MOST_MEMORY: u64 = 2 << 30;
 
 #[cfg(target_arch = "x86_64")]
 const MACHINE: u32 = 0xC000_003E;
@@ -42,6 +38,47 @@ const ALLOWED: [libc::c_long; 27] = [
     libc::SYS_lseek,
 ];
 
+/// For threads of its own: starting one is looked at closely instead, see below. The last ones wait
+/// for the line, and give a thread its name.
+const THREADS: [libc::c_long; 5] = [
+    libc::SYS_set_robust_list,
+    libc::SYS_rseq,
+    libc::SYS_ppoll,
+    libc::SYS_prctl,
+    libc::SYS_clock_nanosleep,
+];
+
+/// Looking for files. A large library does that now and then, for a table or the time zone, and goes
+/// on without: it is told that there is none, instead of being ended.
+#[cfg(target_arch = "x86_64")]
+const LOOKS: [libc::c_long; 10] = [
+    libc::SYS_openat,
+    libc::SYS_newfstatat,
+    libc::SYS_faccessat,
+    libc::SYS_readlinkat,
+    libc::SYS_fcntl,
+    libc::SYS_open,
+    libc::SYS_stat,
+    libc::SYS_lstat,
+    libc::SYS_access,
+    libc::SYS_readlink,
+];
+#[cfg(target_arch = "aarch64")]
+const LOOKS: [libc::c_long; 5] = [
+    libc::SYS_openat,
+    libc::SYS_newfstatat,
+    libc::SYS_faccessat,
+    libc::SYS_readlinkat,
+    libc::SYS_fcntl,
+];
+
+/// What a program needs beyond reading and answering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum May {
+    Nothing,
+    StartThreads,
+}
+
 fn limit(what: libc::__rlimit_resource_t, most: u64) -> io::Result<()> {
     let limit = libc::rlimit {
         rlim_cur: most,
@@ -54,9 +91,9 @@ fn limit(what: libc::__rlimit_resource_t, most: u64) -> io::Result<()> {
     }
 }
 
-/// `file` is how large it is. There is no way back.
-pub fn lock(file: u64) -> io::Result<()> {
-    limit(libc::RLIMIT_AS, MOST_MEMORY.saturating_add(file))?;
+/// `memory` is the most it can have, counting what is only mapped. There is no way back.
+pub fn lock(memory: u64, may: May) -> io::Result<()> {
+    limit(libc::RLIMIT_AS, memory)?;
     limit(libc::RLIMIT_CORE, 0)?;
     let step = |code: u32, k: u32, yes: u8, no: u8| libc::sock_filter {
         code: code as u16,
@@ -66,6 +103,7 @@ pub fn lock(file: u64) -> io::Result<()> {
     };
     let load = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
     let equal = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
+    let has = libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K;
     let end = libc::BPF_RET | libc::BPF_K;
     // Which machine's numbers these are, then the number of what is asked.
     let mut steps = vec![
@@ -74,8 +112,28 @@ pub fn lock(file: u64) -> io::Result<()> {
         step(end, libc::SECCOMP_RET_KILL_PROCESS, 0, 0),
         step(load, 0, 0, 0),
     ];
-    for (i, number) in ALLOWED.iter().enumerate() {
-        let far = (ALLOWED.len() - i) as u8;
+    let mut allowed = ALLOWED.to_vec();
+    if may == May::StartThreads {
+        allowed.extend(THREADS);
+        // What `clone3` is asked for can't be seen from here. Without it, `clone` is used, and its
+        // first number says whether it is a thread or another program.
+        let missing = libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32;
+        steps.extend([
+            step(equal, libc::SYS_clone3 as u32, 0, 1),
+            step(end, missing, 0, 0),
+            step(equal, libc::SYS_clone as u32, 0, 4),
+            step(load, 16, 0, 0),
+            step(has, libc::CLONE_THREAD as u32, 0, 1),
+            step(end, libc::SECCOMP_RET_ALLOW, 0, 0),
+            step(end, libc::SECCOMP_RET_KILL_PROCESS, 0, 0),
+        ]);
+        let none = libc::SECCOMP_RET_ERRNO | libc::ENOENT as u32;
+        for number in LOOKS {
+            steps.extend([step(equal, number as u32, 0, 1), step(end, none, 0, 0)]);
+        }
+    }
+    for (i, number) in allowed.iter().enumerate() {
+        let far = (allowed.len() - i) as u8;
         steps.push(step(equal, *number as u32, far, 0));
     }
     steps.push(step(end, libc::SECCOMP_RET_KILL_PROCESS, 0, 0));

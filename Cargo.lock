@@ -4094,14 +4094,21 @@ dependencies = [
 
 [[package]]
 name = "porcelain-pdf"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "hayro",
- "libc",
  "log",
+ "porcelain-room",
  "rustix 1.1.6",
  "unicode-normalization",
+]
+
+[[package]]
+name = "porcelain-room"
+version = "0.18.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -4186,6 +4193,22 @@ dependencies = [
  "wayland-client",
  "wayland-egl",
 ]
+
+[[package]]
+name = "porcelain-video"
+version = "0.18.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "libloading",
+ "log",
+ "porcelain-room",
+ "rustix 1.1.6",
+]
+
+[[package]]
+name = "porcelain-video-nothing"
+version = "0.18.0"
 
 [[package]]
 name = "portable-atomic"

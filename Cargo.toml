@@ -20,6 +20,8 @@ porcelain-files-engine = { path = "crates/porcelain-files-engine" }
 porcelain-disks = { path = "crates/porcelain-disks" }
 porcelain-text = { path = "crates/porcelain-text" }
 porcelain-pdf = { path = "crates/porcelain-pdf" }
+porcelain-room = { path = "crates/porcelain-room" }
+porcelain-video = { path = "crates/porcelain-video" }
 porcelain-kit-build = { path = "crates/porcelain-kit-build" }
 anyhow = "1"
 calloop = "0.14"
@@ -39,6 +41,7 @@ parley = { version = "0.12", default-features = false, features = ["std"] }
 libpulse-binding = { version = "2.30", default-features = false }
 libpulse-sys = { version = "1.23", default-features = false }
 libc = "0.2"
+libloading = "0.8"
 log = "0.4"
 memchr = "2"
 # Checksums, in the Properties of a file.

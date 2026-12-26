@@ -12,9 +12,9 @@ name = "porcelain-pdf-reader"
 path = "src/main.rs"
 
 [dependencies]
+porcelain-room.workspace = true
 anyhow.workspace = true
 hayro.workspace = true
-libc.workspace = true
 log.workspace = true
 rustix.workspace = true
 unicode-normalization.workspace = true
