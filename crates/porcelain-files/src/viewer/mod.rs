@@ -415,6 +415,7 @@ fn play(source: &dyn Source, path: &Path, seen: &Receiver<()>, tell: impl Fn(Lev
         return;
     };
     while let Ok(frame) = frames.next() {
+        // A picture that doesn't move says nothing: not a design value.
         let end = Instant::now() + frame.lasts.unwrap_or(Duration::from_secs(1));
         tell(Levels::new(frame.pixels));
         // Not faster than the window shows them, and nothing at all once it stopped.

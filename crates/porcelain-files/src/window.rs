@@ -23,6 +23,7 @@ use porcelain_files_engine::{
 };
 use porcelain_files_helper::{self as helper, Refusal, Trouble as Refused, mode};
 use porcelain_theme::{file, space};
+use porcelain_ui::apps::{self, Picture};
 use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
 use serde::{Deserialize, Serialize};
@@ -442,6 +443,9 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
 fn connect_kit(window: &ui::FilesWindow) {
     use ui::{Art, Theme};
     porcelain_kit::connect!(window);
+    let art = window.global::<Art>();
+    art.on_app(|icon, size, scale| openers::picture(&icon, size, scale));
+    art.on_app_is_icon(|icon| matches!(apps::picture(Some(icon.as_str())), Picture::Glyph(_)));
 }
 
 /// Calls `news` in the window, from any thread.
@@ -1780,6 +1784,7 @@ impl App {
         let window = self.window();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let apps: Vec<SharedString> = openers.apps.iter().map(|app| (&*app.name).into()).collect();
+        let icons: Vec<SharedString> = openers.apps.iter().map(|app| (&*app.icon).into()).collect();
         let kind = path.extension().filter(|_| !openers.kind.is_empty());
         let kind = kind.map(|ending| ending.to_string_lossy().to_uppercase());
         window.set_opening(ui::Opening {
@@ -1789,6 +1794,7 @@ impl App {
             }
             .into(),
             others: !others && !apps.is_empty(),
+            icons: ModelRc::new(VecModel::from(icons)),
             apps: ModelRc::new(VecModel::from(apps)),
             always: match kind {
                 Some(kind) => format!("Always for {kind}"),

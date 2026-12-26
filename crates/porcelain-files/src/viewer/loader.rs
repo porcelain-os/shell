@@ -207,6 +207,10 @@ impl Picture {
     }
 }
 
+/// Files that ask for less than this mean "a usual speed", as every browser reads them.
+const TOO_FAST: Duration = Duration::from_millis(15); // not a design value
+const INSTEAD: Duration = Duration::from_millis(100); // not a design value
+
 impl Frames for Picture {
     fn next(&mut self) -> Result<Frame, Trouble> {
         let library = self.library;
@@ -247,11 +251,7 @@ impl Frames for Picture {
                 // Zero is a still picture. Some films say almost nothing, and mean a tenth.
                 lasts: (lasts > 0 && !self.drawing).then(|| {
                     let lasts = Duration::from_micros(lasts as u64);
-                    if lasts < Duration::from_millis(15) {
-                        Duration::from_millis(100)
-                    } else {
-                        lasts
-                    }
+                    if lasts < TOO_FAST { INSTEAD } else { lasts }
                 }),
             })
         }

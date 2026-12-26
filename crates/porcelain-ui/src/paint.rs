@@ -1080,6 +1080,23 @@ fn draw_feather(p: &Pen, icon: Icon) {
     }
 }
 
+/// Cairo's picture as red, green, blue and how much it covers, already multiplied: its width, its
+/// height, and its bytes.
+pub fn rgba(mut surface: ImageSurface) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+    surface.flush();
+    let (wide, high) = (surface.width() as usize, surface.height() as usize);
+    let stride = surface.stride() as usize;
+    let data = surface.data()?;
+    let mut out = Vec::with_capacity(wide * high * 4);
+    for line in data.chunks(stride).take(high) {
+        for pixel in line[..wide * 4].as_chunks::<4>().0 {
+            let [a, r, g, b] = u32::from_ne_bytes(*pixel).to_be_bytes();
+            out.extend([r, g, b, a]);
+        }
+    }
+    Ok((wide as u32, high as u32, out))
+}
+
 /// An app's icon from a file (SVG or PNG), fitted into a square `size` logical pixels wide and
 /// centered. With `tint`, only its shape is kept, in that color (for glows and logos).
 pub fn image(

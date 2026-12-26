@@ -5,6 +5,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use porcelain_ui::apps::{self, Picture};
+use porcelain_ui::paint;
+use porcelain_ui::theme::LIGHT;
+
 use crate::places;
 
 /// An app that opens files of a kind.
@@ -13,6 +17,8 @@ pub struct Opener {
     /// Like "porcelain-viewer.desktop".
     pub id: String,
     pub name: String,
+    /// What its picture is called.
+    pub icon: String,
 }
 
 /// What is known about a kind of file.
@@ -35,8 +41,8 @@ pub fn find(path: &Path) -> Openers {
     };
     let text = text.unwrap_or_default();
     let apps = openers(&text).into_iter().filter_map(|id| {
-        let name = App::read(&id)?.name;
-        Some(Opener { id, name })
+        let app = App::read(&id)?;
+        Some(app.opener(id))
     });
     Openers {
         has_default: text.starts_with("Default"),
@@ -56,7 +62,7 @@ pub fn all() -> Vec<Opener> {
                 continue;
             }
             if let Some(app) = App::read(&id).filter(|app| app.takes_files && !app.hidden) {
-                all.push(Opener { id, name: app.name });
+                all.push(app.opener(id));
             }
         }
     }
@@ -92,6 +98,24 @@ fn sets(list: &str, kind: &str) -> bool {
             .take_while(|line| !line.starts_with('['))
             .filter_map(|line| line.split_once('='))
             .any(|(one, apps)| one.trim() == kind && !apps.trim().is_empty())
+}
+
+/// An app's picture, by what it is called.
+pub fn picture(icon: &str, size: f32, scale: f32) -> slint::Image {
+    let (size, scale) = (size.into(), scale.into());
+    let drawn = match apps::picture(Some(icon)) {
+        Picture::Glyph(icon) => paint::icon_sized(icon, size, scale, LIGHT.text, None),
+        Picture::Image(path) => paint::image(&path, size, scale, None),
+    };
+    match drawn.and_then(paint::rgba) {
+        Ok((wide, high, pixels)) => slint::Image::from_rgba8_premultiplied(
+            slint::SharedPixelBuffer::clone_from_slice(&pixels, wide, high),
+        ),
+        Err(err) => {
+            log::warn!("can't draw {icon}: {err:#}");
+            slint::Image::default()
+        }
+    }
 }
 
 /// From now on this app opens all files of this kind.
@@ -138,12 +162,23 @@ pub fn openers(text: &str) -> Vec<String> {
 struct App {
     path: PathBuf,
     name: String,
+    icon: String,
     takes_files: bool,
     /// It isn't shown among the apps.
     hidden: bool,
 }
 
 impl App {
+    fn opener(self, id: String) -> Opener {
+        // Feather's square stands for an app without a picture, as in the dock.
+        let icon = Some(self.icon).filter(|icon| !icon.is_empty());
+        Opener {
+            id,
+            name: self.name,
+            icon: icon.unwrap_or_else(|| "none".into()),
+        }
+    }
+
     fn read(id: &str) -> Option<Self> {
         let found = folders().find_map(|folder| {
             let path = folder.join(id);
@@ -165,6 +200,7 @@ impl App {
         Some(Self {
             path,
             name: value("Name")?.to_owned(),
+            icon: value("Icon").unwrap_or_default().to_owned(),
             takes_files: ["%f", "%F", "%u", "%U"]
                 .iter()
                 .any(|way| exec.contains(way)),

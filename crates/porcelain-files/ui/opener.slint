@@ -5,6 +5,8 @@ export struct Opening {
     title: string,
     // The names of the apps. Empty: there is none, and other ones can be asked for.
     apps: [string],
+    // What their icons are called.
+    icons: [string],
     // One more row, for every other app.
     others: bool,
     // Like "Always for MP4".
@@ -54,6 +56,8 @@ export component Opener inherits Rectangle {
                     for row in root.rows: ListRow {
                         y: row * Tokens.settings-row-height;
                         width: 100%;
+                        app: row < root.opening.apps.length ? root.opening.icons[row] : "";
+                        icon: row < root.opening.apps.length ? "" : "more-horizontal";
                         text: row < root.opening.apps.length ? root.opening.apps[row] : "Other apps";
                         presses: true;
                         clicked => {
