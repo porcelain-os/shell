@@ -344,7 +344,7 @@ computer can. `porcelain_settings::layouts` lists the keyboard layouts with thei
 under each command's name. Nothing of it runs when no command does. The commands say little: the
 result, the state or what is wrong.
 
-What they do is in their help: `help` lists them before bash's own commands, and `help stimulant`
+What they do is in their help: `help` lists them after bash's own commands, and `help stimulant`
 and `stimulant --help` show the same text, which is in `HELP` in each command's file. bash's `help`
 only knows its own commands, so `data/profile/porcelain-help.sh` puts a function in front of it,
 only in a Terminal. Everything that isn't ours goes on to bash's.

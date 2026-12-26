@@ -154,9 +154,11 @@ def help_():
 
     said, wrong, code = terminal("help")
     plain = terminal("builtin help")[0]
-    listed = [line.split()[0] for line in said.split("\n\n")[0].splitlines()[1:]]
-    check("help lists our commands", listed == OURS and code == 0 and not wrong, said[:900])
-    check("  and then bash's own, as ever", "GNU bash" in plain and said.endswith("\n\n" + plain), said[:900])
+    check("help starts with bash's own, as ever", "GNU bash" in plain and said.startswith(plain + "\n"), said[:900])
+    ours = said[len(plain) + 1:].splitlines()
+    check("  and ends with our commands", [line.split()[0] for line in ours[1:]] == OURS and code == 0 and not wrong, said[-900:])
+    # A new Terminal shows about 20 lines. What came before them has scrolled away.
+    check("  which all fit in a new Terminal", len(ours) < 18, ours)
     for name in OURS:
         page = terminal(f"help {name}")
         check(f"help {name}", page[0].startswith(f"{name}: ") and page[1:] == ("", 0), page)
