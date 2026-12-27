@@ -83,17 +83,24 @@ open("trip/1.ppm", "wb").write(b"P6 %d %d 255\n" % (wide, high) + row * high)
 P
 echo '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20" fill="#2040d0"/></svg>' > trip/2.svg
 echo "not a picture" > trip/10.ppm
-# A busy computer may read it later than the window waits for its shape.
+# A window opens in the shape of its picture, if that is there soon. On a busy computer, only a small one is.
+mkdir small
+python3 -c 'open("small/1.ppm", "wb").write(b"P6 1200 800 255\n" + bytes([200, 30, 40]) * 960000)'
 for try in 1 2 3; do
-  "$files" --view trip/1.ppm > "$dir/viewer.log" 2>&1 &
+  "$files" --view small/1.ppm > "$dir/viewer.log" 2>&1 &
   viewer=$!
   wait_for "window for a picture" titled 1.ppm
   sleep 1
-  sized 1080x720 && break
-  [ "$try" -lt 3 ] || fail "window in the picture's shape"
+  shaped=$(windows | jq -r '.[0].layout.window_size | join("x")')
   kill "$viewer"
   wait "$viewer" || true
+  [ "$shaped" != 1080x720 ] || break
+  [ "$try" -lt 3 ] || fail "window in the picture's shape: it is $shaped"
 done
+wait_for "end of the first window" bash -c '[ "$(niri msg --json windows | jq length)" = 0 ]'
+"$files" --view trip/1.ppm > "$dir/viewer.log" 2>&1 &
+viewer=$!
+wait_for "window for a large picture" titled 1.ppm
 wait_for "red in the middle" is red
 at 700 500
 picture buttons
