@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.18.0
+Version:        0.19.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -113,6 +113,8 @@ unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
 cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password -p porcelain-pdf -p porcelain-video -p porcelain-video-nothing
+# What it is made of asks that its licenses come along.
+porcelain/licenses.sh vendor porcelain-shell porcelain-settings porcelain-files porcelain-files-helper porcelain-commands porcelain-password porcelain-pdf porcelain-video porcelain-video-nothing > LICENSES/crates.txt
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
@@ -173,7 +175,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 fc-cache -sf >/dev/null 2>&1 || :
 
 %files
-%license LICENSE ASSETS-LICENSE.md LICENSES/feather.txt LICENSES/lucide.txt LICENSES/foxit-fonts.txt LICENSES/adobe-cmaps.txt
+%license LICENSE ASSETS-LICENSE.md LICENSES/feather.txt LICENSES/lucide.txt LICENSES/foxit-fonts.txt LICENSES/adobe-cmaps.txt LICENSES/crates.txt
 %doc README.md
 %{_bindir}/porcelain-shell
 %{_bindir}/porcelain-files
@@ -232,6 +234,12 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Sun Dec 27 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.19.0-1
+- Viewer, our own: pictures, PDFs and videos. Each is read by a small program in a locked room.
+  The decoder for videos is downloaded from Flathub when somebody wants one
+- Files asks which app should open a file when none is set
+- The licenses of the crates that the programs are made of come along
+
 * Sat Dec 26 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.18.0-1
 - Files are opened and saved in our own window, for every program that asks the system
 - Settings shows the credits from the file that the system comes with
