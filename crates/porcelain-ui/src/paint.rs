@@ -835,11 +835,12 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.arc_to(3., false, true, 15., 12.);
         }
         Icon::Globe => {
-            p.move_to(22., 12.);
-            p.arc_to(10., false, true, 2., 12.);
-            p.arc_to(10., false, true, 22., 12.);
+            p.circle(12., 12., 10.);
             p.line(2., 12., 22., 12.);
-            p.path("M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z");
+            p.move_to(12., 2.);
+            for (x, y) in [(16., 12.), (12., 22.), (8., 12.), (12., 2.)] {
+                p.arc_to(15.3, false, true, x, y);
+            }
         }
         Icon::Search => {
             p.move_to(19., 11.);
