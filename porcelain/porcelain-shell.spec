@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.19.1
+Version:        0.19.2
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -234,6 +234,9 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Sun Dec 27 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.19.2-1
+- `update` can install versions with SELinux labels that the running one doesn't know
+
 * Sun Dec 27 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.19.1-1
 - The browser's icon in the dock and in search is thin like the others, in dark mode too
 
