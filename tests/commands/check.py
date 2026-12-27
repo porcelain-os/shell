@@ -454,7 +454,7 @@ def close(app):
 
 
 def open_():
-    editor, terminal, files = "porcelain-text-editor", "foot", "porcelain-files"
+    editor, terminal, files, browser = "porcelain-text-editor", "foot", "porcelain-files", "porcelain-browser"
     user("echo hello > note.txt; mkdir -p folder")
     start = time.monotonic()
     result = user("open note.txt")
@@ -466,10 +466,15 @@ def open_():
     check("open takes a folder", result.returncode == 0 and not result.stderr, result)
     wait_for("  and opens it in Files", lambda: [found["title"] for found in window(files)] == ["folder"], 40)
     close(files)
-    for words, problem in [("nothing.txt", "there is no nothing.txt"),
-                           ("https://example.com", "no app for web pages yet"), ("-a Nothing", "there is no app Nothing")]:
+    for words, problem in [("nothing.txt", "there is no nothing.txt"), ("-a Nothing", "there is no app Nothing")]:
         result = user(f"open {words}")
         check(f"open {words} says what is wrong", result.returncode == 1 and problem in result.stderr, result)
+    result = user("open https://example.com")
+    check("open takes a web page", result.returncode == 0 and not result.stderr, result)
+    # While it gets ready after a login, the browser has a window that nobody sees.
+    pages = lambda: [found for found in window(browser) if found["title"] != "porcelain-browser-ready"]
+    wait_for("  and opens it in the browser", pages, 60)
+    close(browser)
     user("open -a Terminal")
     wait_for("open -a opens an app", lambda: len(window(terminal)) == 1, 30)
     user("open -a terminal")
