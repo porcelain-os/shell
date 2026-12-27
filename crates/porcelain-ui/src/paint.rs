@@ -173,6 +173,7 @@ pub enum Icon {
     HardDrive,
     /// Text Editor's icon in the dock.
     Edit3,
+    Eye,
     Search,
     /// An app without an icon.
     Square,
@@ -826,6 +827,12 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.dot(10., 16.);
         }
         Icon::Edit3 => p.path("M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"),
+        Icon::Eye => {
+            p.path("M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z");
+            p.move_to(15., 12.);
+            p.arc_to(3., false, true, 9., 12.);
+            p.arc_to(3., false, true, 15., 12.);
+        }
         Icon::Search => {
             p.move_to(19., 11.);
             p.arc_to(8., false, true, 3., 11.);
@@ -1071,6 +1078,23 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.arc_to(2., false, true, 10.27, 21.);
         }
     }
+}
+
+/// Cairo's picture as red, green, blue and how much it covers, already multiplied: its width, its
+/// height, and its bytes.
+pub fn rgba(mut surface: ImageSurface) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+    surface.flush();
+    let (wide, high) = (surface.width() as usize, surface.height() as usize);
+    let stride = surface.stride() as usize;
+    let data = surface.data()?;
+    let mut out = Vec::with_capacity(wide * high * 4);
+    for line in data.chunks(stride).take(high) {
+        for pixel in line[..wide * 4].as_chunks::<4>().0 {
+            let [a, r, g, b] = u32::from_ne_bytes(*pixel).to_be_bytes();
+            out.extend([r, g, b, a]);
+        }
+    }
+    Ok((wide as u32, high as u32, out))
 }
 
 /// An app's icon from a file (SVG or PNG), fitted into a square `size` logical pixels wide and

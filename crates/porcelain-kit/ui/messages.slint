@@ -66,6 +66,8 @@ export global Toasts {
     in-out property <string> text;
     in-out property <string> action;
     in-out property <int> ticket;
+    // So much higher than usual, where the window has something of its own at the bottom.
+    in-out property <length> lift;
     callback acted(ticket: int);
     public function say(text: string, action: string) -> int {
         root.text = text;
@@ -246,7 +248,7 @@ export component MessageLayer inherits Rectangle {
         open: Toasts.open;
         width: ceil(toast.preferred-width / 1px) * 1px;
         height: Tokens.notice-toast-height;
-        y: root.height - self.height - Tokens.notice-toast-bottom + self.away;
+        y: root.height - self.height - Tokens.notice-toast-bottom - Toasts.lift + self.away;
         accessible-role: AccessibleRole.text;
         accessible-label: Toasts.text;
         OverGlass {

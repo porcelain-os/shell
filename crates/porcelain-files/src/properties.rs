@@ -6,7 +6,6 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::fd::AsFd as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -22,8 +21,9 @@ use rustix::fs::Access;
 use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel, Weak};
 
 use crate::disks::{Worker, bad_name, why};
+use crate::openers::Opener;
 use crate::sticks::Keeper;
-use crate::{Place, places, sticks, sudo, ui, words};
+use crate::{Place, openers, places, sticks, sudo, ui, words};
 
 /// The dock shows it with Files.
 const APP_ID: &str = "porcelain-files";
@@ -46,12 +46,6 @@ struct Thing {
     about: About,
     /// Who could write before it was made read-only.
     wrote: u32,
-}
-
-/// An app that opens files of this kind.
-struct Opener {
-    id: String,
-    name: String,
 }
 
 enum Told {
@@ -414,57 +408,6 @@ fn who(id: u32, group: bool) -> String {
 
 // ---- Which app opens it
 
-/// Asks the same program that opens files for us, so both always mean the same app.
-fn gio(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Option<String> {
-    let mut gio = Command::new("gio");
-    // Its answers in English, but names with letters of all languages.
-    gio.args(args).env("LC_ALL", "C.UTF-8").stdin(Stdio::null());
-    let answer = gio.output().ok()?;
-    let text = String::from_utf8_lossy(&answer.stdout).into_owned();
-    answer.status.success().then_some(text)
-}
-
-/// Like "image/jpeg".
-fn content_type(path: &Path) -> Option<String> {
-    let what = "standard::content-type";
-    let args = ["info", "-a", what].map(OsStr::new);
-    let text = gio(args.into_iter().chain([path.as_os_str()]))?;
-    let kind = text.lines().find_map(|line| line.trim().strip_prefix(what));
-    Some(kind?.trim_start_matches(':').trim().to_owned())
-}
-
-/// The apps in what `gio mime` says, the one that opens it now first.
-fn openers(text: &str) -> Vec<String> {
-    let mut all = Vec::new();
-    for line in text.lines() {
-        if line.starts_with("Recommended") {
-            break;
-        }
-        // "Default application for “image/jpeg”: imv.desktop", then one in each line.
-        let id = line.rsplit([' ', '\t']).next().unwrap_or_default();
-        if id.ends_with(".desktop") && !all.iter().any(|one| one == id) {
-            all.push(id.to_owned());
-        }
-    }
-    all
-}
-
-/// What an app is called, also one that isn't shown among the apps.
-fn app_name(id: &str) -> Option<String> {
-    let home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    let home = home.unwrap_or_else(|| places::home().join(".local/share"));
-    let system = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let system = Some(system).filter(|dirs| !dirs.is_empty());
-    let system = system.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let mut dirs = [home]
-        .into_iter()
-        .chain(system.split(':').map(PathBuf::from));
-    let text = dirs.find_map(|dir| fs::read_to_string(dir.join("applications").join(id)).ok())?;
-    let entry = text.split("[Desktop Entry]").nth(1)?;
-    let mut lines = entry.lines().take_while(|line| !line.starts_with('['));
-    lines.find_map(|line| line.trim().strip_prefix("Name=").map(str::to_owned))
-}
-
 /// What a disk is mounted with: "rw, nosuid, nodev, relatime".
 fn mounted_with(mounts: &str, at: &Path) -> Option<String> {
     let at = at.to_string_lossy();
@@ -555,20 +498,9 @@ impl App {
             let path = one.path.clone();
             self.window().set_finds_apps(true);
             self.away("kind", move || {
-                let kind = content_type(&path).unwrap_or_default();
-                let text = if kind.is_empty() {
-                    None
-                } else {
-                    gio(["mime", &kind])
-                };
-                let text = text.unwrap_or_default();
-                let now = text.starts_with("Default").then_some(0);
-                let ids = openers(&text).into_iter();
-                let apps = ids.filter_map(|id| {
-                    let name = app_name(&id)?;
-                    Some(Opener { id, name })
-                });
-                Told::Kind(kind, apps.collect(), now)
+                let found = openers::find(&path);
+                let now = found.has_default.then_some(0);
+                Told::Kind(found.kind, found.apps, now)
             });
         }
         drop(state);
@@ -999,10 +931,10 @@ impl App {
         let Some(app) = state.openers.get(i) else {
             return;
         };
-        let args = ["mime".to_owned(), state.kind.clone(), app.id.clone()];
+        let (kind, id) = (state.kind.clone(), app.id.clone());
         let name = app.name.clone();
         drop(state);
-        if gio(args).is_none() {
+        if !openers::always(&kind, &id) {
             self.tell(format!("“{name}” wasn't chosen"), "It didn't work.".into());
         }
     }
@@ -1340,16 +1272,6 @@ fn disk_facts(disk: &Disk, part: &Part) -> Vec<ui::Fact> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn apps_that_open_it() {
-        let text = "Default application for “image/jpeg”: imv.desktop\nRegistered applications:\n\
-                    \timv.desktop\n\torg.gimp.GIMP.desktop\nRecommended applications:\n\tother.desktop\n";
-        assert_eq!(openers(text), ["imv.desktop", "org.gimp.GIMP.desktop"]);
-        assert!(
-            openers("No default applications for “a/b”\nNo registered applications\n").is_empty()
-        );
-    }
 
     #[test]
     fn pasted_sums() {

@@ -93,6 +93,25 @@ impl Small {
         }
     }
 
+    /// More colorful, and even enough for words on it.
+    fn as_menu(&mut self, dark: bool) {
+        let (saturation, contrast, brightness) = if dark {
+            (
+                menu_glass::DARK_SATURATION,
+                menu_glass::DARK_CONTRAST,
+                menu_glass::DARK_BRIGHTNESS,
+            )
+        } else {
+            (
+                menu_glass::LIGHT_SATURATION,
+                menu_glass::LIGHT_CONTRAST,
+                menu_glass::LIGHT_BRIGHTNESS,
+            )
+        };
+        self.saturate(saturation as f32);
+        self.even_out(contrast as f32, brightness as f32);
+    }
+
     /// The color at a place, blended from its four neighbors.
     fn at(&self, x: f32, y: f32) -> [f32; 3] {
         let place = |v: f32, size: usize| {
@@ -147,6 +166,74 @@ impl Noise {
     }
 }
 
+/// What `over_picture` needs to know about the window, all in screen pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct Over {
+    /// Where the picture is: its left, top, width and height.
+    pub picture: [f32; 4],
+    /// The same of the glass.
+    pub glass: [f32; 4],
+    /// The color around the picture, and behind it where it is see-through.
+    pub around: slint::Color,
+    pub dark: bool,
+    pub scale: f32,
+}
+
+/// Glass over a picture that is moved and zoomed. Works out only the part under the glass, from a
+/// small version of the picture, so it is quick enough to do for every step. It needs no more
+/// pixels than one for each [`over_picture_step`] on the screen.
+pub fn over_picture(picture: &SharedPixelBuffer<Rgba8Pixel>, over: Over) -> Image {
+    let by = over_picture_step(over.scale);
+    let sigma = menu_glass::BLUR as f32 * over.scale;
+    let [x, y, w, h] = over.glass.map(f32::round);
+    if w < 1. || h < 1. || w > 8192. || h > 8192. {
+        return Image::default();
+    }
+    // The blur reaches this far to the sides.
+    let edge = (sigma * 3. / by).ceil();
+    let (width, height) = ((w / by).ceil() + 2. * edge, (h / by).ceil() + 2. * edge);
+    let around = [over.around.red(), over.around.green(), over.around.blue()];
+    let around = around.map(|v| f32::from(v) / 255.);
+    let (wide, high) = (picture.width() as usize, picture.height() as usize);
+    let source = picture.as_slice();
+    let [left, top, right, bottom] = over.picture;
+    let mut pixels = Vec::with_capacity(width as usize * height as usize);
+    for row in 0..height as usize {
+        let at_y = (y + (row as f32 - edge + 0.5) * by - top) / bottom;
+        for column in 0..width as usize {
+            let at_x = (x + (column as f32 - edge + 0.5) * by - left) / right;
+            let inside = (0. ..1.).contains(&at_x) && (0. ..1.).contains(&at_y);
+            pixels.push(if inside {
+                let (px, py) = ((at_x * wide as f32) as usize, (at_y * high as f32) as usize);
+                let p = source[py.min(high - 1) * wide + px.min(wide - 1)];
+                let clear = 1. - f32::from(p.a) / 255.;
+                let mut color = [p.r, p.g, p.b].map(|v| f32::from(v) / 255.);
+                for (color, around) in color.iter_mut().zip(around) {
+                    *color = (*color + around * clear).min(1.);
+                }
+                color
+            } else {
+                around
+            });
+        }
+    }
+    let mut small = Small {
+        width: width as usize,
+        height: height as usize,
+        pixels,
+    };
+    small.blur(sigma / by);
+    small.as_menu(over.dark);
+    let from = (edge * by, edge * by);
+    let grown = small.grown(from, (w as u32, h as u32), by, grain(over.dark));
+    Image::from_rgba8(grown)
+}
+
+/// How many screen pixels one pixel stands for in such glass.
+pub fn over_picture_step(scale: f32) -> f32 {
+    (menu_glass::BLUR as f32 * scale / 4.).floor().max(1.)
+}
+
 /// The window as a menu sees it: blurred and evened out, kept small. One picture serves every
 /// menu that opens until the next look.
 pub struct Behind {
@@ -169,21 +256,7 @@ impl Behind {
         let by = ((sigma / 4.) as usize).max(1);
         let mut small = Small::new(window, by, [solid.red(), solid.green(), solid.blue()]);
         small.blur(sigma / by as f32);
-        let (saturation, contrast, brightness) = if dark {
-            (
-                menu_glass::DARK_SATURATION,
-                menu_glass::DARK_CONTRAST,
-                menu_glass::DARK_BRIGHTNESS,
-            )
-        } else {
-            (
-                menu_glass::LIGHT_SATURATION,
-                menu_glass::LIGHT_CONTRAST,
-                menu_glass::LIGHT_BRIGHTNESS,
-            )
-        };
-        small.saturate(saturation as f32);
-        small.even_out(contrast as f32, brightness as f32);
+        small.as_menu(dark);
         Self {
             small,
             by: by as f32,
@@ -310,6 +383,47 @@ mod tests {
                     assert!(seen >= 4.4, "{words} over {r} {g} {b}, dark {dark}: {seen}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn over_a_picture_it_looks_like_over_the_window() {
+        let mut picture = SharedPixelBuffer::<Rgba8Pixel>::new(100, 80);
+        for (i, pixel) in picture.make_mut_slice().iter_mut().enumerate() {
+            *pixel = Rgba8Pixel::new((i % 100) as u8 * 2, (i / 100) as u8 * 3, 90, 255);
+        }
+        // The same picture, four times as large and in the middle of a window.
+        let mut window = SharedPixelBuffer::<Rgba8Pixel>::new(500, 320);
+        for (i, pixel) in window.make_mut_slice().iter_mut().enumerate() {
+            let (x, y) = (i % 500, i / 500);
+            *pixel = Rgba8Pixel::new(20, 40, 60, 255);
+            if (50..450).contains(&x) {
+                *pixel = picture.as_slice()[y / 4 * 100 + (x - 50) / 4];
+            }
+        }
+        let around = slint::Color::from_rgb_u8(20, 40, 60);
+        for (dark, x, y) in [(false, 100., 250.), (true, 20., 130.)] {
+            let new = over_picture(
+                &picture,
+                Over {
+                    picture: [50., 0., 400., 320.],
+                    glass: [x, y, 300., 42.],
+                    around,
+                    dark,
+                    scale: 1.,
+                },
+            );
+            let old = Behind::new(&window, dark, 1., around).part(x, y, 300., 42., 1.);
+            let (new, old) = (new.to_rgba8().unwrap(), old.to_rgba8().unwrap());
+            assert_eq!((new.width(), new.height()), (300, 42));
+            let off = new.as_slice().iter().zip(old.as_slice());
+            let off = off.map(|(a, b)| {
+                a.r.abs_diff(b.r)
+                    .max(a.g.abs_diff(b.g))
+                    .max(a.b.abs_diff(b.b))
+            });
+            // The grain alone is a few.
+            assert!(off.max().unwrap() <= 14, "dark {dark}");
         }
     }
 

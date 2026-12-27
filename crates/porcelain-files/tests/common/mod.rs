@@ -11,8 +11,11 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use porcelain_files::disks::DisksApp;
+use porcelain_files::film::Film;
+use porcelain_files::paper::Paper;
 use porcelain_files::properties::Properties;
 use porcelain_files::text::TextApp;
+use porcelain_files::viewer::Viewer;
 use porcelain_files::{Files, ui};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
@@ -285,6 +288,68 @@ impl Open for TextApp {
     }
 }
 
+impl Open for Film {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let window = &self.window;
+        format!(
+            "“{}” {} of {} s, plays {}, picture {}, “{}” getter “{}”",
+            window.get_name(),
+            window.get_at(),
+            window.get_long(),
+            window.get_playing(),
+            window.get_has_picture(),
+            window.get_state_title(),
+            window.get_getter_text(),
+        )
+    }
+}
+
+impl Open for Paper {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let window = &self.window;
+        format!(
+            "“{}” {} of {} at {}, moved {}, “{}” find “{}” {}",
+            window.get_name(),
+            window.get_at() + 1,
+            window.get_count(),
+            window.get_zoom(),
+            window.get_bar_at(),
+            window.get_state_title(),
+            window.get_find_text(),
+            window.get_find_note(),
+        )
+    }
+}
+
+impl Open for Viewer {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        let window = &self.window;
+        format!(
+            "“{}” {} {}x{} “{}” several {} first {} last {}",
+            window.get_name(),
+            window.get_zoom(),
+            window.get_picture_width(),
+            window.get_picture_height(),
+            window.get_state_title(),
+            window.get_several(),
+            window.get_first(),
+            window.get_last(),
+        )
+    }
+}
+
 pub struct Screen<W: Open = Files> {
     pub files: W,
     window: Rc<MinimalSoftwareWindow>,
@@ -308,9 +373,9 @@ impl<W: Open> Screen<W> {
 
     /// One go of an event loop, which doesn't wait for anything.
     pub fn turn_once(&mut self) -> bool {
-        loop {
-            let task = self.tasks.lock().unwrap().pop_front();
-            let Some(task) = task else { break };
+        // Not what comes meanwhile: a video never stops to bring news.
+        let tasks = std::mem::take(&mut *self.tasks.lock().unwrap());
+        for task in tasks {
             task();
         }
         slint::platform::update_timers_and_animations();

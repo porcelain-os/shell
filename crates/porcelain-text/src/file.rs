@@ -495,6 +495,23 @@ fn step() -> io::Result<()> {
 }
 
 fn swap(rope: &Rope, path: &Path, encoding: Encoding, ending: Ending) -> Result<Stamp, Trouble> {
+    swap_with(path, |to| write(rope, encoding, ending, to))
+}
+
+/// Gives a file, not a link, other bytes in one go: the old ones or the new ones are there, never
+/// half of each, also if the power goes. It keeps who may do what, and what programs noted about it.
+/// A file with several names, which would come apart, isn't changed.
+pub fn replace(path: &Path, bytes: &[u8]) -> Result<Stamp, Trouble> {
+    if way(path) != Way::Swap {
+        return Err(Fault::NotAllowed.into());
+    }
+    swap_with(path, |to| Ok(to.write_all(bytes)?))
+}
+
+fn swap_with(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<&File>) -> Result<(), Trouble>,
+) -> Result<Stamp, Trouble> {
     let folder = path.parent().unwrap_or(Path::new("/"));
     let mut parts = Parts::new();
     let part = parts.next(folder);
@@ -513,7 +530,7 @@ fn swap(rope: &Rope, path: &Path, encoding: Encoding, ending: Ending) -> Result<
         .open(&part.path)?;
     step()?;
     let mut to = BufWriter::with_capacity(1 << 20, &file);
-    write(rope, encoding, ending, &mut to)?;
+    write(&mut to)?;
     to.flush()?;
     drop(to);
     step()?;

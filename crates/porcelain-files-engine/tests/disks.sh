@@ -232,6 +232,8 @@ for kind in "${kinds[@]}"; do
   else
     failed=1
     echo "$kind: FAILED"
+    # What failed comes first: all of it can be long.
+    grep -E '^test .* FAILED$|panicked at' -A3 "$root/$kind/log" | cut -c1-500 | head -40 || true
     grep -vE '^test .* (ok|ignored)$|^test result: ok|^running|^$' "$root/$kind/log" | cut -c1-500 | head -${LOG_LINES:-30}
   fi
 done

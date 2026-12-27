@@ -647,26 +647,40 @@ fn killed_at_any_moment() {
 /// stays, with that, and undo brings all the rest back next to it.
 #[test]
 fn something_new_while_originals_go() {
-    let (here, there) = (Temp::here(), Temp::other_disk());
     let count = 4000;
-    for n in 0..count {
-        here.file(&format!("Trip/{n}"), n.to_string());
-    }
+    let all = |folder: &Path| fs::read_dir(folder).map(|all| all.flatten().count());
+    // On a busy computer the folder can be gone before the program had a look. Then once more.
+    let in_time = (0..20).find_map(|_| {
+        let (here, there) = (Temp::here(), Temp::other_disk());
+        for n in 0..count {
+            here.file(&format!("Trip/{n}"), n.to_string());
+        }
+        let trip = here.path("Trip");
+        let writer = {
+            let trip = trip.clone();
+            thread::spawn(move || {
+                while all(&trip)? == count {}
+                fs::write(trip.join("new"), "new")
+            })
+        };
+        let report = move_to(&[&trip], &there.0);
+        match writer.join().unwrap() {
+            Ok(()) => Some((here, there, report)),
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+                // Nothing got lost on the way.
+                assert!(!trip.exists());
+                assert_eq!(all(&there.path("Trip")).unwrap(), count);
+                None
+            }
+        }
+    });
+    let (here, there, report) = in_time.expect("the program is never in time");
     let (trip, there_trip) = (here.path("Trip"), there.path("Trip"));
-    let all = |folder: &Path| fs::read_dir(folder).unwrap().count();
-    let writer = {
-        let trip = trip.clone();
-        thread::spawn(move || {
-            while all(&trip) == count {}
-            fs::write(trip.join("new"), "new").unwrap();
-        })
-    };
-    let report = move_to(&[&trip], &there.0);
-    writer.join().unwrap();
     assert!(matches!(&report.problems[..], [one] if matches!(one.fault, Fault::Changed)));
-    assert_eq!((all(&trip), all(&there_trip)), (1, count));
+    assert_eq!((all(&trip).unwrap(), all(&there_trip).unwrap()), (1, count));
     let undone = whole(undo(&report));
-    assert_eq!(all(&trip), 1);
+    assert_eq!(all(&trip).unwrap(), 1);
     assert!(!there_trip.exists());
     let back = here.path("Trip (2)");
     assert_eq!(undone.placed, std::slice::from_ref(&back));

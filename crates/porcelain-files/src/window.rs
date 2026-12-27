@@ -23,6 +23,7 @@ use porcelain_files_engine::{
 };
 use porcelain_files_helper::{self as helper, Refusal, Trouble as Refused, mode};
 use porcelain_theme::{file, space};
+use porcelain_ui::apps::{self, Picture};
 use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
 use serde::{Deserialize, Serialize};
@@ -30,8 +31,12 @@ use slint::{
     CloseRequestResponse, ComponentHandle, Model as _, ModelRc, SharedString, Timer, VecModel, Weak,
 };
 
+use crate::film::fetch::{self, Flathub, Shop};
+use crate::film::getter::{Asks, Getter};
+use crate::film::{self, is_film};
 use crate::looks::{Finder, Looks};
 use crate::model::Rows;
+use crate::openers::{self, Openers};
 use crate::pane::{self, Pane, Place};
 use crate::places::{self, Spot};
 use crate::properties::Of;
@@ -246,6 +251,8 @@ struct State {
     next: u64,
     asks: VecDeque<Ask>,
     asking: Option<(i32, Then)>,
+    /// The file that waits for an app to be picked, and those there are.
+    opening: Option<(PathBuf, Openers)>,
     /// These are chosen as soon as they are there.
     wanted: Option<(PathBuf, Vec<OsString>)>,
     menu: (i32, Vec<Option<Act>>),
@@ -256,6 +263,33 @@ struct State {
     closing: bool,
     /// Someone is asked for the password.
     asks_password: Option<Control>,
+}
+
+/// The window that asks for the decoder.
+#[derive(Clone)]
+struct Asking {
+    window: Weak<ui::FilesWindow>,
+    tell: Sender<Told>,
+}
+
+impl Asks for Asking {
+    fn show(&self, step: ui::GetterStep, text: String, part: f32) {
+        if let Some(window) = self.window.upgrade() {
+            window.set_getter_step(step);
+            window.set_getter_text(text.into());
+            window.set_getter_part(part);
+            window.invoke_show_getter();
+        }
+    }
+    fn hide(&self) {
+        if let Some(window) = self.window.upgrade() {
+            window.invoke_hide_getter();
+        }
+    }
+    fn tell(&self, run: u64, step: fetch::Step) {
+        let _ = self.tell.send(Told::Getter(run, step));
+        teller(self.window.clone())();
+    }
 }
 
 pub struct App {
@@ -270,6 +304,8 @@ pub struct App {
     /// One undoes after the other.
     undoing: Arc<Mutex<()>>,
     deleting: Deleting,
+    /// The decoder for videos.
+    getter: RefCell<Rc<Getter<Asking>>>,
     tell: Sender<Told>,
     told: Receiver<Told>,
     typing: Timer,
@@ -381,6 +417,7 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
             next: 0,
             asks: VecDeque::new(),
             asking: None,
+            opening: None,
             wanted: None,
             menu: (0, Vec::new()),
             menu_spot: None,
@@ -395,6 +432,13 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
         history: Arc::default(),
         undoing: Arc::default(),
         deleting: Deleting::default(),
+        getter: RefCell::new(Getter::new(
+            Arc::new(Flathub),
+            Asking {
+                window: window.as_weak(),
+                tell: tell.clone(),
+            },
+        )),
         tell,
         told,
         typing: Timer::default(),
@@ -438,6 +482,9 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
 fn connect_kit(window: &ui::FilesWindow) {
     use ui::{Art, Theme};
     porcelain_kit::connect!(window);
+    let art = window.global::<Art>();
+    art.on_app(|icon, size, scale| openers::picture(&icon, size, scale));
+    art.on_app_is_icon(|icon| matches!(apps::picture(Some(icon.as_str())), Picture::Glyph(_)));
 }
 
 /// Calls `news` in the window, from any thread.
@@ -596,6 +643,13 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         }
         app.sudo_changed();
     });
+    on!(on_getter_go, |app| {
+        let getter = app.getter.borrow().clone();
+        getter.go();
+    });
+    on!(on_getter_cancelled, |app| app.getter.borrow().cancel());
+    on!(on_opener_answered, |app, which, always| app
+        .opener_answered(which, always));
     on!(on_path_typed, |app, text| app.go_to(&text));
     on!(on_clicked, |app, c, i, more, range| {
         app.clicked(c as usize, i as usize, more, range)
@@ -1752,21 +1806,104 @@ impl App {
     }
 
     fn start_file(&self, path: PathBuf) {
-        let weak = self.window.clone();
-        let name = path.file_name().unwrap_or_default();
-        let name = name.to_string_lossy().into_owned();
-        let run = move || {
+        let (say, tell) = (self.tell.clone(), self.teller());
+        let shop = self.getter.borrow().shop.clone();
+        thread::spawn(move || {
             let mut open = Command::new("gio");
             open.arg("open").arg(&path).stdin(Stdio::null());
-            let opened = open.stdout(Stdio::null()).stderr(Stdio::null()).status();
-            if !opened.is_ok_and(|status| status.success()) {
+            let mut open = || {
+                let opened = open.stdout(Stdio::null()).stderr(Stdio::null()).status();
+                opened.is_ok_and(|status| status.success())
+            };
+            let found = openers::find(&path);
+            if film::opens(&found) && is_film(&path) && !shop.has_it() {
+                let _ = say.send(Told::Needs(path));
+                tell();
+                return;
+            }
+            // With several and none of them set, the system would take any.
+            if (found.apps.len() > 1 && !openers::is_set(&found.kind)) || !open() {
+                let _ = say.send(Told::Unopened(path, found));
+                tell();
+            }
+        });
+    }
+
+    /// A video, and no decoder yet: it opens as soon as that is here.
+    fn get_decoder(&self, path: PathBuf) {
+        let me = self.me.clone();
+        let getter = self.getter.borrow().clone();
+        getter.ask(move || {
+            if let Some(app) = me.upgrade() {
+                app.start_file(path);
+            }
+        });
+    }
+
+    /// Where the decoder comes from. In tests, from somewhere else.
+    pub fn decoder_from(&self, shop: Arc<dyn Shop>) {
+        let asking = self.getter.borrow().asks.clone();
+        *self.getter.borrow_mut() = Getter::new(shop, asking);
+    }
+
+    /// `others`: these are all apps there are, not those that say they open it.
+    fn ask_opener(&self, path: PathBuf, openers: Openers, others: bool) {
+        let window = self.window();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let apps: Vec<SharedString> = openers.apps.iter().map(|app| (&*app.name).into()).collect();
+        let icons: Vec<SharedString> = openers.apps.iter().map(|app| (&*app.icon).into()).collect();
+        let kind = path.extension().filter(|_| !openers.kind.is_empty());
+        let kind = kind.map(|ending| ending.to_string_lossy().to_uppercase());
+        window.set_opening(ui::Opening {
+            title: match apps.is_empty() {
+                true => format!("No app here opens “{name}”"),
+                false => format!("What should open “{name}”?"),
+            }
+            .into(),
+            others: !others && !apps.is_empty(),
+            icons: ModelRc::new(VecModel::from(icons)),
+            apps: ModelRc::new(VecModel::from(apps)),
+            always: match kind {
+                Some(kind) => format!("Always for {kind}"),
+                None => "Always for this kind".into(),
+            }
+            .into(),
+        });
+        self.state.borrow_mut().opening = Some((path, openers));
+        window.invoke_ask_opener();
+    }
+
+    fn opener_answered(&self, which: i32, always: bool) {
+        let Some((path, mut openers)) = self.state.borrow_mut().opening.take() else {
+            return;
+        };
+        if which == -1 {
+            openers.apps = openers::all();
+            // The question closes first.
+            let app = self.me.clone();
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                if let Some(app) = app.upgrade() {
+                    app.ask_opener(path, openers, true);
+                }
+            });
+            return;
+        }
+        let picked = usize::try_from(which).ok();
+        let Some(app) = picked.and_then(|which| openers.apps.get(which)).cloned() else {
+            return;
+        };
+        let weak = self.window.clone();
+        thread::spawn(move || {
+            if always && !openers.kind.is_empty() {
+                openers::always(&openers.kind, &app.id);
+            }
+            if !openers::start(&app.id, &[path]) {
                 let _ = weak.upgrade_in_event_loop(move |window| {
                     let toasts = window.global::<ui::Toasts>();
-                    toasts.invoke_say(format!("No app opens “{name}”").into(), "".into());
+                    toasts.invoke_say(format!("{} didn't start", app.name).into(), "".into());
                 });
             }
-        };
-        thread::spawn(run);
+        });
     }
 
     /// Goes to the file whose name starts like this.
@@ -2516,6 +2653,12 @@ impl App {
                 self.work(Deed::Delete, None, touches, move |control, talk| {
                     engine::finish(&left, control, talk)
                 });
+            }
+            Told::Unopened(path, openers) => self.ask_opener(path, openers, false),
+            Told::Needs(path) => self.get_decoder(path),
+            Told::Getter(run, step) => {
+                let getter = self.getter.borrow().clone();
+                getter.told(run, step);
             }
             Told::Clash(clash, again, reply) => {
                 if let Some(app) = self.me.upgrade() {

@@ -10,14 +10,15 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.18.0
+Version:        0.19.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
 # The code is GPL-3.0-or-later. Slint, which draws Settings, is used under GPL-3.0-only; the
-# other vendored crates and the Feather (MIT) and Lucide (ISC) icon paths bring the rest. The
+# other vendored crates, the Feather (MIT) and Lucide (ISC) icon paths, and the fonts and tables
+# for PDFs without their own (Foxit's and Adobe's, BSD-3-Clause) bring the rest. The
 # logo and the Settings icon are Porcelain OS artwork, all rights reserved (ASSETS-LICENSE.md).
-License:        GPL-3.0-or-later AND GPL-3.0-only AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT AND Unicode-3.0 AND Unlicense AND Zlib AND LicenseRef-Porcelain-All-Rights-Reserved
+License:        GPL-3.0-or-later AND GPL-3.0-only AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND ISC AND MIT AND Unicode-3.0 AND Unlicense AND Zlib AND LicenseRef-Porcelain-All-Rights-Reserved
 URL:            https://github.com/porcelain-os/shell
 # git archive of the source, and its crates from `cargo vendor`.
 Source0:        porcelain-shell-%{version}.tar.gz
@@ -63,6 +64,19 @@ Requires:       ntfsprogs
 Requires:       xfsprogs
 # UDisks2 calls its eject.
 Requires:       util-linux
+# What the Viewer reads pictures, PDFs and videos in, each in a locked room of its own.
+Requires:       bubblewrap
+# What reads the pictures. PDFs have our own reader.
+Requires:       glycin-libs >= 2.2
+Requires:       glycin-loaders
+# Downloads the decoder for videos from Flathub, when somebody wants one. We never hand it out.
+Requires:       flatpak
+# What that decoder is loaded with; nothing here is linked to them.
+Requires:       libdav1d.so.7()(64bit)
+Requires:       libbz2.so.1()(64bit)
+Requires:       liblzma.so.5()(64bit)
+Requires:       libstdc++.so.6()(64bit)
+Requires:       libz.so.1()(64bit)
 # The names of the keyboard layouts.
 Requires:       xkeyboard-config
 # The names of the graphics chips, for About.
@@ -98,7 +112,9 @@ cat %{SOURCE2} >> .cargo/config.toml
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
-cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password -p porcelain-pdf -p porcelain-video -p porcelain-video-nothing
+# What it is made of asks that its licenses come along.
+porcelain/licenses.sh vendor porcelain-shell porcelain-settings porcelain-files porcelain-files-helper porcelain-commands porcelain-password porcelain-pdf porcelain-video porcelain-video-nothing > LICENSES/crates.txt
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
@@ -111,6 +127,10 @@ install -Dpm0644 data/systemd/porcelain-files-helper.socket "data/systemd/porcel
 install -dm0755 %{buildroot}%{_unitdir}/sockets.target.wants
 ln -s ../porcelain-files-helper.socket %{buildroot}%{_unitdir}/sockets.target.wants/
 install -Dpm0644 data/polkit/org.porcelain.files.policy -t %{buildroot}%{_datadir}/polkit-1/actions
+# Reads PDFs for the Viewer, which starts it in a locked room.
+install -Dpm0755 target/release/porcelain-pdf-reader -t %{buildroot}%{_libexecdir}
+# The same for videos, with what stands in for the libraries that they don't need.
+install -Dpm0755 target/release/porcelain-video-decoder target/release/libporcelain_video_nothing.so -t %{buildroot}%{_libexecdir}
 # The Terminal commands are one program, which goes by the name it's started with.
 install -Dpm0755 target/release/porcelain-commands -t %{buildroot}%{_libexecdir}
 for command in about brew ereset lockdown open packets speed stimulant unupdate update; do
@@ -138,8 +158,8 @@ install -Dpm0644 data/portal/porcelain.portal -t %{buildroot}%{_datadir}/xdg-des
 install -Dpm0644 data/dbus/org.freedesktop.impl.portal.desktop.porcelain.service -t %{buildroot}%{_datadir}/dbus-1/services
 install -Dpm0644 data/systemd-user/porcelain-file-window.service -t %{buildroot}%{_userunitdir}
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
-install -Dpm0644 data/porcelain-{disks,files,text-editor}.desktop -t %{buildroot}%{_datadir}/applications
-install -Dpm0644 data/porcelain-{disks,files,text-editor}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
+install -Dpm0644 data/porcelain-{disks,files,text-editor,viewer}.desktop -t %{buildroot}%{_datadir}/applications
+install -Dpm0644 data/porcelain-{disks,files,text-editor,viewer}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 # Red Hat Display's weights, corrected so Medium text gets the Medium face.
@@ -155,7 +175,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 fc-cache -sf >/dev/null 2>&1 || :
 
 %files
-%license LICENSE ASSETS-LICENSE.md LICENSES/feather.txt LICENSES/lucide.txt
+%license LICENSE ASSETS-LICENSE.md LICENSES/feather.txt LICENSES/lucide.txt LICENSES/foxit-fonts.txt LICENSES/adobe-cmaps.txt LICENSES/crates.txt
 %doc README.md
 %{_bindir}/porcelain-shell
 %{_bindir}/porcelain-files
@@ -181,6 +201,9 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_datadir}/xdg-desktop-portal/portals/porcelain.portal
 %{_userunitdir}/graphical-session.target.wants/porcelain-password.service
 %{_libexecdir}/porcelain-files-helper
+%{_libexecdir}/porcelain-pdf-reader
+%{_libexecdir}/porcelain-video-decoder
+%{_libexecdir}/libporcelain_video_nothing.so
 %{_unitdir}/porcelain-files-helper.socket
 %{_unitdir}/porcelain-files-helper@.service
 %{_unitdir}/porcelainfiles.slice
@@ -200,15 +223,23 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_datadir}/applications/porcelain-disks.desktop
 %{_datadir}/applications/porcelain-files.desktop
 %{_datadir}/applications/porcelain-text-editor.desktop
+%{_datadir}/applications/porcelain-viewer.desktop
 %{_datadir}/applications/porcelain-settings.desktop
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-disks.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-files.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-settings.svg
 %{_datadir}/icons/hicolor/scalable/apps/porcelain-text-editor.svg
+%{_datadir}/icons/hicolor/scalable/apps/porcelain-viewer.svg
 %{_datadir}/fontconfig/conf.avail/62-porcelain-redhat-weights.conf
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Sun Dec 27 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.19.0-1
+- Viewer, our own: pictures, PDFs and videos. Each is read by a small program in a locked room.
+  The decoder for videos is downloaded from Flathub when somebody wants one
+- Files asks which app should open a file when none is set
+- The licenses of the crates that the programs are made of come along
+
 * Sat Dec 26 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.18.0-1
 - Files are opened and saved in our own window, for every program that asks the system
 - Settings shows the credits from the file that the system comes with

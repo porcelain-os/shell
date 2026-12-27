@@ -33,7 +33,7 @@ export component Slider inherits Rectangle {
     // Where the mouse holds it, so it doesn't jump when you take it by its side.
     private property <length> hold;
     private property <float> dragged;
-    private property <bool> held: touch.pressed;
+    out property <bool> held: touch.pressed;
     private property <duration> glide: Tokens.control-slide;
     private property <float> shown: root.held ? root.dragged : root.value;
     animate shown {

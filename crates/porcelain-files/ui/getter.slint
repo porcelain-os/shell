@@ -1,0 +1,42 @@
+// Asks for the external video decoder, and shows how it comes.
+import { Dialog, Progress } from "@porcelain";
+
+export enum GetterStep { asking, coming, failed }
+
+export component Getter inherits Rectangle {
+    in property <GetterStep> step;
+    // Like "15 MB", "9 of 15 MB", or why it didn't come.
+    in property <string> text;
+    in property <float> part;
+    callback go;
+    callback cancelled;
+    out property <bool> up: dialog.open;
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    visible: dialog.open;
+    public function show() {
+        dialog.open = true;
+    }
+    public function hide() {
+        dialog.open = false;
+    }
+    dialog := Dialog {
+        title: root.step == GetterStep.asking ? "External video decoder needed" : root.step == GetterStep.coming ? "Downloading the video decoder" : "Couldn't download the video decoder";
+        text: root.text;
+        buttons: root.step == GetterStep.asking ? [{ text: "Cancel" }, { text: "Download", main: true }] : root.step == GetterStep.coming ? [{ text: "Cancel" }] : [{ text: "Cancel" }, { text: "Try again", main: true }];
+        answered(button) => {
+            if button == 1 {
+                // It stays, and shows how it goes.
+                root.go();
+                self.open = true;
+            } else {
+                root.cancelled();
+            }
+        }
+        if root.step == GetterStep.coming: Progress {
+            value: root.part;
+        }
+    }
+}

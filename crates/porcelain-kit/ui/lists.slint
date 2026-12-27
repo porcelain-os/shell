@@ -11,6 +11,8 @@ import { Menus } from "menus.slint";
 // what a setting does is said by its name.
 export component ListRow inherits Press {
     in property <string> icon;
+    // Or an app, for its picture.
+    in property <string> app;
     in property <string> text;
     in property <string> under;
     in property <bool> strong;
@@ -44,6 +46,11 @@ export component ListRow inherits Press {
             size: root.icon-size;
             lit: root.lit && root.presses;
             pressed: root.pressed;
+        }
+        if root.app != "": AppIcon {
+            app: root.app;
+            size: root.icon-size;
+            width: root.icon-size;
         }
         VerticalLayout {
             horizontal-stretch: 1;
@@ -607,7 +614,7 @@ export component Sortable inherits Rectangle {
     }
 }
 
-component ScrollBar inherits Rectangle {
+export component ScrollBar inherits Rectangle {
     // Along the bottom, for what scrolls sideways.
     in property <bool> flat;
     in property <length> all;

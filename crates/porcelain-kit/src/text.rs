@@ -15,10 +15,15 @@ pub fn initials(name: &str) -> SharedString {
         .into()
 }
 
-/// Seconds as minutes and seconds, like "3:34".
+/// Seconds as minutes and seconds, like "3:34", and with hours like "1:03:34".
 pub fn clock(seconds: f32) -> SharedString {
     let seconds = seconds.max(0.) as u32;
-    format!("{}:{:02}", seconds / 60, seconds % 60).into()
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match hours {
+        0 => format!("{minutes}:{seconds:02}"),
+        _ => format!("{hours}:{minutes:02}:{seconds:02}"),
+    }
+    .into()
 }
 
 /// How many days a month has. Months run from 1 to 12.

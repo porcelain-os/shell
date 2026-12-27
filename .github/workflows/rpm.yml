@@ -28,7 +28,10 @@ jobs:
     container:
       image: quay.io/fedora/fedora:45
       # The memory is the other disk in the tests of Files. Without this it has 64 MB.
-      options: --shm-size=1g
+      # The rest is for bubblewrap, which makes the rooms that the Viewer reads files in.
+      options: >-
+        --shm-size=1g --cap-add SYS_ADMIN --security-opt seccomp=unconfined
+        --security-opt apparmor=unconfined
     steps:
       - name: Install tools
         run: dnf5 -y install --setopt=install_weak_deps=False $BOOTSTRAP_DEPS rustfmt
@@ -38,7 +41,10 @@ jobs:
           show-progress: false
 
       - name: Install build dependencies
-        run: dnf5 -y builddep --setopt=install_weak_deps=False porcelain/porcelain-shell.spec
+        run: |
+          dnf5 -y builddep --setopt=install_weak_deps=False porcelain/porcelain-shell.spec
+          # The tests read PDFs in the real room.
+          dnf5 -y install --setopt=install_weak_deps=False bubblewrap
 
       - name: Spec and Cargo versions match
         run: |
@@ -100,6 +106,23 @@ jobs:
         run: |
           dnf5 -y install --setopt=install_weak_deps=False jq
           porcelain/test-text.sh target/debug/porcelain-files
+
+      - name: Look at pictures in niri
+        run: |
+          dnf5 -y install --setopt=install_weak_deps=False bubblewrap glycin-libs glycin-loaders wl-clipboard \
+            python3 procps-ng
+          cargo build --locked -p porcelain-pdf
+          porcelain/test-viewer.sh target/debug/porcelain-files
+
+      # With the decoder that people download, from where they do. It is only used here, never kept.
+      - name: Play videos
+        run: |
+          dnf5 -y install --setopt=install_weak_deps=False flatpak libdav1d
+          porcelain/get-video-decoder.sh "$RUNNER_TEMP/decoder"
+          cargo build --locked -p porcelain-video -p porcelain-video-nothing
+          PORCELAIN_VIDEO_DECODER="$RUNNER_TEMP/decoder" cargo test --locked -p porcelain-video
+          PORCELAIN_VIDEO_DECODER="$RUNNER_TEMP/decoder" cargo test --locked -p porcelain-files --test film
+          VIDEO_DECODER="$RUNNER_TEMP/decoder" porcelain/test-viewer.sh target/debug/porcelain-files
 
       - name: Turn the screen off and sleep in niri
         run: |
@@ -380,9 +403,10 @@ jobs:
           sudo podman build -t porcelain -f - rpm <<'EOF'
           FROM ghcr.io/porcelain-os/porcelain-os:latest
           COPY . /rpm/
-          # Its number is lower than that of the one in there, and nobody has signed it yet.
-          RUN dnf5 -y install --setopt=install_weak_deps=False sway wtype wlrctl grim dbus-daemon python3-gobject-base && \
-            rpm -U --nosignature --force --oldpackage $(find /rpm -name "*.rpm") && useradd -M -d /tmp -u 1000 anna
+          # Its number is lower than that of the one in there, and it may need more than that one did.
+          RUN dnf5 -y install --setopt=install_weak_deps=False --disablerepo=fedora-cisco-openh264 \
+              sway wtype wlrctl grim dbus-daemon python3-gobject-base $(find /rpm -name "*.rpm") && \
+            useradd -M -d /tmp -u 1000 anna && porcelain-files --version
           EOF
 
       - name: Open and save files

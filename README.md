@@ -329,6 +329,51 @@ sockets in `$XDG_RUNTIME_DIR/porcelain/text-editor`, so a file that is open alre
 - It never writes as root. A file that only the system can change is read only, with "Save a copy".
 - Tabs are off; `text_editor.tabs` in the settings turns them on.
 
+## Viewer
+
+`porcelain-files --view files...`, a part of the program of Files, too. Its app id is
+`porcelain-viewer`. With one file, the arrows go through the pictures beside it.
+
+- Pictures are read by [glycin](https://gitlab.gnome.org/GNOME/glycin): a small program for each kind,
+  in a bubblewrap without the network and without the person's files. Glycin's way without one is never
+  used. What comes back is checked before anything is drawn, and nothing takes more than 500 MB.
+- The library is only opened with the first picture. Files itself starts without it.
+- The next and the previous picture are read ahead, as large as the window needs them.
+- Turning a JPEG changes only the note which side is up, so nothing is lost. Other kinds are turned
+  while they are open.
+- The glass under the buttons is worked out from the picture for every step, since the window can't
+  see through itself.
+
+PDFs open in a window of their own.
+
+- `porcelain-pdf-reader` reads them, with [hayro](https://github.com/LaurenzV/hayro). It runs in a
+  bubblewrap without the network and with no file but the PDF, and gives up all but a few system calls
+  before it looks at it. It only draws parts of pages and lists their letters; a page's scripts and
+  forms don't run. What it says is checked, too.
+- A page that takes longer than 5 s or too much memory stays empty, and the others go on.
+- Only what is seen is drawn, and the page before and after. Of a page that is very large on the
+  screen, the part in the window is.
+- Finding ignores accents and joined letters, and finds words that go on in the next line.
+- It opens a PDF where it was left (`~/.local/state/porcelain/viewer.json`), and shows it again
+  when another program saves it.
+
+Videos do, too.
+
+- There is no decoder in here, and there never may be one: some of what videos use is patented. The
+  first video asks for it, and `flatpak` downloads FFmpeg from Flathub (`codecs-extra`), only for
+  this person, to `~/.local/share/porcelain/video-decoder`. It stays as it is; nothing updates it.
+- `porcelain-files --get-video-decoder` does the same for another program, without a window. It writes `size`
+  in bytes, `at` from 0 to 1, and `done` or `failed` with the reason, each in a line; SIGTERM stops it.
+- `/usr/share/porcelain/video-decoder`, which the image brings, says which version was tried. When
+  Flathub no longer has that one, it is the newest of the same series.
+- `porcelain-video-decoder` uses it, in a bubblewrap without the network and with no file but the
+  video, and gives up all but a few system calls before it looks at it. What it says is checked, too.
+- That FFmpeg was built with 29 libraries that no video needs. `libporcelain_video_nothing.so` stands
+  in for all of them; `porcelain/video-names.sh` lists them.
+- The graphics chip turns the pictures into colors, HDR included, and the sound is the clock. While
+  a video is paused, nothing runs.
+- `porcelain-video-decoder --try folder videos...` plays videos as fast as it can, to try a decoder.
+
 ## The settings daemon
 
 Besides passing settings on, it does what needs someone there all the time. It sleeps until
@@ -455,6 +500,11 @@ Night light, Mouse, Touchpad, Keyboard, Power and Files pages with the keyboard,
 settings file says after each.
 `porcelain/test-text.sh target/release/porcelain-files` writes in the Text Editor, saves, opens its
 menu, and ends it in the middle of a sentence to see that the text comes back.
+`porcelain/test-viewer.sh target/release/porcelain-files` opens pictures and PDFs in the Viewer with
+the real loaders, looks at the colors on the screen, and checks that what reads them has no network.
+For PDFs, `porcelain-pdf-reader` has to be next to it. With `VIDEO_DECODER=folder` it plays videos, too;
+`porcelain/get-video-decoder.sh folder` downloads one from Flathub. The tests of the video crates want it in
+`PORCELAIN_VIDEO_DECODER`, and skip what needs it without.
 `porcelain/test-daemon.sh target/release/porcelain-settings-daemon` lets the screen turn off and the
 computer "sleep", with stand-ins for logind and UPower (see the script for what it needs). CI runs
 all of them.

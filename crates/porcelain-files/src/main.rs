@@ -4,6 +4,9 @@
 //! porcelain-files --properties device: the same for a disk.
 //! porcelain-files --text [files...]: the "Text Editor", with these.
 //! porcelain-files --text --left: the same, only for what was left behind unsaved.
+//! porcelain-files --view files...: the "Viewer", with these, or with one and those beside it.
+//! porcelain-files --get-video-decoder: downloads it for another program, and says how it goes.
+//! porcelain-files --copied file: hands this picture to whoever pastes it.
 //! porcelain-files --disks [device [--format]]: the "Disks" window, with this one shown.
 //! porcelain-files --portal: waits on the bus for programs that open or save files, and ends when
 //! none does.
@@ -46,6 +49,20 @@ fn main() -> anyhow::Result<()> {
                 files: files.into_iter().map(PathBuf::from).collect(),
                 left,
             })
+        }
+        Some(arg) if arg == "--view" => {
+            let files = std::env::args_os().skip(2).map(PathBuf::from);
+            porcelain_files::viewer::run(files.collect())
+        }
+        Some(arg) if arg == "--get-video-decoder" => {
+            if !porcelain_files::film::get::run() {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Some(arg) if arg == "--copied" => {
+            let file = std::env::args_os().nth(2).unwrap_or_default();
+            porcelain_files::viewer::hand_over(PathBuf::from(file))
         }
         Some(arg) if arg == "--properties" => {
             let of = match std::env::args().nth(2) {

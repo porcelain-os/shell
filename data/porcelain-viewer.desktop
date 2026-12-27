@@ -1,0 +1,13 @@
+[Desktop Entry]
+# Porcelain OS: the Viewer, a part of Files. The kinds are those that glycin reads, PDF, and videos.
+Type=Application
+Exec=porcelain-files --view %F
+Icon=porcelain-viewer
+Terminal=false
+Categories=Graphics;Viewer;Office;AudioVideo;Video;Player;
+MimeType=application/pdf;image/jpeg;image/png;image/apng;image/gif;image/webp;image/avif;image/jxl;image/svg+xml;image/svg+xml-compressed;image/tiff;image/bmp;image/x-win-bitmap;image/vnd.microsoft.icon;image/x-tga;image/vnd.ms-dds;image/x-dds;image/vnd.radiance;image/x-exr;image/aces;image/qoi;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-portable-anymap;image/x-xpixmap;image/x-xbitmap;image/jp2;image/x-jp2-codestream;video/mp4;video/x-m4v;video/quicktime;video/x-matroska;video/webm;video/vnd.avi;video/x-msvideo;video/x-ms-wmv;application/vnd.ms-asf;video/x-ms-asf;video/x-flv;video/mpeg;video/mp2t;video/3gpp;video/3gpp2;video/ogg;video/x-theora+ogg;video/x-ogm+ogg;application/mxf;
+StartupWMClass=porcelain-viewer
+Keywords=pictures;photos;images;gallery;jpg;png;gif;pdf;documents;videos;movies;films;player;mp4;mkv;
+
+Name=Viewer
+Comment=Pictures, videos and PDFs

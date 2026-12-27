@@ -92,6 +92,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             "foot" => "Terminal",
             "porcelain-settings" => "Settings",
             "porcelain-text-editor" => "Text Editor",
+            "porcelain-viewer" => "Viewer",
             _ => "Unknown app",
         }
         .into(),
@@ -104,6 +105,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             tile("foot", Icon::Terminal, true),
             tile("porcelain-settings", Icon::Settings, false),
             tile("porcelain-text-editor", Icon::Edit3, false),
+            tile("porcelain-viewer", Icon::Eye, false),
         ]
         .into_iter()
         .chain(options.icons.iter().map(|file| Tile {

@@ -1,0 +1,571 @@
+// The Viewer for documents: the pages under each other, the buttons on glass over them, all pages
+// at the side if they are wanted, and a field to find words.
+import {
+    PorcelainWindow, Theme, Tokens, Colors, Middle, UprightLine, Words, Small, Ring, Icon, OverGlass, Field, IconButton, Menus, MenuItem, Answer,
+    State, Loader, Toasts, Touch, ScrollBar, LongList,
+} from "@porcelain";
+import { Pill, PillButton } from "pill.slint";
+
+// Colored words: a piece of the page's picture, over the same place on it.
+export struct PaperMark {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    picture: image,
+}
+
+export struct PaperPage {
+    // Each keeps its slot for as long as it is seen.
+    shown: bool,
+    number: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    has-picture: bool,
+    picture: image,
+    // Of a page that is very large now, only what is seen is sharp.
+    has-part: bool,
+    part: image,
+    part-x: length,
+    part-y: length,
+    part-width: length,
+    part-height: length,
+    failed: bool,
+    // It was here before, so it moves to its next place.
+    grows: bool,
+    marks: [PaperMark],
+}
+
+export struct PaperSmall {
+    width: length,
+    height: length,
+    has-picture: bool,
+    picture: image,
+}
+
+component Paper inherits Rectangle {
+    in property <PaperPage> page;
+    in property <bool> grows;
+    private property <duration> takes: root.grows && root.page.grows ? Theme.move : 0ms;
+    // While it grows, what is on it grows with it.
+    private property <float> by: root.width / max(root.page.width, 1px);
+    x: root.page.x;
+    y: root.page.y;
+    width: root.page.width;
+    height: root.page.height;
+    animate x, y, width, height {
+        duration: root.takes;
+        easing: Tokens.motion-glide;
+    }
+    border-radius: Tokens.radius-row / 2;
+    background: white; // not a design value
+    accessible-role: AccessibleRole.image;
+    accessible-label: "Page " + root.page.number;
+    if root.page.has-picture: Image {
+        width: 100%;
+        height: 100%;
+        source: root.page.picture;
+        image-fit: fill;
+    }
+    if root.page.has-part: Image {
+        x: root.page.part-x * root.by;
+        y: root.page.part-y * root.by;
+        width: root.page.part-width * root.by;
+        height: root.page.part-height * root.by;
+        source: root.page.part;
+        image-fit: fill;
+    }
+    for mark in root.page.marks: Image {
+        x: mark.x * root.by;
+        y: mark.y * root.by;
+        width: mark.width * root.by;
+        height: mark.height * root.by;
+        source: mark.picture;
+        image-fit: fill;
+    }
+    if root.page.failed: VerticalLayout {
+        width: 100%;
+        height: 100%;
+        alignment: center;
+        spacing: Tokens.space-medium;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                name: "file";
+                size: Tokens.dock-tile-icon;
+                ink: Tokens.light-secondary-text;
+            }
+        }
+        // A page is white in dark mode, too.
+        Words {
+            text: "This page can't be shown";
+            color: Tokens.light-secondary-text;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component PaperWindow inherits PorcelainWindow {
+    in property <string> name: "Viewer";
+    in property <[PaperPage]> pages;
+    // All of them, for the list at the side.
+    in property <[PaperSmall]> small-pages;
+    in property <int> count;
+    // Counted from 0.
+    in property <int> at;
+    in property <bool> has-pages;
+    in property <string> zoom;
+    // Where the pages are going to in the window: from here to nothing.
+    in-out property <length> shift;
+    in property <bool> glides;
+    in property <bool> grows;
+    in property <bool> can-move;
+    in property <bool> over-words;
+    in property <length> all;
+    in-out property <length> bar-at;
+    in property <image> look;
+    in property <image> find-look;
+    in property <bool> list-open;
+    in property <bool> whole;
+    in property <bool> opening;
+    in property <string> state-icon;
+    in property <string> state-title;
+    in property <bool> locked;
+    in property <bool> wrong;
+
+    in property <bool> find-open;
+    in-out property <string> find-text;
+    in property <string> find-note;
+    in property <bool> found;
+
+    private property <length> side: root.list-open && root.has-pages && !root.whole ? 172px : 0px; // not a design value
+    out property <length> room-x: root.side;
+    out property <length> room-width: root.width - root.side;
+    out property <length> pill-x: pill.x;
+    out property <length> pill-y: pill.y;
+    out property <length> pill-width: pill.width;
+    out property <length> pill-height: pill.height;
+    out property <bool> pill-shown: root.has-pages && (root.wanted || pill.hovered || root.by-keys || Menus.open);
+    out property <length> find-x: find.x;
+    out property <length> find-y: find.y;
+    out property <length> find-width: find.width;
+    out property <length> find-height: find.height;
+    out property <length> list-at: list.at;
+    out property <length> list-each: list.each-height;
+
+    callback resized;
+    callback key(text: string, control: bool, shift: bool, alt: bool) -> bool;
+    callback act(what: string);
+    callback pointed(x: length, y: length);
+    callback pressed(x: length, y: length, shift: bool);
+    callback moved(x: length, y: length);
+    callback released;
+    callback scrolled(x: length, y: length, sideways: length, down: length, control: bool);
+    callback bar-moved(at: length);
+    callback list-moved;
+    callback turned-to(page: int);
+    callback menu-asked(x: length, y: length);
+    callback menu-picked(ticket: int, index: int, inside: int);
+    callback unlocked(password: string);
+    callback searched(text: string);
+    callback stepped(way: int);
+    callback find-closed;
+    // Called from other threads.
+    callback news;
+    callback settings-changed;
+
+    public function take-focus() {
+        keys.focus();
+    }
+    public function find-focus() {
+        words.take-focus();
+        words.choose-all();
+    }
+    public function password-focus() {
+        password.take-focus();
+        password.choose-all();
+    }
+    public function show-menu(items: [MenuItem], x: length, y: length) -> int {
+        return Menus.show(items, x, y, y, false);
+    }
+    public function show-small(page: int) {
+        list.reveal(page);
+    }
+
+    title: root.name;
+    preferred-width: 760px; // not a design value
+    preferred-height: 636px; // not a design value
+    min-width: Tokens.dialog-width + Tokens.space-huge;
+    min-height: Tokens.dialog-width / 2;
+    forward-focus: keys;
+
+    private property <Answer> said: Menus.answer;
+    changed said => {
+        root.menu-picked(root.said.ticket, root.said.index, root.said.inside);
+    }
+    // Messages come up over the buttons, not on them.
+    private property <length> above: root.height - pill.y - Tokens.notice-toast-bottom + Tokens.space-medium;
+    changed above => {
+        Toasts.lift = root.above;
+    }
+    init => {
+        Toasts.lift = root.above;
+    }
+    private property <bool> wanted: true;
+    private property <bool> by-keys: Theme.keyboard && !keys.has-focus && !root.find-open;
+    private property <length> mouse-x;
+    private property <length> mouse-y;
+    changed room-width => {
+        root.resized();
+    }
+    changed height => {
+        root.resized();
+    }
+    changed pill-width => {
+        root.resized();
+    }
+    changed list-at => {
+        root.list-moved();
+    }
+    changed bar-at => {
+        root.bar-moved(root.bar-at);
+    }
+    animate shift {
+        duration: root.glides ? Theme.move : 0ms;
+        easing: Tokens.motion-glide;
+    }
+
+    rest := Timer {
+        interval: 2s; // not a design value
+        running: root.wanted;
+        triggered => {
+            root.wanted = false;
+        }
+    }
+
+    // The glass: niri blurs what's behind it. In full screen a page looks best on black.
+    Rectangle {
+        background: root.whole ? black : Theme.glass; // not a design value
+    }
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            return root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject;
+        }
+        room := Rectangle {
+            x: root.side;
+            width: root.room-width;
+            height: 100%;
+            clip: true;
+            area := Touch {
+                width: 100%;
+                height: 100%;
+                mouse-cursor: root.whole && !root.pill-shown ? MouseCursor.none : root.over-words ? MouseCursor.text : !root.can-move ? MouseCursor.default : self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                pointer-event(event) => {
+                    self.noticed(event);
+                    if self.mouse-x != root.mouse-x || self.mouse-y != root.mouse-y {
+                        root.mouse-x = self.mouse-x;
+                        root.mouse-y = self.mouse-y;
+                        root.wanted = true;
+                        rest.restart();
+                        root.pointed(self.mouse-x, self.mouse-y);
+                    }
+                    if event.kind == PointerEventKind.down {
+                        keys.focus();
+                        if event.button == PointerEventButton.right {
+                            root.menu-asked(self.mouse-x, self.mouse-y);
+                        } else if event.button == PointerEventButton.left {
+                            root.pressed(self.mouse-x, self.mouse-y, event.modifiers.shift);
+                        }
+                    } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                        root.released();
+                    }
+                }
+                moved => {
+                    root.moved(self.mouse-x, self.mouse-y);
+                }
+                scroll-event(event) => {
+                    root.scrolled(self.mouse-x, self.mouse-y, event.delta-x, event.delta-y, event.modifiers.control);
+                    return accept;
+                }
+            }
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                y: root.shift;
+                for page in root.pages: Rectangle {
+                    if page.shown: Paper {
+                        page: page;
+                        grows: root.grows;
+                    }
+                }
+            }
+            ScrollBar {
+                x: root.room-width - self.width;
+                width: Tokens.scroll-width + 2 * Tokens.scroll-inset;
+                height: 100%;
+                all: root.all;
+                seen: root.height;
+                at <=> root.bar-at;
+            }
+            if root.opening: Middle {
+                width: 100%;
+                height: 100%;
+                HorizontalLayout {
+                    alignment: center;
+                    Loader { }
+                }
+            }
+            if root.state-title != "" && !root.locked: State {
+                width: 100%;
+                height: 100%;
+                icon: root.state-icon;
+                title: root.state-title;
+            }
+            VerticalLayout {
+                visible: root.locked;
+                width: 100%;
+                height: 100%;
+                alignment: center;
+                State {
+                    icon: "lock";
+                    title: "Locked with a password";
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    password := Field {
+                        width: 260px; // not a design value
+                        hint: "Password";
+                        secret: true;
+                        enabled: root.locked;
+                        wrong: root.wrong;
+                        accepted(text) => {
+                            root.unlocked(text);
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            visible: root.side > 0px;
+            x: 0px;
+            width: root.side;
+            height: 100%;
+            list := LongList {
+                width: 100%;
+                height: 100%;
+                total: root.side > 0px ? root.count : 0;
+                each-height: 182px; // not a design value
+                pad: Tokens.space-medium;
+                for slot in self.slots: small := Rectangle {
+                    private property <int> index: list.index(slot);
+                    private property <PaperSmall> page: root.small-pages[self.index];
+                    x: 0px;
+                    y: list.place-y(self.index);
+                    width: 100%;
+                    height: list.each-height;
+                    accessible-role: AccessibleRole.button;
+                    accessible-label: "Page " + (self.index + 1);
+                    accessible-action-default => {
+                        root.turned-to(self.index);
+                    }
+                    Rectangle {
+                        x: round((parent.width - self.width) / 2 / 1px) * 1px;
+                        y: 0px;
+                        width: small.page.width;
+                        height: small.page.height;
+                        border-radius: Tokens.space-tight;
+                        background: white; // not a design value
+                        if small.page.has-picture: Image {
+                            width: 100%;
+                            height: 100%;
+                            source: small.page.picture;
+                            image-fit: fill;
+                        }
+                        Ring {
+                            width: 100%;
+                            height: 100%;
+                            radius: Tokens.space-tight;
+                            ink: Colors.accent;
+                            shown: small.index == root.at;
+                        }
+                    }
+                    Small {
+                        y: small.page.height + Tokens.space-tight;
+                        width: 100%;
+                        text: small.index + 1;
+                        horizontal-alignment: center;
+                    }
+                    Touch {
+                        width: 100%;
+                        height: 100%;
+                        clicked => {
+                            root.turned-to(small.index);
+                        }
+                    }
+                }
+            }
+            UprightLine {
+                x: parent.width - self.width;
+                height: 100%;
+            }
+        }
+        find := Rectangle {
+            visible: root.find-open;
+            opacity: root.find-open ? 1 : 0;
+            animate opacity {
+                duration: Theme.open;
+            }
+            x: root.width - self.width - Tokens.space-large;
+            y: Tokens.space-large;
+            width: 330px; // not a design value
+            height: Tokens.file-toolbar-height;
+            OverGlass {
+                width: 100%;
+                height: 100%;
+                radius: Tokens.radius-control;
+                own-look: true;
+                look: root.find-look;
+            }
+            TouchArea {
+                width: 100%;
+                height: 100%;
+            }
+            HorizontalLayout {
+                padding-left: Tokens.space-small;
+                padding-right: Tokens.space-small;
+                spacing: Tokens.space-tight;
+                Middle {
+                    horizontal-stretch: 1;
+                    words := Field {
+                        hint: "Find";
+                        icon: "search";
+                        enabled: root.find-open;
+                        text <=> root.find-text;
+                        note: root.find-note;
+                        edited(text) => {
+                            root.searched(text);
+                        }
+                        accepted => {
+                            root.stepped(1);
+                        }
+                        key(event) => {
+                            if event.text == Key.Escape {
+                                root.find-closed();
+                                return accept;
+                            }
+                            if event.text == Key.Return && event.modifiers.shift {
+                                root.stepped(-1);
+                                return accept;
+                            }
+                            if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                                root.stepped(event.text == Key.UpArrow ? -1 : 1);
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                }
+                PillButton {
+                    icon: "chevron-up";
+                    name: "Previous";
+                    enabled: root.found;
+                    clicked => {
+                        root.stepped(-1);
+                    }
+                }
+                PillButton {
+                    icon: "chevron-down";
+                    name: "Next";
+                    enabled: root.found;
+                    clicked => {
+                        root.stepped(1);
+                    }
+                }
+                PillButton {
+                    icon: "x";
+                    name: "Close";
+                    clicked => {
+                        root.find-closed();
+                    }
+                }
+            }
+        }
+        pill := Pill {
+            x: root.side + round((root.room-width - self.width) / 2 / 1px) * 1px;
+            y: root.height - self.height - (root.whole ? Tokens.space-huge : Tokens.space-large);
+            visible: root.has-pages;
+            opacity: root.pill-shown ? 1 : 0;
+            animate opacity {
+                duration: root.pill-shown ? Theme.open : Tokens.motion-hover-out;
+            }
+            look: root.look;
+            if !root.whole && root.count > 1: PillButton {
+                icon: "sidebar";
+                name: root.list-open ? "Hide pages" : "Pages";
+                clicked => {
+                    root.act("list");
+                }
+            }
+            if !root.whole && root.count > 1: UprightLine { }
+            if root.count > 1: PillButton {
+                icon: "chevron-left";
+                name: "Previous";
+                enabled: root.at > 0;
+                clicked => {
+                    root.act("previous");
+                }
+            }
+            if root.count > 1: Words {
+                width: max(48px, self.preferred-width); // not a design value
+                text: (root.at + 1) + " of " + root.count;
+                horizontal-alignment: center;
+            }
+            if root.count > 1: PillButton {
+                icon: "chevron-right";
+                name: "Next";
+                enabled: root.at + 1 < root.count;
+                clicked => {
+                    root.act("next");
+                }
+            }
+            if root.count > 1: UprightLine { }
+            PillButton {
+                icon: "zoom-out";
+                name: "Smaller";
+                clicked => {
+                    root.act("smaller");
+                }
+            }
+            Words {
+                width: 42px; // not a design value
+                text: root.zoom;
+                horizontal-alignment: center;
+            }
+            PillButton {
+                icon: "zoom-in";
+                name: "Larger";
+                clicked => {
+                    root.act("larger");
+                }
+            }
+            UprightLine { }
+            PillButton {
+                icon: "search";
+                name: "Find";
+                clicked => {
+                    root.act("find");
+                }
+            }
+            PillButton {
+                icon: root.whole ? "x" : "maximize-2";
+                name: root.whole ? "Leave full screen" : "Full screen";
+                clicked => {
+                    root.act("full-screen");
+                }
+            }
+        }
+    }
+}

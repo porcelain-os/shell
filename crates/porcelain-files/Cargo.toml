@@ -14,16 +14,20 @@ porcelain-disks.workspace = true
 porcelain-files-engine.workspace = true
 porcelain-files-helper.workspace = true
 porcelain-kit.workspace = true
+porcelain-pdf.workspace = true
 porcelain-text.workspace = true
 porcelain-theme.workspace = true
 porcelain-ui.workspace = true
+porcelain-video.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 dbus.workspace = true
 env_logger.workspace = true
+glow.workspace = true
 image.workspace = true
 kamadak-exif.workspace = true
 libc.workspace = true
+libpulse-binding.workspace = true
 log.workspace = true
 memchr.workspace = true
 parley.workspace = true
@@ -34,6 +38,7 @@ serde_json.workspace = true
 slint = { workspace = true, features = ["raw-window-handle-06"] }
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable"] }
+wayland-protocols-wlr.workspace = true
 
 [dev-dependencies]
 slint = { workspace = true, features = ["renderer-software"] }
