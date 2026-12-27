@@ -110,7 +110,7 @@ jobs:
       - name: Look at pictures in niri
         run: |
           dnf5 -y install --setopt=install_weak_deps=False bubblewrap glycin-libs glycin-loaders wl-clipboard \
-            python3
+            python3 procps-ng
           cargo build --locked -p porcelain-pdf
           porcelain/test-viewer.sh target/debug/porcelain-files
 
