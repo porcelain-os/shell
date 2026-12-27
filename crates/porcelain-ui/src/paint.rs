@@ -174,6 +174,7 @@ pub enum Icon {
     /// Text Editor's icon in the dock.
     Edit3,
     Eye,
+    Globe,
     Search,
     /// An app without an icon.
     Square,
@@ -832,6 +833,14 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.move_to(15., 12.);
             p.arc_to(3., false, true, 9., 12.);
             p.arc_to(3., false, true, 15., 12.);
+        }
+        Icon::Globe => {
+            p.circle(12., 12., 10.);
+            p.line(2., 12., 22., 12.);
+            p.move_to(12., 2.);
+            for (x, y) in [(16., 12.), (12., 22.), (8., 12.), (12., 2.)] {
+                p.arc_to(15.3, false, true, x, y);
+            }
         }
         Icon::Search => {
             p.move_to(19., 11.);
