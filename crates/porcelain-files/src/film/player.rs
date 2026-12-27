@@ -22,6 +22,8 @@ const EARLY: f64 = 0.002; // not a design value
 const APART: f64 = 0.08; // not a design value
 /// Otherwise it only goes a part of the way, so that pictures don't jump.
 const NEARER: f64 = 0.15; // not a design value
+/// The decoder sends about a second of sound ahead. One that sends this many isn't ours anymore.
+const TOO_MUCH: usize = RATE as usize * 2 * 30; // not a design value
 
 /// A picture in the memory that the decoder shares. It is given back when this goes.
 pub struct Frame {
@@ -214,8 +216,9 @@ impl Player {
         match Self::open(start, path, news) {
             Ok(player) => {
                 let (deck, sound) = (player.deck.clone(), player.sound.clone());
+                let slots = player.facts.slots();
                 opened(Ok(player));
-                listen(&deck, sound.as_ref());
+                listen(&deck, sound.as_ref(), slots);
             }
             Err(fault) => opened(Err(fault)),
         }
@@ -366,8 +369,8 @@ impl Player {
     }
 }
 
-/// Puts what the decoder says where it belongs.
-fn listen(deck: &Arc<Deck>, sound: Option<&Sound>) {
+/// Puts what the decoder says where it belongs. There is room for so many pictures.
+fn listen(deck: &Arc<Deck>, sound: Option<&Sound>, slots: usize) {
     let fault = loop {
         let told = Tell::hear(&mut &deck.room.line);
         let mut reel = deck.reel();
@@ -375,6 +378,17 @@ fn listen(deck: &Arc<Deck>, sound: Option<&Sound>) {
             return;
         }
         match told {
+            // A harmful video could have taken it over. It ends with this, and the Viewer doesn't.
+            Ok(Tell::Picture { slot, .. })
+                if slot as usize >= slots || reel.frames.len() >= slots =>
+            {
+                log::warn!("the decoder sent a picture that can't be there");
+                break Fault::Gone;
+            }
+            Ok(Tell::Sound { .. }) if reel.ring.samples.len() > TOO_MUCH => {
+                log::warn!("the decoder sent too much sound");
+                break Fault::Gone;
+            }
             Ok(Tell::Picture {
                 start,
                 slot,
@@ -538,5 +552,69 @@ mod tests {
         assert_eq!(ring.at(), 2.5);
         assert_eq!(ring.take(usize::MAX).len(), RATE as usize);
         assert_eq!(ring.at(), 3.);
+    }
+
+    /// A decoder that a video took over: it says what it wants.
+    struct Taken(std::path::PathBuf);
+
+    impl Start for Taken {
+        fn start(
+            &self,
+            _: std::os::fd::OwnedFd,
+            line: std::os::fd::OwnedFd,
+            _: std::os::fd::OwnedFd,
+        ) -> std::io::Result<std::process::Child> {
+            let mut says = std::process::Command::new("/bin/sh");
+            says.args(["-c", "cat \"$0\" >&0; exec sleep 20"]);
+            says.arg(&self.0).stdin(line).spawn()
+        }
+    }
+
+    #[test]
+    fn a_decoder_that_was_taken_over_ends_alone() {
+        let facts = Facts {
+            width: 64,
+            height: 64,
+            deep: false,
+            turn: 0,
+            stretch: 1.,
+            long: 9.,
+            rate: 25.,
+            has_sound: false,
+        };
+        let picture = |slot| Tell::Picture {
+            start: 1,
+            slot,
+            look: Look::default(),
+            at: 0.,
+        };
+        let many = facts.slots() + 2;
+        let nonsense = [vec![picture(99)], vec![picture(0); many]];
+        for (i, says) in nonsense.into_iter().enumerate() {
+            let all = [Tell::Ready, Tell::Open(facts)].into_iter().chain(says);
+            let mut bytes = Vec::new();
+            all.for_each(|one| one.send(&mut bytes).unwrap());
+            let file = std::env::temp_dir().join(format!("taken-{}-{i}", std::process::id()));
+            std::fs::write(&file, bytes).unwrap();
+            let (say, hear) = std::sync::mpsc::channel();
+            let start = Taken(file.clone());
+            thread::spawn(move || {
+                Player::run(
+                    &start,
+                    Path::new("/dev/null"),
+                    || (),
+                    |player| {
+                        let _ = say.send(player);
+                    },
+                );
+            });
+            let player = hear.recv().unwrap().expect("it opens");
+            let until = Instant::now() + Duration::from_secs(10);
+            while player.now().fault.is_none() && Instant::now() < until {
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(player.now().fault, Some(Fault::Gone));
+            let _ = std::fs::remove_file(file);
+        }
     }
 }
