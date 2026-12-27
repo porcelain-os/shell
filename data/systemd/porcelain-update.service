@@ -7,3 +7,6 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/libexec/porcelain-commands update --service
+# A new version may bring files with SELinux labels that this one doesn't know yet. Only bootc in its own
+# domain (install_t) may write those. It gets there from this one, not from the one services have.
+SELinuxContext=unconfined_u:unconfined_r:unconfined_t:s0
