@@ -37,6 +37,7 @@ use player::{Frame, Player};
 mod awake;
 mod canvas;
 pub mod fetch;
+pub mod get;
 pub mod getter;
 mod player;
 mod sound;

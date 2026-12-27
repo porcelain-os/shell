@@ -134,7 +134,14 @@ impl Shop for Flathub {
 /// From what the program says, which is in English when asked for it.
 fn why(text: &str) -> Why {
     let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
-    if has(&["No space left", "os error 28", "not enough disk space"]) {
+    // The last one is "Delta requires 33.2 MB free space, but only 15.7 MB available".
+    let full = [
+        "No space left",
+        "os error 28",
+        "ot enough disk space",
+        " free space, but only ",
+    ];
+    if has(&full) {
         Why::NoSpace
     } else if has(&[UNFIT, "404", "No remote refs", "Nothing matches"]) {
         Why::Unfit
@@ -483,6 +490,12 @@ mod tests {
 
     #[test]
     fn it_says_why() {
+        for text in [
+            "flatpak install: Error: Not enough disk space to complete this operation",
+            "flatpak install: Error: Delta requires 33.2\u{a0}MB free space, but only 3.1\u{a0}MB available",
+        ] {
+            assert_eq!(why(text), Why::NoSpace);
+        }
         assert_eq!(why("error: Writing: No space left on device"), Why::NoSpace);
         assert_eq!(why("Could not resolve hostname"), Why::NoInternet);
         assert_eq!(why("Server returned status 404"), Why::Unfit);

@@ -362,6 +362,8 @@ Videos do, too.
 - There is no decoder in here, and there never may be one: some of what videos use is patented. The
   first video asks for it, and `flatpak` downloads FFmpeg from Flathub (`codecs-extra`), only for
   this person, to `~/.local/share/porcelain/video-decoder`. It stays as it is; nothing updates it.
+- `porcelain-files --get-video-decoder` does the same for another program, without a window. It writes `size`
+  in bytes, `at` from 0 to 1, and `done` or `failed` with the reason, each in a line; SIGTERM stops it.
 - `/usr/share/porcelain/video-decoder`, which the image brings, says which version was tried. When
   Flathub no longer has that one, it is the newest of the same series.
 - `porcelain-video-decoder` uses it, in a bubblewrap without the network and with no file but the
