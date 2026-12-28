@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 /// The program that starts the desktop.
 pub const DESKTOP: &str = "niri-session";
+/// What it says goes to the journal: a word on the console would show before the desktop does.
+const QUIET_DESKTOP: [&str; 4] = ["systemd-cat", "--identifier", DESKTOP, DESKTOP];
 /// What the system knows about the desktop before it starts.
 const ABOUT: [&str; 3] = [
     "XDG_SESSION_TYPE=wayland",
@@ -108,7 +110,7 @@ fn try_to(
     }
     send(
         line,
-        &json!({ "type": "start_session", "cmd": [DESKTOP], "env": ABOUT }),
+        &json!({ "type": "start_session", "cmd": QUIET_DESKTOP, "env": ABOUT }),
     )?;
     let answer = receive(line)?;
     ensure!(
@@ -167,7 +169,7 @@ mod tests {
         assert!(anna.0.is_empty());
         assert_eq!(told[0]["username"], "anna");
         assert_eq!(told[1]["response"], "secret");
-        assert_eq!(told[2]["cmd"], json!([DESKTOP]));
+        assert_eq!(told[2]["cmd"], json!(QUIET_DESKTOP));
     }
 
     #[test]
