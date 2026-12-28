@@ -40,6 +40,7 @@ export component ViewerWindow inherits PorcelainWindow {
     callback act(what: string);
     callback moved(x: length, y: length);
     callback scrolled(x: length, y: length, sideways: length, down: length, control: bool);
+    callback pinched(x: length, y: length, by: float);
     callback toggled(x: length, y: length);
     callback menu-asked(x: length, y: length);
     callback menu-picked(ticket: int, index: int, inside: int);
@@ -47,6 +48,10 @@ export component ViewerWindow inherits PorcelainWindow {
     callback news;
     callback settings-changed;
 
+    // Two fingers on the touchpad, where the pointer is.
+    public function pinch(by: float) {
+        root.pinched(root.mouse-x, root.mouse-y, by);
+    }
     public function take-focus() {
         keys.focus();
     }

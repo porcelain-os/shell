@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.19.2"
+version = "0.20.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/porcelain-os/shell"
@@ -18,6 +18,7 @@ porcelain-kit = { path = "crates/porcelain-kit" }
 porcelain-files-helper = { path = "crates/porcelain-files-helper" }
 porcelain-files-engine = { path = "crates/porcelain-files-engine" }
 porcelain-disks = { path = "crates/porcelain-disks" }
+porcelain-portal = { path = "crates/porcelain-portal" }
 porcelain-text = { path = "crates/porcelain-text" }
 porcelain-pdf = { path = "crates/porcelain-pdf" }
 porcelain-room = { path = "crates/porcelain-room" }

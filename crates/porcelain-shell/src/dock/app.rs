@@ -42,6 +42,7 @@ use wayland_protocols::xdg::shell::client::xdg_positioner;
 
 use crate::dock::apps::{self, App as DesktopApp};
 use crate::dock::search::{self, PANEL_WIDTH, Search};
+use crate::dock::used::{self, Used};
 use crate::dock::view::{
     self, DockView, LABEL_DELAY_MS, LABEL_GAP, LABEL_HEIGHT, Model, SEARCH_X, Target as DockTarget,
     tile_id,
@@ -156,6 +157,8 @@ pub struct Panel {
     search: Option<OpenSearch>,
     /// The dock has the keyboard (search is open and focused): the caret blinks.
     search_focused: bool,
+    /// What people open, for the order in search.
+    used: Used,
     caret_timer: Option<RegistrationToken>,
     caret_blinks: u32,
     label: Option<OpenLabel>,
@@ -213,6 +216,7 @@ impl Panel {
         let pinned = load_pinned();
         let apps = apps::load_all();
         let mut app = Self {
+            used: Used::load(),
             compositor,
             layer_shell,
             fractional_manager,
@@ -277,6 +281,11 @@ impl Panel {
                 }
             }
         }
+        if self.used.windows(&state.windows, &self.apps, used::now())
+            && let Err(err) = self.used.save()
+        {
+            log::warn!("can't remember the opened app: {err:#}");
+        }
         self.niri = state;
         self.rebuild();
 
@@ -291,6 +300,24 @@ impl Panel {
         }
         self.schedule_hide();
         self.slide_soon();
+    }
+
+    /// The pinned apps were put in another order here.
+    fn pin(&mut self, pinned: Vec<String>) {
+        if pinned == self.pinned {
+            return;
+        }
+        let saved = config::load().and_then(|mut settings| {
+            settings.dock.pinned.clone_from(&pinned);
+            config::save(&settings)
+        });
+        // Otherwise it would be back in its old place next time, without a word.
+        if let Err(err) = saved {
+            log::warn!("can't save the dock's order: {err:#}");
+            return;
+        }
+        self.pinned = pinned;
+        self.rebuild();
     }
 
     /// The settings file changed: the pinned apps may have.
@@ -737,7 +764,7 @@ impl Panel {
             .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         dock.layer.commit();
         dock.autohide.set_held(true, Instant::now());
-        let view = Search::new(&self.apps);
+        let view = Search::new(&self.apps, &self.used);
         let height = view.target_height() as u32;
         self.search = Some(OpenSearch {
             output: dock.output.clone(),
@@ -874,6 +901,7 @@ impl Panel {
         let now = Instant::now();
         open.view.set_query(
             &self.apps,
+            &self.used,
             query.clone(),
             self.appearance.reduce_motion,
             now,
@@ -1068,7 +1096,10 @@ impl Panel {
                 self.set_inside(index, true);
                 self.docks[index].view.pointer_at(x, y)
             }
-            PointerEventKind::Motion { .. } => self.docks[index].view.pointer_at(x, y),
+            PointerEventKind::Motion { .. } => {
+                let (view, now) = (&mut self.docks[index].view, Instant::now());
+                view.drag(&self.model, event.position.0, now) || view.pointer_at(x, y)
+            }
             PointerEventKind::Leave { .. } => {
                 self.set_inside(index, false);
                 self.docks[index].view.pointer_left()
@@ -1089,16 +1120,27 @@ impl Panel {
                     }
                     false
                 }
-                _ => self.docks[index].view.press(),
+                target => {
+                    let view = &mut self.docks[index].view;
+                    if let Some(target) = target {
+                        view.hold(target, event.position.0, Instant::now());
+                    }
+                    view.press()
+                }
             },
             PointerEventKind::Release {
                 button: BTN_LEFT, ..
             } => {
-                let (redraw, clicked) = self.docks[index].view.release();
-                if let Some(target) = clicked {
+                let view = &mut self.docks[index].view;
+                let moved = view.let_go(&self.model, &self.pinned, Instant::now());
+                let (redraw, clicked) = view.release();
+                let dropped = moved.is_some();
+                if let Some(pinned) = moved {
+                    self.pin(pinned);
+                } else if let Some(target) = clicked {
                     self.clicked(index, target);
                 }
-                redraw
+                redraw || dropped
             }
             _ => false,
         };
@@ -1155,7 +1197,7 @@ impl Panel {
     /// The pointer moved on a dock: show the name of the icon it rests on, after
     /// `LABEL_DELAY_MS` (at once when moving from one icon to the next).
     fn update_label(&mut self, index: usize) {
-        let under = if self.search.is_some() {
+        let under = if self.search.is_some() || self.docks[index].view.is_dragging() {
             None
         } else {
             self.docks[index].view.tile_under().map(|(id, _)| id)

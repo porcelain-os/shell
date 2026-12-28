@@ -41,6 +41,8 @@ pub struct Doc {
     /// The line at the top was closed.
     pub note_closed: bool,
     pub saving: bool,
+    /// Saving it by itself went wrong. It waits for someone to save it.
+    pub by_hand: bool,
     /// Asked for while it was being saved: it is saved once more, there.
     pub(super) again: Option<(PathBuf, Then)>,
     place: Keeps,
@@ -104,6 +106,7 @@ impl Doc {
             changed_outside: false,
             note_closed: false,
             saving: false,
+            by_hand: false,
             again: None,
             place: Keeps::default(),
             kept: None,
@@ -165,6 +168,12 @@ impl Doc {
     /// Closing it would lose something.
     pub fn is_unsaved(&self) -> bool {
         !self.opening && !self.is_empty() && !self.text.is_saved()
+    }
+
+    /// It can be saved without asking anything: it has a file, and nobody else changed that.
+    pub fn saves_itself(&self) -> bool {
+        let free = !self.read_only && !self.changed_outside && !self.saving && !self.by_hand;
+        self.is_unsaved() && self.path.is_some() && self.stamp.is_some() && free
     }
 
     pub fn is_mono(&self) -> bool {

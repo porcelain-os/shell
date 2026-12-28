@@ -101,6 +101,7 @@ say() { # name, jq expression, what it must be
   done
   fail "$1: $2 is $got, not $3"
 }
+same() { cmp -s "$pictures/$1.png" "$pictures/$2.png"; }
 picture() { sleep 0.4; WAYLAND_DISPLAY=wayland-1 grim -g '400,200 720x480' "$pictures/$1.png"; }
 
 page 2
@@ -279,6 +280,28 @@ press Tab space
 say "Text Editor: tabs" .text_editor.tabs true
 press space
 say "Text Editor: a window for each file" .text_editor.tabs false
+press Tab Return Down Return
+say "Text Editor: saves every minute" .text_editor.save_after 1
+press Return Down Down Return
+say "Text Editor: never saves by itself" .text_editor.save_after '"never"'
+press Return Up Up Up Return
+say "Text Editor: saves after half a minute" .text_editor.save_after 0.5
+
+# The wallpaper: Porcelain's own, one of the user's, and back.
+page 0
+picture wallpaper-ours
+own=$dir/.local/share/porcelain/wallpaper-1.png
+mkdir -p "${own%/*}"
+WAYLAND_DISPLAY=wayland-1 grim "$own"
+jq --arg own "$own" '.wallpaper = $own' "$file" > "$file.new"
+mv "$file.new" "$file"
+sleep 1.5
+picture wallpaper-own
+same wallpaper-ours wallpaper-own && fail "the own wallpaper doesn't show"
+press Tab Tab Tab Return
+say "the wallpaper is ours again" .wallpaper null
+[ ! -e "$own" ] || fail "the old wallpaper stays forever"
+picture wallpaper-back
 
 # Sudo mode in Files: only where its helper is, and for an administrator.
 export PORCELAIN_FILES_HELPER=$dir/helper
@@ -309,7 +332,6 @@ picture files-always
 press Shift_L Tab Tab Tab space
 sleep 0.8
 picture files-taken-back
-same() { cmp -s "$pictures/$1.png" "$pictures/$2.png"; }
 same files-no-password files-allowed && fail "Files: the password didn't turn it on"
 same files-allowed files-always && fail "Files: always doesn't show"
 same files-taken-back files-always && fail "Files: it can't be taken back"

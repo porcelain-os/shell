@@ -1,4 +1,4 @@
-import { Tokens, Theme, Picture, ListRow, Line, Toggle } from "@porcelain";
+import { Tokens, Theme, Picture, ListRow, Line, Toggle, Button } from "@porcelain";
 import { Page, Group } from "page.slint";
 import { Settings } from "state.slint";
 
@@ -61,6 +61,29 @@ export component AppearancePage inherits Page {
             on: Theme.dark;
             clicked => {
                 Settings.set-dark(true);
+            }
+        }
+    }
+    Group {
+        note: Settings.wallpaper-failed ? "This picture didn't open" : "";
+        ListRow {
+            text: "Wallpaper";
+            HorizontalLayout {
+                spacing: Tokens.space-snug;
+                if Settings.own-wallpaper: Button {
+                    text: "Reset";
+                    enabled: !Settings.wallpaper-asks;
+                    clicked => {
+                        Settings.reset-wallpaper();
+                    }
+                }
+                Button {
+                    text: "Choose…";
+                    enabled: !Settings.wallpaper-asks;
+                    clicked => {
+                        Settings.choose-wallpaper();
+                    }
+                }
             }
         }
     }

@@ -1,0 +1,12 @@
+[package]
+name = "porcelain-portal"
+description = "Asks the user for a file, with the system's own window for that"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dbus.workspace = true
