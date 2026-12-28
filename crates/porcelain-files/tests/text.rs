@@ -357,7 +357,9 @@ fn saves_by_itself(desk: &Desk) {
     screen.write("c ");
     screen.wait(600);
     assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
-    screen.files.app.save_after(After::NEVER);
+    screen.ctrl('w');
+    question(&mut screen);
+    answer(&mut screen, 0);
     // A text without a name has no place to go.
     let mut screen = show(desk, &[], false);
     screen.files.app.save_after(soon);

@@ -158,8 +158,8 @@ mod tests {
         };
         let first = window(1, "foot", true);
         // There before the shell.
-        assert!(!used.windows(&[first.clone()], &apps, 0));
-        assert!(!used.windows(&[first.clone()], &apps, 0));
+        assert!(!used.windows(std::slice::from_ref(&first), &apps, 0));
+        assert!(!used.windows(std::slice::from_ref(&first), &apps, 0));
         // New, but behind the other one so far.
         assert!(!used.windows(&[first, window(2, "foot", false)], &apps, 0));
         assert!(used.windows(&[window(2, "foot", true)], &apps, 0));
