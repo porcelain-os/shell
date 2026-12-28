@@ -9,6 +9,8 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use rustix::fs::{StatVfsMountFlags, statvfs};
+use rustix::mount::{MountFlags, mount_remount};
 
 const SETTINGS: &str = include_str!("../../../data/boot/porcelain.cfg");
 const HEADER: &str = "# GRUB Environment Block\n";
@@ -37,6 +39,14 @@ fn writable(folder: &Path) -> Result<bool> {
     const FAT: u64 = 0x4d44;
     let kind = rustix::fs::statfs(folder)?.f_type as u64;
     Ok([EXT4, XFS, FAT].contains(&kind))
+}
+
+/// Lifts a write protection from a mounted folder, only for this program: its service has mounts of its own.
+pub fn unprotect(folder: &Path) -> Result<()> {
+    if statvfs(folder)?.f_flag.contains(StatVfsMountFlags::RDONLY) {
+        mount_remount(folder, MountFlags::BIND, "").context("it stays read-only")?;
+    }
+    Ok(())
 }
 
 fn read(path: &Path) -> Result<Option<String>> {

@@ -170,7 +170,10 @@ fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         None => run(),
         Some("--quit") => quit(),
-        Some("--hide-menu") => menu::hide(Path::new("/boot/grub2")),
+        Some("--hide-menu") => {
+            menu::unprotect(Path::new("/boot"))?;
+            menu::hide(Path::new("/boot/grub2"))
+        }
         Some(other) => bail!("unknown: {other}"),
     }
 }
