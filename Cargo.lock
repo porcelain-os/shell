@@ -3980,6 +3980,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "porcelain-drops"
+version = "0.20.0"
+
+[[package]]
 name = "porcelain-files"
 version = "0.20.0"
 dependencies = [
@@ -4061,6 +4065,7 @@ version = "0.20.0"
 dependencies = [
  "kurbo 0.13.2",
  "parley",
+ "porcelain-drops",
  "porcelain-theme",
  "roxmltree 0.21.3",
  "skrifa 0.44.0",
@@ -4171,6 +4176,17 @@ dependencies = [
  "smithay-client-toolkit 0.21.1",
  "wayland-client",
  "wayland-protocols",
+]
+
+[[package]]
+name = "porcelain-splash"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "drm",
+ "porcelain-drops",
+ "porcelain-theme",
+ "rustix 1.1.6",
 ]
 
 [[package]]

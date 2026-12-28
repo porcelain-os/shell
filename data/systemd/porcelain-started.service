@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep the boot menu hidden, as this start worked
+
+[Service]
+Type=oneshot
+# Once for each start: the path would start it again and again.
+RemainAfterExit=yes
+ExecStart=/usr/libexec/porcelain-splash --hide-menu
+# On some computers /boot can't be written to. This sees one of its own where it can.
+PrivateMounts=yes
+ReadWritePaths=/boot

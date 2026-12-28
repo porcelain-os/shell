@@ -1,0 +1,8 @@
+[package]
+name = "porcelain-drops"
+description = "The math of shapes that flow together like drops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true

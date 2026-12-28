@@ -1,0 +1,9 @@
+# The login screen writes this file once it can be seen.
+[Unit]
+Description=Whether the login screen appeared
+
+[Path]
+PathExists=/run/porcelain-login/shown
+
+[Install]
+WantedBy=graphical.target
