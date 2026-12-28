@@ -1,0 +1,228 @@
+// The login screen: the wallpaper with its logo in full view, the time at the top, the name and the
+// password field at the bottom, and what the computer itself can do in the corner.
+import {
+    Tokens, Colors, Theme, Art, Words, Small, Field, IconButton, OverGlass, Middle, Press, PorcelainWindow,
+} from "@porcelain";
+export { Theme, Art, Colors }
+
+export component LoginWindow inherits PorcelainWindow {
+    in property <image> wallpaper;
+    in property <string> clock;
+    in property <string> day;
+    in property <[string]> people;
+    in-out property <int> person;
+    in-out property <string> typed;
+    // What the system asks for, usually the password.
+    in property <string> hint: "Password";
+    in property <bool> secret: true;
+    in property <string> say;
+    in property <bool> wrong;
+    in property <bool> caps;
+    in property <bool> checking;
+    // The keyboard's language, where there is more than one.
+    in property <string> language;
+
+    // It has a picture on the screen, so it can fade in.
+    in property <bool> there;
+    // The password was right.
+    in property <bool> leaves;
+
+    // For the glass of the corner: see `glass::over_picture`.
+    in property <image> look;
+    out property <length> corner-x: corner.x;
+    out property <length> corner-y: corner.y;
+    out property <length> corner-width: corner.width;
+    out property <length> corner-height: corner.height;
+    changed corner-width => {
+        root.moved();
+    }
+    changed corner-x => {
+        root.moved();
+    }
+    changed corner-y => {
+        root.moved();
+    }
+
+    callback moved;
+    callback accepted;
+    callback person-picked;
+    callback ended(trouble: string);
+    callback key;
+    callback next-language;
+    callback sleep;
+    callback restart;
+    callback turn-off;
+    public function type() {
+        field.take-focus();
+    }
+
+    title: "Login";
+    // As the start-up dots leave it.
+    background: @linear-gradient(180deg, Tokens.dark-desktop-top, Tokens.dark-desktop-bottom);
+    forward-focus: field;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        opacity: root.there ? 1 : 0;
+        animate opacity {
+            duration: Tokens.login-fade-in-time;
+            easing: Tokens.motion-glide;
+        }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.wallpaper;
+            image-fit: cover;
+        }
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            opacity: root.leaves ? 0 : 1;
+            animate opacity {
+                duration: Tokens.login-fade-out-time;
+                easing: Tokens.motion-glide;
+            }
+            Text {
+                y: Tokens.login-clock-top;
+                width: 100%;
+                height: self.font-size;
+                text: root.clock;
+                color: Colors.text;
+                font-size: Tokens.login-clock;
+                font-weight: Tokens.login-clock-weight;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Text {
+                y: Tokens.login-clock-top + Tokens.login-clock + Tokens.login-gap;
+                width: 100%;
+                text: root.day;
+                color: Colors.text;
+                font-size: Tokens.login-day;
+                horizontal-alignment: center;
+            }
+            VerticalLayout {
+                y: parent.height - self.height - Tokens.login-gap;
+                width: 100%;
+                height: self.preferred-height;
+                spacing: Tokens.login-gap;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: Tokens.space-large;
+                    for name[i] in root.people: one := Press {
+                        width: words.preferred-width;
+                        height: words.preferred-height;
+                        enabled: root.people.length > 1 && !root.checking;
+                        accessible-role: AccessibleRole.radio-button;
+                        accessible-label: name;
+                        accessible-checked: i == root.person;
+                        clicked => {
+                            root.person = i;
+                            root.person-picked();
+                        }
+                        words := Words {
+                            text: name;
+                            strong: true;
+                            quiet: i != root.person;
+                            lit: one.lit;
+                            font-size: Tokens.login-name;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    field := Field {
+                        width: Tokens.login-field-width;
+                        tall: Tokens.login-field-height;
+                        go: Tokens.login-go;
+                        hint: root.hint;
+                        secret: root.secret;
+                        text <=> root.typed;
+                        wrong: root.wrong;
+                        working: root.checking;
+                        accepted => {
+                            root.accepted();
+                        }
+                        key(event) => {
+                            root.key();
+                            return reject;
+                        }
+                    }
+                }
+                Words {
+                    height: Tokens.login-say-height;
+                    text: root.say != "" ? root.say : root.caps ? "Caps Lock is on" : "";
+                    color: root.wrong ? Colors.red-words : Colors.text;
+                    font-size: Tokens.font-small;
+                    horizontal-alignment: center;
+                }
+            }
+            corner := Rectangle {
+                x: parent.width - self.width - Tokens.login-corner-inset;
+                y: parent.height - self.height - Tokens.login-corner-inset;
+                width: ceil(inside.preferred-width / 1px) * 1px;
+                height: Tokens.login-corner-height;
+                OverGlass {
+                    width: 100%;
+                    height: 100%;
+                    radius: Tokens.radius-control;
+                    own-look: true;
+                    look: root.look;
+                }
+                inside := HorizontalLayout {
+                    width: 100%;
+                    height: 100%;
+                    padding-left: Tokens.space-medium;
+                    padding-right: Tokens.space-medium;
+                    spacing: Tokens.space-tight;
+                    if root.language != "": language := Press {
+                        width: said.preferred-width + 2 * Tokens.space-tight;
+                        accessible-role: AccessibleRole.button;
+                        accessible-label: root.language;
+                        clicked => {
+                            root.next-language();
+                            field.take-focus();
+                        }
+                        said := Words {
+                            width: 100%;
+                            height: 100%;
+                            text: root.language;
+                            strong: true;
+                            lit: language.lit;
+                            horizontal-alignment: center;
+                            overflow: clip;
+                        }
+                    }
+                    Middle {
+                        IconButton {
+                            icon: "moon";
+                            name: "Sleep";
+                            clicked => {
+                                root.sleep();
+                            }
+                        }
+                    }
+                    Middle {
+                        IconButton {
+                            icon: "rotate-cw";
+                            name: "Restart";
+                            clicked => {
+                                root.restart();
+                            }
+                        }
+                    }
+                    Middle {
+                        IconButton {
+                            icon: "power";
+                            name: "Turn off";
+                            clicked => {
+                                root.turn-off();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

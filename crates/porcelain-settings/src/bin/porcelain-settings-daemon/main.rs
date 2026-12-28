@@ -25,9 +25,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use porcelain_settings::status::{self, Status};
-use porcelain_settings::{apps, displays, layouts};
+use porcelain_settings::{apply, apps};
 use porcelain_ui::config::{self, Input, Settings};
-use porcelain_ui::niri;
+use porcelain_ui::{login, niri};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::json;
 
@@ -123,7 +123,10 @@ impl Daemon {
         // After niri, so its crossfade covers the apps switching.
         apps::set_dark_mode(self.settings.appearance.dark_mode);
         self.set_input();
-        self.set_displays();
+        apply::displays(&self.settings);
+        if let Err(err) = login::save(&self.settings) {
+            log::warn!("the login screen won't look like this: {err:#}");
+        }
     }
 
     /// Connects to what the settings above don't need, so that those apply first.
@@ -374,29 +377,12 @@ impl Daemon {
     /// Sends the mouse, touchpad and keyboard settings if they changed: every field, so one that
     /// is back at its default goes back in niri too.
     fn set_input(&mut self) {
-        let mut input = self.settings.input.clamped();
+        let input = self.settings.input.clamped();
         if self.input.as_ref() == Some(&input) {
             return;
         }
         self.input = Some(input.clone());
-        if !input.keyboard.layouts.is_empty() {
-            match layouts::all() {
-                Ok(all) => input.keyboard.layouts.retain(|layout| {
-                    let known = all.iter().any(|choice| choice.layout == *layout);
-                    if !known {
-                        log::warn!("there is no keyboard layout {layout:?}");
-                    }
-                    known
-                }),
-                Err(err) => log::warn!("can't check the keyboard layouts: {err:#}"),
-            }
-            input.keyboard.layouts.truncate(config::MAX_LAYOUTS);
-        }
-        // The installer's layouts keep the installer's shortcut, until another one is picked.
-        if !input.keyboard.layouts.is_empty() {
-            input.keyboard.switch_shortcut.get_or_insert_default();
-        }
-        let reply = niri::request(&json!({ "SetInput": input }));
+        let reply = apply::input(input);
         self.status.input = reply.is_ok();
         if let Err(err) = reply {
             log::warn!("can't set the mouse, touchpad and keyboard: {err:#}");
@@ -415,30 +401,5 @@ impl Daemon {
         };
         self.status.right_click = clicks.both;
         self.status.touchpad_buttons = clicks.buttons;
-    }
-
-    /// Applies the display settings where they differ from what niri shows now.
-    fn set_displays(&self) {
-        let outputs = match displays::outputs() {
-            Ok(outputs) => outputs,
-            Err(err) => {
-                log::warn!("can't list the displays: {err:#}");
-                return;
-            }
-        };
-        for (name, display) in &self.settings.displays {
-            let Some(output) = outputs.get(name) else {
-                continue;
-            };
-            for change in displays::changes(output, display) {
-                log::info!("{name}: {change:?}");
-                let request = json!({
-                    "Output": { "output": name, "action": change.action() }
-                });
-                if let Err(err) = niri::request(&request) {
-                    log::warn!("can't change {name}: {err:#}");
-                }
-            }
-        }
     }
 }

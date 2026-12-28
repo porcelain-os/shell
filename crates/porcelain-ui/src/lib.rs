@@ -9,6 +9,7 @@ pub mod canvas;
 pub mod config;
 pub mod liquid;
 pub mod lockdown;
+pub mod login;
 pub mod motion;
 pub mod niri;
 pub mod paint;

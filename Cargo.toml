@@ -19,6 +19,7 @@ porcelain-kit = { path = "crates/porcelain-kit" }
 porcelain-files-helper = { path = "crates/porcelain-files-helper" }
 porcelain-files-engine = { path = "crates/porcelain-files-engine" }
 porcelain-disks = { path = "crates/porcelain-disks" }
+porcelain-settings = { path = "crates/porcelain-settings" }
 porcelain-portal = { path = "crates/porcelain-portal" }
 porcelain-text = { path = "crates/porcelain-text" }
 porcelain-pdf = { path = "crates/porcelain-pdf" }

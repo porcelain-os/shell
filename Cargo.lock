@@ -4082,6 +4082,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "porcelain-login"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "env_logger",
+ "image",
+ "log",
+ "porcelain-kit",
+ "porcelain-kit-build",
+ "porcelain-settings",
+ "porcelain-theme",
+ "porcelain-ui",
+ "serde_json",
+ "slint",
+]
+
+[[package]]
 name = "porcelain-password"
 version = "0.20.0"
 dependencies = [
