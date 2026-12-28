@@ -19,7 +19,8 @@ const REQUEST: &str = "org.freedesktop.portal.Request";
 // How long to wait for another program, not a design value.
 const ANSWER: Duration = Duration::from_secs(25);
 
-/// Files to open. `parent` is the name of the window that asks, or nothing. None if the user thought better of it.
+/// Texts to open. `parent` is the name of the window that asks, or nothing. None if the user
+/// thought better of it.
 pub fn open(parent: &str, folder: Option<&Path>) -> anyhow::Result<Vec<PathBuf>> {
     let mut options = PropMap::new();
     options.insert("multiple".into(), Variant(Box::new(true)));
@@ -29,6 +30,18 @@ pub fn open(parent: &str, folder: Option<&Path>) -> anyhow::Result<Vec<PathBuf>>
     ];
     options.insert("filters".into(), Variant(Box::new(kinds)));
     ask("OpenFile", "Open", parent, folder, options)
+}
+
+/// One picture, of these types, like "image/png".
+pub fn picture(types: &[&str]) -> anyhow::Result<Option<PathBuf>> {
+    let mut options = PropMap::new();
+    let types: Vec<_> = types
+        .iter()
+        .map(|kind| (1u32, (*kind).to_owned()))
+        .collect();
+    let kinds = vec![("Pictures".to_owned(), types)];
+    options.insert("filters".into(), Variant(Box::new(kinds)));
+    Ok(ask("OpenFile", "Open", "", None, options)?.pop())
 }
 
 pub fn save(parent: &str, folder: Option<&Path>, name: &str) -> anyhow::Result<Option<PathBuf>> {

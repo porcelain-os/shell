@@ -4001,6 +4001,7 @@ dependencies = [
  "porcelain-kit",
  "porcelain-kit-build",
  "porcelain-pdf",
+ "porcelain-portal",
  "porcelain-text",
  "porcelain-theme",
  "porcelain-ui",
@@ -4108,6 +4109,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "porcelain-portal"
+version = "0.19.2"
+dependencies = [
+ "anyhow",
+ "dbus",
+]
+
+[[package]]
 name = "porcelain-room"
 version = "0.19.2"
 dependencies = [
@@ -4122,12 +4131,14 @@ dependencies = [
  "cairo-rs",
  "dbus",
  "env_logger",
+ "image",
  "libc",
  "log",
  "porcelain-disks",
  "porcelain-files-helper",
  "porcelain-kit",
  "porcelain-kit-build",
+ "porcelain-portal",
  "porcelain-ui",
  "rustix 1.1.6",
  "serde",

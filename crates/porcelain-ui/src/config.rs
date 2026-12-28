@@ -74,7 +74,8 @@ pub const ABOUT: &str = "Porcelain settings. Change a value and save: it applies
     none keeps the one chosen when installing; switch_shortcut: super_space, alt_shift, \
     caps_lock or none; repeat_delay in milliseconds, repeat_rate per second). night_light: \
     start and end (\"HH:MM\") and strength (0 to 100). power: minutes until the screen turns \
-    off and until the computer sleeps, or \"never\", on battery and on the charger.";
+    off and until the computer sleeps, or \"never\", on battery and on the charger. \
+    wallpaper: a PNG picture of your own.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -96,6 +97,9 @@ pub struct Settings {
     pub power: Power,
     #[serde(default)]
     pub text_editor: TextEditor,
+    /// The user's own wallpaper: a PNG. Without one it is Porcelain's, light or dark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper: Option<PathBuf>,
 }
 
 fn about() -> String {
@@ -114,6 +118,7 @@ impl Default for Settings {
             night_light: NightLight::default(),
             power: Power::default(),
             text_editor: TextEditor::default(),
+            wallpaper: None,
         }
     }
 }

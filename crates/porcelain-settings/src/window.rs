@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
@@ -25,6 +26,7 @@ use crate::hints;
 use crate::pages::{self, Times};
 use crate::pictures::{self, Pictures};
 use crate::screens::{self, Screen};
+use crate::wallpaper;
 
 /// What Slint makes of ui/settings.slint.
 #[allow(clippy::all, clippy::pedantic)]
@@ -71,6 +73,8 @@ struct State {
     found: Vec<Layout>,
     /// Each with its times for the screen and for sleep: on battery, plugged in.
     power: Option<[[Times; 2]; 2]>,
+    /// The own wallpaper that the pictures of light and dark mode show, once they do.
+    wallpaper: Option<Option<PathBuf>>,
     pictures: Rc<Pictures>,
     page_rows: Rc<VecModel<ui::Choice>>,
     language_rows: Rc<VecModel<ui::SortItem>>,
@@ -121,6 +125,7 @@ pub fn run() -> anyhow::Result<()> {
         explains: None,
         found: Vec::new(),
         power: None,
+        wallpaper: None,
         pictures: Rc::default(),
         page_rows: Rc::default(),
         language_rows: Rc::default(),
@@ -138,13 +143,13 @@ pub fn run() -> anyhow::Result<()> {
     connect_controls(&window, &state);
     connect_languages(&window, &state);
     connect_sudo(&window, &state);
+    connect_wallpaper(&window, &state);
     show(&window, &state);
 
     // Keeps the file's list of displays complete, for whoever edits it by hand.
     change(&window, &state, |_| {});
 
     watch(&window, &state)?;
-    load_wallpapers(&window);
     window.run().context("the window stopped")?;
     // Closed right after a change.
     if state.borrow().unsaved.running() {
@@ -593,6 +598,12 @@ fn show_settings(window: &ui::SettingsWindow, state: &mut State) {
     theme.set_solid(appearance.reduce_transparency);
 
     let page = window.global::<ui::Settings>();
+    let own = &state.settings.wallpaper;
+    if state.wallpaper.as_ref() != Some(own) {
+        state.wallpaper = Some(own.clone());
+        page.set_own_wallpaper(own.is_some());
+        load_wallpapers(window, own.clone());
+    }
     let mut ids: Vec<String> = state.outputs.keys().cloned().collect();
     screens::order(&mut ids);
     let none = config::Display::default();
@@ -912,6 +923,68 @@ fn ask_helper(
     }
 }
 
+fn connect_wallpaper(window: &ui::SettingsWindow, state: &Shared) {
+    let page = window.global::<ui::Settings>();
+    let weak = window.as_weak();
+    page.on_choose_wallpaper(move || {
+        let Some(window) = weak.upgrade() else { return };
+        let page = window.global::<ui::Settings>();
+        page.set_wallpaper_asks(true);
+        page.set_wallpaper_failed(false);
+        let weak = weak.clone();
+        // It takes as long as the person needs to find one.
+        let spawned = thread::Builder::new()
+            .name("wallpaper".into())
+            .spawn(move || {
+                let chosen = porcelain_portal::picture(&wallpaper::TYPES)
+                    .and_then(|picture| picture.map(|p| wallpaper::copy(&p)).transpose());
+                let failed = chosen
+                    .as_ref()
+                    .inspect_err(|err| log::warn!("can't use this wallpaper: {err:#}"))
+                    .is_err();
+                let copy = chosen.ok().flatten().unwrap_or_default();
+                let copy = SharedString::from(copy.to_string_lossy().as_ref());
+                let _ = in_window(&weak, move |window| {
+                    window
+                        .global::<ui::Settings>()
+                        .invoke_wallpaper_is(copy, failed);
+                });
+            });
+        if let Err(err) = spawned {
+            log::warn!("can't ask for a wallpaper: {err}");
+            page.set_wallpaper_asks(false);
+        }
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    page.on_wallpaper_is(move |copy, failed| {
+        let Some(window) = weak.upgrade() else { return };
+        let page = window.global::<ui::Settings>();
+        page.set_wallpaper_asks(false);
+        page.set_wallpaper_failed(failed);
+        if !copy.is_empty() {
+            set_wallpaper(&window, &shared, Some(PathBuf::from(copy.as_str())));
+        }
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    page.on_reset_wallpaper(move || {
+        let Some(window) = weak.upgrade() else { return };
+        window.global::<ui::Settings>().set_wallpaper_failed(false);
+        set_wallpaper(&window, &shared, None);
+    });
+}
+
+fn set_wallpaper(window: &ui::SettingsWindow, state: &Shared, to: Option<PathBuf>) {
+    let before = state.borrow().settings.wallpaper.clone();
+    change(window, state, |settings| settings.wallpaper.clone_from(&to));
+    let now = state.borrow().settings.wallpaper.clone();
+    // The one that isn't used: the old one, or the new one if the settings couldn't be saved.
+    for copy in [before, to].into_iter().flatten() {
+        if Some(&copy) != now.as_ref() {
+            wallpaper::forget(&copy);
+        }
+    }
+}
+
 /// Follows the settings file, and what the computer can do. The thread sleeps on inotify;
 /// nothing polls.
 fn watch(window: &ui::SettingsWindow, state: &Shared) -> anyhow::Result<()> {
@@ -957,7 +1030,7 @@ fn watch(window: &ui::SettingsWindow, state: &Shared) -> anyhow::Result<()> {
 
 /// The pictures of light and dark mode show the wallpapers, once they're read: the window
 /// doesn't wait for them.
-fn load_wallpapers(window: &ui::SettingsWindow) {
+fn load_wallpapers(window: &ui::SettingsWindow, own: Option<PathBuf>) {
     let weak = window.as_weak();
     // Sharp up to 200%.
     let width = 2. * (token::WIDTH - token::SIDEBAR_WIDTH) / 2.;
@@ -968,7 +1041,10 @@ fn load_wallpapers(window: &ui::SettingsWindow) {
                 (config::LIGHT_WALLPAPER, false),
                 (config::DARK_WALLPAPER, true),
             ] {
-                let pixels = match pictures::wallpaper(path, width) {
+                let own = own.as_deref().map(|own| pictures::wallpaper(own, width));
+                let own = own.and_then(Result::ok);
+                let read = own.map_or_else(|| pictures::wallpaper(Path::new(path), width), Ok);
+                let pixels = match read {
                     Ok(pixels) => pixels,
                     Err(err) => {
                         log::warn!("can't show {path}: {err:#}");

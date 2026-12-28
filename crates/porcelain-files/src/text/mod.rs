@@ -7,7 +7,6 @@
 mod doc;
 mod keys;
 mod others;
-mod pick;
 pub mod view;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -21,6 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
+use porcelain_portal as pick;
 use porcelain_text::file::{self, Encoding, Ending, Opened, Stamp, Trouble};
 use porcelain_text::find::{self, Wanted};
 use porcelain_text::{Chosen, How, Rope, kept};

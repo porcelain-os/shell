@@ -80,7 +80,7 @@ pub fn picture(app: Option<&App>) -> Picture {
 }
 
 /// A wallpaper, scaled down to `width` pixels.
-pub fn wallpaper(path: &str, width: f64) -> anyhow::Result<Pixels> {
+pub fn wallpaper(path: &Path, width: f64) -> anyhow::Result<Pixels> {
     let png = ImageSurface::create_from_png(&mut std::fs::File::open(path)?)?;
     let fit = width / f64::from(png.width());
     let height = (f64::from(png.height()) * fit).round();

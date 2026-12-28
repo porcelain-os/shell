@@ -13,6 +13,7 @@ mod hints;
 mod pages;
 mod pictures;
 mod screens;
+mod wallpaper;
 mod window;
 
 use std::os::unix::process::CommandExt as _;

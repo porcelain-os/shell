@@ -1,10 +1,10 @@
 //! The wallpaper: Porcelain's light or dark one, behind everything on every output, crossfading
-//! when dark mode is switched.
+//! when dark mode is switched. Or the user's own, which stays the same in both.
 //!
 //! The picture goes to the compositor in shared memory, once, and the compositor scales it to
 //! fill each output on the GPU. Between switches the shell draws nothing and keeps no copy.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::Context as _;
@@ -41,6 +41,16 @@ struct Picture {
 }
 
 impl Picture {
+    fn own_or(own: Option<&Path>, dark: bool) -> anyhow::Result<Self> {
+        if let Some(path) = own {
+            match Self::read(path) {
+                Ok(picture) => return Ok(picture),
+                Err(err) => log::warn!("can't show {}: {err:#}", path.display()),
+            }
+        }
+        Self::load(dark)
+    }
+
     fn load(dark: bool) -> anyhow::Result<Self> {
         let path = Path::new(if dark { DARK } else { LIGHT });
         Self::read(path).with_context(|| format!("can't load {}", path.display()))
@@ -113,6 +123,8 @@ pub struct Wallpaper {
     viewporter: Option<WpViewporter>,
     shm: Shm,
     surfaces: Vec<Surface>,
+    /// The user's own picture.
+    own: Option<PathBuf>,
     /// Light is 0, dark is 1.
     dark: Tween,
     fade: Option<Fade>,
@@ -123,7 +135,8 @@ pub struct Wallpaper {
 
 impl Wallpaper {
     pub fn new(globals: &GlobalList, qh: &QueueHandle<Shell>) -> anyhow::Result<Self> {
-        let dark = config::appearance().unwrap_or_default().dark_mode;
+        let settings = config::load().unwrap_or_default();
+        let dark = settings.appearance.dark_mode;
         Ok(Self {
             qh: qh.clone(),
             compositor: CompositorState::bind(globals, qh)?,
@@ -131,6 +144,7 @@ impl Wallpaper {
             viewporter: globals.bind(qh, 1..=1, Ignore).ok(),
             shm: Shm::bind(globals, qh)?,
             surfaces: Vec::new(),
+            own: settings.wallpaper,
             dark: Tween::at(position(dark)),
             fade: None,
             picture_size: None,
@@ -218,11 +232,22 @@ impl Wallpaper {
 
     /// The settings file changed: crossfades if dark mode did.
     pub fn reload_appearance(&mut self) {
-        let Some(appearance) = config::appearance() else {
+        let Ok(settings) = config::load() else {
+            // Someone is in the middle of a change; the others say so.
             return;
         };
-        let to = position(appearance.dark_mode);
+        let to = position(settings.appearance.dark_mode);
+        if settings.wallpaper != self.own {
+            self.own = settings.wallpaper;
+            self.fade = None;
+            self.dark = Tween::at(to);
+            return self.draw_or_log();
+        }
         if to == self.dark.target() {
+            return;
+        }
+        if self.own.is_some() {
+            self.dark = Tween::at(to);
             return;
         }
         if self.fade.is_none() {
@@ -283,7 +308,8 @@ impl Wallpaper {
                 (buffer, (light.width, light.height))
             }
             None => {
-                let picture = Picture::load(self.dark.target() > position(false))?;
+                let dark = self.dark.target() > position(false);
+                let picture = Picture::own_or(self.own.as_deref(), dark)?;
                 let mut pool = SlotPool::new(picture.pixels.len(), &self.shm)?;
                 let (buffer, canvas) =
                     pool.create_buffer(picture.width, picture.height, picture.width * 4, format)?;

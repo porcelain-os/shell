@@ -70,6 +70,14 @@ export global Settings {
     callback set-reduce-motion(on: bool);
     in property <image> light-wallpaper;
     in property <image> dark-wallpaper;
+    // The user's own is shown. Choosing one opens the system's window for files.
+    in property <bool> own-wallpaper;
+    in property <bool> wallpaper-asks;
+    in property <bool> wallpaper-failed;
+    callback choose-wallpaper;
+    callback reset-wallpaper;
+    // What was chosen, or nothing.
+    callback wallpaper-is(copy: string, failed: bool);
 
     // Displays
     in-out property <[Screen]> screens;
