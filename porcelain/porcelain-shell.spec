@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.20.0
+Version:        0.21.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -51,6 +51,8 @@ Requires:       redhat-display-fonts
 # fc-cache, for the font weight rule.
 Requires(post): fontconfig
 Requires(postun): fontconfig
+# Checks passwords for the login screen, whose files belong to its user.
+Requires:       greetd
 # Battery status (started on demand through D-Bus).
 Requires:       upower
 # USB sticks: finds, opens and ejects them.
@@ -112,9 +114,9 @@ cat %{SOURCE2} >> .cargo/config.toml
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
-cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password -p porcelain-pdf -p porcelain-video -p porcelain-video-nothing
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password -p porcelain-pdf -p porcelain-video -p porcelain-video-nothing -p porcelain-splash -p porcelain-login
 # What it is made of asks that its licenses come along.
-porcelain/licenses.sh vendor porcelain-shell porcelain-settings porcelain-files porcelain-files-helper porcelain-commands porcelain-password porcelain-pdf porcelain-video porcelain-video-nothing > LICENSES/crates.txt
+porcelain/licenses.sh vendor porcelain-shell porcelain-settings porcelain-files porcelain-files-helper porcelain-commands porcelain-password porcelain-pdf porcelain-video porcelain-video-nothing porcelain-splash porcelain-login > LICENSES/crates.txt
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
@@ -131,6 +133,13 @@ install -Dpm0644 data/polkit/org.porcelain.files.policy -t %{buildroot}%{_datadi
 install -Dpm0755 target/release/porcelain-pdf-reader -t %{buildroot}%{_libexecdir}
 # The same for videos, with what stands in for the libraries that they don't need.
 install -Dpm0755 target/release/porcelain-video-decoder target/release/libporcelain_video_nothing.so -t %{buildroot}%{_libexecdir}
+# The dots while the computer starts, from the initial RAM disk on, and the login screen after them.
+install -Dpm0755 target/release/porcelain-splash target/release/porcelain-login -t %{buildroot}%{_libexecdir}
+install -Dpm0755 data/dracut/95porcelain-splash/module-setup.sh -t %{buildroot}%{_prefix}/lib/dracut/modules.d/95porcelain-splash
+install -Dpm0644 data/boot/porcelain.cfg -t %{buildroot}%{_datadir}/porcelain/boot
+install -Dpm0644 data/systemd/porcelain-splash.service data/systemd/porcelain-started.{path,service} -t %{buildroot}%{_unitdir}
+install -Dpm0644 data/systemd/greetd-porcelain.conf %{buildroot}%{_unitdir}/greetd.service.d/porcelain.conf
+install -Dpm0644 data/tmpfiles/porcelain-login.conf -t %{buildroot}%{_tmpfilesdir}
 # The Terminal commands are one program, which goes by the name it's started with.
 install -Dpm0755 target/release/porcelain-commands -t %{buildroot}%{_libexecdir}
 for command in about brew ereset lockdown open packets speed stimulant unupdate update; do
@@ -140,6 +149,7 @@ install -Dpm0644 data/systemd/porcelain-{lockdown,lockdown-restore,update}.servi
 # Always on, as it does nothing unless lockdown was on before the restart.
 install -dm0755 %{buildroot}%{_unitdir}/sysinit.target.wants
 ln -s ../porcelain-lockdown-restore.service %{buildroot}%{_unitdir}/sysinit.target.wants/
+ln -s ../porcelain-splash.service %{buildroot}%{_unitdir}/sysinit.target.wants/
 install -Dpm0644 data/systemd/bootc-fetch-apply-updates.conf %{buildroot}%{_unitdir}/bootc-fetch-apply-updates.service.d/20-porcelain-held.conf
 install -Dpm0644 data/tmpfiles/porcelain-shell.conf -t %{buildroot}%{_tmpfilesdir}
 install -Dpm0644 data/polkit/50-porcelain-commands.rules -t %{buildroot}%{_datadir}/polkit-1/rules.d
@@ -150,8 +160,10 @@ install -Dpm2755 target/release/porcelain-password -t %{buildroot}%{_libexecdir}
 install -Dpm0755 target/release/porcelain-password-window -t %{buildroot}%{_libexecdir}
 install -Dpm0644 data/sysusers/porcelain-password.conf -t %{buildroot}%{_sysusersdir}
 install -Dpm0644 data/systemd-user/porcelain-password.service -t %{buildroot}%{_userunitdir}
+install -Dpm0644 data/systemd-user/porcelain-desktop.service -t %{buildroot}%{_userunitdir}
 install -dm0755 %{buildroot}%{_userunitdir}/graphical-session.target.wants
 ln -s ../porcelain-password.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/
+ln -s ../porcelain-desktop.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/
 # The window that programs open and save files with. Which one the system asks for that is up to
 # niri's list (niri-portals.conf).
 install -Dpm0644 data/portal/porcelain.portal -t %{buildroot}%{_datadir}/xdg-desktop-portal/portals
@@ -196,14 +208,27 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_libexecdir}/porcelain-password-window
 %{_sysusersdir}/porcelain-password.conf
 %{_userunitdir}/porcelain-password.service
+%{_userunitdir}/porcelain-desktop.service
 %{_userunitdir}/porcelain-file-window.service
 %{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.porcelain.service
 %{_datadir}/xdg-desktop-portal/portals/porcelain.portal
 %{_userunitdir}/graphical-session.target.wants/porcelain-password.service
+%{_userunitdir}/graphical-session.target.wants/porcelain-desktop.service
 %{_libexecdir}/porcelain-files-helper
 %{_libexecdir}/porcelain-pdf-reader
 %{_libexecdir}/porcelain-video-decoder
 %{_libexecdir}/libporcelain_video_nothing.so
+%{_libexecdir}/porcelain-splash
+%{_libexecdir}/porcelain-login
+%{_prefix}/lib/dracut/modules.d/95porcelain-splash/
+%{_datadir}/porcelain/boot/
+%{_unitdir}/porcelain-splash.service
+%{_unitdir}/sysinit.target.wants/porcelain-splash.service
+%{_unitdir}/porcelain-started.path
+%{_unitdir}/porcelain-started.service
+%dir %{_unitdir}/greetd.service.d
+%{_unitdir}/greetd.service.d/porcelain.conf
+%{_tmpfilesdir}/porcelain-login.conf
 %{_unitdir}/porcelain-files-helper.socket
 %{_unitdir}/porcelain-files-helper@.service
 %{_unitdir}/porcelainfiles.slice
@@ -234,6 +259,12 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Mon Dec 28 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.21.0-1
+- A login screen of our own
+- Three dots while the computer starts, and no boot menu unless the last start went wrong
+- Files and folders on the desktop
+- The window switcher shows the apps as the dock does
+
 * Mon Dec 28 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.20.0-1
 - Search shows the apps that people use first
 - Apps in the dock can be dragged to another place

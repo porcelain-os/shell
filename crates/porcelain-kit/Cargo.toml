@@ -9,6 +9,7 @@ repository.workspace = true
 rust-version = "1.95"
 
 [dependencies]
+porcelain-drops.workspace = true
 porcelain-theme.workspace = true
 kurbo.workspace = true
 parley.workspace = true

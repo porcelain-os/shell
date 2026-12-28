@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/porcelain-os/shell"
@@ -14,10 +14,12 @@ rust-version = "1.88"
 [workspace.dependencies]
 porcelain-theme = { path = "crates/porcelain-theme" }
 porcelain-ui = { path = "crates/porcelain-ui" }
+porcelain-drops = { path = "crates/porcelain-drops" }
 porcelain-kit = { path = "crates/porcelain-kit" }
 porcelain-files-helper = { path = "crates/porcelain-files-helper" }
 porcelain-files-engine = { path = "crates/porcelain-files-engine" }
 porcelain-disks = { path = "crates/porcelain-disks" }
+porcelain-settings = { path = "crates/porcelain-settings" }
 porcelain-portal = { path = "crates/porcelain-portal" }
 porcelain-text = { path = "crates/porcelain-text" }
 porcelain-pdf = { path = "crates/porcelain-pdf" }
@@ -30,6 +32,8 @@ calloop-wayland-source = "0.4"
 cairo-rs = { version = "0.22", default-features = false, features = ["png"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dbus = "0.9"
+# The screen without a desktop, for the dots while the computer starts.
+drm = "0.14"
 env_logger = { version = "0.11", default-features = false }
 glow = "0.18"
 # Draws the pages of PDFs. No unsafe code of its own, and it runs in a locked room anyway.

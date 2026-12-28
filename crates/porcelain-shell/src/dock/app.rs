@@ -42,6 +42,7 @@ use wayland_protocols::xdg::shell::client::xdg_positioner;
 
 use crate::dock::apps::{self, App as DesktopApp};
 use crate::dock::search::{self, PANEL_WIDTH, Search};
+use crate::dock::tile_files;
 use crate::dock::used::{self, Used};
 use crate::dock::view::{
     self, DockView, LABEL_DELAY_MS, LABEL_GAP, LABEL_HEIGHT, Model, SEARCH_X, Target as DockTarget,
@@ -260,8 +261,24 @@ impl Panel {
         let tiles = view::tiles(&self.pinned, &self.apps, &self.niri.windows);
         if tiles != self.model.tiles {
             self.model.tiles = tiles;
+            self.save_tiles();
             self.redraw_all();
         }
+    }
+
+    /// Saves the open apps' tiles for the window switcher.
+    fn save_tiles(&self) {
+        let windows = self.niri.windows.iter();
+        let mut open: HashMap<&str, &apps::Picture> = HashMap::new();
+        for (id, app_id) in windows.filter_map(|w| Some((w.id, w.app_id.as_deref()?))) {
+            let mut tiles = self.model.tiles.iter();
+            if let Some(tile) = tiles.find(|t| t.windows.contains(&id)) {
+                open.insert(app_id, &tile.picture);
+            }
+        }
+        let scale = self.docks.iter().map(Dock::scale).fold(1., f64::max);
+        let look = Look::of(self.appearance);
+        tile_files::save(open.into_iter(), &look, &self.model.fits, scale);
     }
 
     /// niri's layout changed.
@@ -340,6 +357,7 @@ impl Panel {
         if appearance != self.appearance {
             self.appearance = appearance;
             self.look.set(appearance, Instant::now());
+            self.save_tiles();
             self.model.reduce_motion = appearance.reduce_motion;
             for dock in &mut self.docks {
                 dock.view.invalidate();
@@ -689,6 +707,7 @@ impl Panel {
             && self.docks[i].scale120 != scale120
         {
             self.docks[i].scale120 = scale120;
+            self.save_tiles();
             self.docks[i].view.invalidate();
             self.docks[i].dirty = true;
             self.draw(i);

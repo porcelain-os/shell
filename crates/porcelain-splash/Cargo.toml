@@ -1,0 +1,15 @@
+[package]
+name = "porcelain-splash"
+description = "What the screen shows while the computer starts, and the hidden boot menu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+porcelain-drops.workspace = true
+porcelain-theme.workspace = true
+anyhow.workspace = true
+drm.workspace = true
+rustix.workspace = true

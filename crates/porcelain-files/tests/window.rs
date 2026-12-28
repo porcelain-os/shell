@@ -669,6 +669,14 @@ struct Slow {
 }
 
 impl Keeper for Slow {
+    fn show_terminal(&self, _: &Path) {
+        unreachable!()
+    }
+
+    fn show_wallpapers(&self) {
+        unreachable!()
+    }
+
     fn mount(&self, _: &Volume) -> Result<PathBuf, Trouble> {
         self.mounts.lock().unwrap().recv().unwrap()
     }
@@ -781,7 +789,7 @@ fn sticks(desk: &Desk) {
     };
     let pick = |screen: &mut Screen, at: i32| {
         let ticket = screen.ui().global::<ui::Menus>().get_ticket();
-        screen.ui().invoke_menu_picked(ticket, at);
+        screen.ui().invoke_menu_picked(ticket, at, -1);
         screen.ui().global::<ui::Menus>().invoke_close();
         screen.turn();
     };

@@ -1,4 +1,5 @@
 //! porcelain-files [folder]: the "Files" app.
+//! porcelain-files --desktop: the files on the desktop, under all windows.
 //! porcelain-files --properties: what is known about files, whose paths come in with a zero after
 //! each, so that no list of names is too long, and nobody else sees them.
 //! porcelain-files --properties device: the same for a disk.
@@ -32,6 +33,7 @@ fn main() -> anyhow::Result<()> {
             println!("porcelain-files {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        Some(arg) if arg == "--desktop" => porcelain_files::desk::run(),
         Some(arg) if arg == "--disks" => {
             let mut args = std::env::args().skip(2);
             porcelain_files::disks::run(porcelain_files::disks::Start {

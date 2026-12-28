@@ -22,7 +22,7 @@ use porcelain_files_engine::{
     Talk, Trashed,
 };
 use porcelain_files_helper::{self as helper, Refusal, Trouble as Refused, mode};
-use porcelain_theme::{file, space};
+use porcelain_theme::{desk, file, notice, space};
 use porcelain_ui::apps::{self, Picture};
 use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
@@ -34,6 +34,7 @@ use slint::{
 use crate::film::fetch::{self, Flathub, Shop};
 use crate::film::getter::{Asks, Getter};
 use crate::film::{self, is_film};
+use crate::held::{self, Held};
 use crate::looks::{Finder, Looks};
 use crate::model::Rows;
 use crate::openers::{self, Openers};
@@ -78,6 +79,9 @@ pub(crate) struct Likes {
     pub(crate) picture: i32,
     /// Turning on sudo mode asks first.
     asks_sudo: bool,
+    /// Those of the desktop, which has its own.
+    #[serde(skip)]
+    desk: bool,
 }
 
 impl Default for Likes {
@@ -93,17 +97,23 @@ impl Default for Likes {
             compact: false,
             picture: file::PICTURE as i32,
             asks_sudo: true,
+            desk: false,
         }
     }
 }
 
 impl Likes {
     pub(crate) fn path() -> PathBuf {
+        Self::file("files.json")
+    }
+
+    fn file(name: &str) -> PathBuf {
         let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
         let state = state.filter(|path| path.is_absolute());
         state
             .unwrap_or_else(|| places::home().join(".local/state"))
-            .join("porcelain/files.json")
+            .join("porcelain")
+            .join(name)
     }
 
     pub(crate) fn load() -> Self {
@@ -119,8 +129,26 @@ impl Likes {
         }
     }
 
+    /// The desktop is always icons of one size. It has an order of its own, and shows names as
+    /// Files does.
+    fn of_desktop() -> Self {
+        let text = fs::read_to_string(Self::file("desktop.json")).unwrap_or_default();
+        let likes: Self = serde_json::from_str(&text).unwrap_or_default();
+        Self {
+            sort_by: likes.sort_by.clamp(0, 3),
+            down: likes.down,
+            preview: false,
+            endings: Self::load().endings,
+            desk: true,
+            ..Self::default()
+        }
+    }
+
     fn save(&self) {
-        let path = Self::path();
+        let path = match self.desk {
+            true => Self::file("desktop.json"),
+            false => Self::path(),
+        };
         let write = || -> anyhow::Result<()> {
             fs::create_dir_all(path.parent().context("a folder")?)?;
             let new = path.with_extension("json.new");
@@ -182,6 +210,10 @@ enum Act {
     Format,
     Disks,
     DiskProperties,
+    // For the desktop.
+    SortBy,
+    Wallpaper,
+    Terminal,
 }
 
 impl Act {
@@ -241,8 +273,6 @@ struct State {
     open: Vec<Open>,
     back: Vec<Place>,
     forward: Vec<Place>,
-    /// What was cut or copied, and whether it was cut.
-    held: Option<(Vec<PathBuf>, bool)>,
     /// Which column the dragged files are from.
     dragged: usize,
     works: Vec<Work>,
@@ -394,6 +424,15 @@ impl Files {
 
 /// The window, not shown yet.
 pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
+    open_with(folder, Likes::load())
+}
+
+/// The same for the desktop: only what is in this folder.
+pub fn open_desktop(folder: PathBuf) -> anyhow::Result<Files> {
+    open_with(Some(folder), Likes::of_desktop())
+}
+
+fn open_with(folder: Option<PathBuf>, likes: Likes) -> anyhow::Result<Files> {
     let window = ui::FilesWindow::new().context("can't open a window")?;
     connect_kit(&window);
     show_settings(&window);
@@ -402,7 +441,7 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
         me: me.clone(),
         window: window.as_weak(),
         state: RefCell::new(State {
-            likes: Likes::load(),
+            likes,
             spots: Vec::new(),
             sticks: Vec::new(),
             keeper: Arc::new(sticks::System),
@@ -410,7 +449,6 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
             open: Vec::new(),
             back: Vec::new(),
             forward: Vec::new(),
-            held: None,
             dragged: 0,
             works: Vec::new(),
             holds: false,
@@ -448,7 +486,12 @@ pub fn open(folder: Option<PathBuf>) -> anyhow::Result<Files> {
     window.set_works(app.works.clone().into());
     connect(&window, &app);
     app.show_places();
-    let likes = app.state.borrow().likes;
+    window.set_desk(likes.desk);
+    if likes.desk {
+        // Above the dock.
+        let lift = window.global::<ui::Toasts>();
+        lift.set_lift((desk::BOTTOM - notice::TOAST_BOTTOM + space::MEDIUM) as f32);
+    }
     window.set_view(likes.view);
     window.set_preview(likes.preview);
     window.set_hidden(likes.hidden);
@@ -494,7 +537,7 @@ fn teller(weak: Weak<ui::FilesWindow>) -> impl Fn() + Send + Clone + 'static {
     }
 }
 
-fn show_settings(window: &ui::FilesWindow) {
+pub(crate) fn show_settings(window: &ui::FilesWindow) {
     // A broken file is probably halfway through an edit; the next save brings a new try.
     let Some(appearance) = config::appearance() else {
         return;
@@ -507,11 +550,14 @@ fn show_settings(window: &ui::FilesWindow) {
 
 /// Follows the settings, and which disks are in. The thread sleeps until the system says that
 /// something changed; nothing polls.
-fn watch(window: &ui::FilesWindow) -> anyhow::Result<()> {
+pub(crate) fn watch(window: &ui::FilesWindow) -> anyhow::Result<()> {
     let settings = config::Watcher::new().context("can't watch the settings folder")?;
     let disks = fs::File::open("/proc/self/mountinfo").context("can't watch the disks")?;
     // Another window can turn it on or off.
     let sudo = mode::folder().and_then(|folder| config::Watcher::of(&folder).ok());
+    // How names are shown is the same in every window, and on the desktop.
+    let likes = window.get_desk().then(Likes::path);
+    let likes = likes.and_then(|path| config::Watcher::of(path.parent()?).ok());
     let weak = window.as_weak();
     thread::Builder::new()
         .name("files-watch".into())
@@ -524,16 +570,21 @@ fn watch(window: &ui::FilesWindow) -> anyhow::Result<()> {
                         Some(sudo) => PollFd::from_borrowed_fd(sudo.as_fd(), PollFlags::IN),
                         None => PollFd::from_borrowed_fd(disks.as_fd(), PollFlags::PRI),
                     },
+                    match &likes {
+                        Some(likes) => PollFd::from_borrowed_fd(likes.as_fd(), PollFlags::IN),
+                        None => PollFd::from_borrowed_fd(disks.as_fd(), PollFlags::PRI),
+                    },
                 ];
                 match poll(&mut changed, None) {
                     Ok(_) => {}
                     Err(rustix::io::Errno::INTR) => continue,
                     Err(err) => return log::warn!("can't wait for changes: {err}"),
                 }
-                let [settings_changed, disks_changed, sudo_changed] =
+                let [settings_changed, disks_changed, sudo_changed, likes_changed] =
                     changed.each_ref().map(|one| !one.revents().is_empty());
                 settings.drain();
                 sudo.iter().for_each(config::Watcher::drain);
+                likes.iter().for_each(config::Watcher::drain);
                 let told = weak.upgrade_in_event_loop(move |window| {
                     if settings_changed {
                         window.invoke_settings_changed();
@@ -543,6 +594,9 @@ fn watch(window: &ui::FilesWindow) -> anyhow::Result<()> {
                     }
                     if sudo_changed {
                         window.invoke_sudo_changed();
+                    }
+                    if likes_changed {
+                        window.invoke_likes_changed();
                     }
                 });
                 if told.is_err() {
@@ -722,14 +776,17 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
     on!(on_menu, |app, c, i, x, y| app.menu(c as usize, i, x, y));
     on!(on_place_menu, |app, i, x, y| app
         .place_menu(i as usize, x, y));
-    on!(on_menu_picked, |app, ticket, i| {
+    on!(on_likes_changed, |app| app.likes_changed());
+    on!(on_menu_picked, |app, ticket, i, inside| {
         let act = {
             let state = app.state.borrow();
             let mine = state.menu.0 == ticket;
             mine.then(|| state.menu.1.get(i as usize).copied().flatten())
         };
-        if let Some(act) = act.flatten() {
-            app.act(act);
+        match act.flatten() {
+            Some(Act::SortBy) => app.sort_by(inside),
+            Some(act) => app.act(act),
+            None => {}
         }
     });
     on!(
@@ -827,6 +884,25 @@ impl App {
         }
     }
 
+    /// The desktop's order. The newest and the largest are what people look for.
+    fn sort_by(&self, column: i32) {
+        self.likes(|likes| (likes.sort_by, likes.down) = (column, column == 1 || column == 2));
+        self.sort();
+    }
+
+    fn is_desk(&self) -> bool {
+        self.state.borrow().likes.desk
+    }
+
+    /// Another window changed how names are shown.
+    fn likes_changed(&self) {
+        let endings = Likes::load().endings;
+        if self.looks.endings.replace(endings) != endings {
+            self.state.borrow_mut().likes.endings = endings;
+            self.look_again();
+        }
+    }
+
     fn show_hidden(&self, on: bool) {
         self.window().set_hidden(on);
         self.likes(|likes| likes.hidden = on);
@@ -862,6 +938,10 @@ impl App {
 
     fn go(&self, place: Place) {
         let Some(here) = self.here() else { return };
+        if self.is_desk() {
+            let keeper = self.state.borrow().keeper.clone();
+            return keeper.show_folder(place.folder());
+        }
         if here == place {
             // Columns may show more than that place.
             if self.state.borrow().open.len() > 1 {
@@ -997,7 +1077,7 @@ impl App {
 
     fn view(&self, view: i32) {
         let window = self.window();
-        if window.get_view() == view {
+        if window.get_view() == view || self.is_desk() {
             return;
         }
         let active = self.active();
@@ -1444,6 +1524,13 @@ impl App {
         // The folders before it are still there.
         if self.window().get_view() == COLUMNS && column > 0 {
             return self.show_next(column - 1, None);
+        }
+        // The desktop is always there, only empty.
+        if self.is_desk() {
+            if let Err(err) = fs::create_dir_all(&path) {
+                log::warn!("no {}: {err}", path.display());
+            }
+            return self.open_at(Place::Folder(path), None);
         }
         let left = path.ancestors().skip(1).find(|path| path.is_dir());
         let left = left.unwrap_or(Path::new("/")).to_path_buf();
@@ -2075,6 +2162,25 @@ impl App {
             items.push(item(Act::Trash, "Move to Trash", "trash-2", "Delete"));
             items.push(line());
             items.push(item(Act::Properties, "Properties", "info", "Alt Enter"));
+        } else if self.is_desk() {
+            items.push(item(Act::NewFolder, "New folder", "folder-plus", ""));
+            if held::get().is_some() {
+                items.push(item(Act::Paste, "Paste", "clipboard", "Ctrl V"));
+            }
+            items.push(line());
+            let mut order = item(Act::SortBy, "Sort by", "list", "");
+            let current = self.state.borrow().likes.sort_by;
+            let orders = ["Name", "Changed", "Size", "Kind"].into_iter().enumerate();
+            let orders = orders.map(|(i, name)| ui::SubItem {
+                text: name.into(),
+                tick: i as i32 == current,
+                ..Default::default()
+            });
+            order.1.items = ModelRc::new(VecModel::from(orders.collect::<Vec<_>>()));
+            items.push(order);
+            items.push(line());
+            items.push(item(Act::Wallpaper, "Change wallpaper", "image", ""));
+            items.push(item(Act::Terminal, "Open in Terminal", "terminal", ""));
         } else {
             items.push(item(
                 Act::NewFolder,
@@ -2082,7 +2188,7 @@ impl App {
                 "folder-plus",
                 "Ctrl Shift N",
             ));
-            if self.state.borrow().held.is_some() {
+            if held::get().is_some() {
                 items.push(item(Act::Paste, "Paste", "clipboard", "Ctrl V"));
             }
             items.push(line());
@@ -2123,7 +2229,7 @@ impl App {
                 }
             }
             Act::Copy | Act::Cut if !trash && !chosen.is_empty() => {
-                self.state.borrow_mut().held = Some((chosen, act == Act::Cut));
+                held::put(Held::new(chosen, act == Act::Cut));
             }
             Act::Paste => self.paste(),
             Act::Rename if !trash => {
@@ -2154,6 +2260,14 @@ impl App {
                     keeper.show_properties(Of::Things(of));
                 }
             }
+            Act::Wallpaper => self.state.borrow().keeper.clone().show_wallpapers(),
+            Act::Terminal => {
+                if let Some(folder) = self.here().as_ref().and_then(Place::folder) {
+                    self.state.borrow().keeper.clone().show_terminal(folder);
+                }
+            }
+            // The desktop is one folder, and stays.
+            Act::Hidden | Act::Up | Act::Back | Act::Forward | Act::Close if self.is_desk() => {}
             Act::Hidden => {
                 let on = self.state.borrow().likes.hidden;
                 self.show_hidden(!on);
@@ -2202,7 +2316,7 @@ impl App {
                     let _ = self.window().hide();
                 }
             }
-            Act::Copy | Act::Cut | Act::Rename | Act::Trash | Act::Properties => {}
+            Act::Copy | Act::Cut | Act::Rename | Act::Trash | Act::Properties | Act::SortBy => {}
         }
     }
 
@@ -2587,17 +2701,13 @@ impl App {
         let Some(Place::Folder(folder)) = self.here() else {
             return;
         };
-        let held = {
-            let mut state = self.state.borrow_mut();
-            match &state.held {
-                // Cut things are moved once.
-                Some((_, true)) => state.held.take(),
-                held => held.clone(),
-            }
+        let Some(held) = held::get() else {
+            return;
         };
-        if let Some((paths, cut)) = held {
-            self.put(paths, folder, !cut);
+        if held.cut {
+            held::forget();
         }
+        self.put(held.paths(), folder, !held.cut);
     }
 
     fn put(&self, paths: Vec<PathBuf>, folder: PathBuf, copy: bool) {

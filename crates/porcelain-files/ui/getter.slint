@@ -1,5 +1,5 @@
 // Asks for the external video decoder, and shows how it comes.
-import { Dialog, Progress } from "@porcelain";
+import { Dialog, Over, Progress } from "@porcelain";
 
 export enum GetterStep { asking, coming, failed }
 
@@ -11,6 +11,7 @@ export component Getter inherits Rectangle {
     callback go;
     callback cancelled;
     out property <bool> up: dialog.open;
+    out property <Over> over: dialog.over;
     x: 0px;
     y: 0px;
     width: 100%;

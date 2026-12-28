@@ -1,5 +1,5 @@
 // "What should open it?", for a file that no app is set for.
-import { Tokens, Card, Check, Dialog, DialogButton, ListRow, Middle, Radio, Scroller } from "@porcelain";
+import { Tokens, Over, Card, Check, Dialog, DialogButton, ListRow, Middle, Radio, Scroller } from "@porcelain";
 
 export struct Opening {
     title: string,
@@ -21,6 +21,7 @@ export component Opener inherits Rectangle {
     private property <int> rows: root.opening.apps.length + (root.opening.others ? 1 : 0);
     private property <int> chosen;
     private property <bool> always: true;
+    out property <Over> over: dialog.over;
     x: 0px;
     y: 0px;
     width: 100%;

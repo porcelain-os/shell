@@ -1,7 +1,8 @@
 // Things to type in.
 import { Tokens, Colors } from "@porcelain-tokens";
 import { Theme } from "theme.slint";
-import { Ring, Icon, Words, Small, Press, Middle, Touch } from "base.slint";
+import { Ring, Glow, Slab, Icon, Words, Small, Press, Middle, Touch } from "base.slint";
+import { Dots } from "loading.slint";
 import { Suggestions } from "menus.slint";
 import { Button, Joined } from "buttons.slint";
 
@@ -44,6 +45,40 @@ component FieldButton inherits Press {
     }
 }
 
+// The round button at the end of a field.
+component Go inherits Press {
+    in property <bool> working;
+    takes-focus: false;
+    accessible-role: AccessibleRole.button;
+    accessible-label: "Continue";
+    accessible-action-default => {
+        root.clicked();
+    }
+    Glow {
+        width: 100%;
+        height: 100%;
+        lit: root.hovered;
+        pressed: root.pressed;
+    }
+    if !root.working: Slab {
+        width: 100%;
+        height: 100%;
+        main: true;
+        pressed: root.pressed;
+    }
+    if !root.working: Icon {
+        width: 100%;
+        height: 100%;
+        name: "arrow-right";
+        size: Tokens.button-icon;
+        ink: Colors.main-text;
+    }
+    if root.working: Dots {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+}
+
 // Words, a search or a password.
 export component Field inherits Rectangle {
     in property <string> hint;
@@ -56,6 +91,12 @@ export component Field inherits Rectangle {
     in property <bool> wrong;
     // At the end of the field, like "2 of 5".
     in property <string> note;
+    // A round button of this size at the end that does what Enter does, instead of the eye of a
+    // secret. For a field that stands alone.
+    in property <length> go;
+    in property <length> tall: Tokens.menu-field-height;
+    // What was typed is being looked at.
+    in property <bool> working;
     out property <bool> typing: input.has-focus;
     callback edited(text: string);
     callback accepted(text: string);
@@ -75,7 +116,7 @@ export component Field inherits Rectangle {
     }
     private property <bool> shows;
     private property <float> strength: root.enabled ? 1 : Tokens.control-disabled;
-    height: Tokens.menu-field-height;
+    height: root.tall;
     min-width: Tokens.field-narrowest;
     vertical-stretch: 0;
     forward-focus: input;
@@ -94,8 +135,8 @@ export component Field inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: Tokens.field-padding;
-        padding-right: Tokens.field-padding;
+        padding-left: root.go > 0px ? Tokens.space-roomy : Tokens.field-padding;
+        padding-right: root.go > 0px ? (root.tall - root.go) / 2 : Tokens.field-padding;
         spacing: Tokens.dock-search-icon-gap;
         if root.icon != "": Icon {
             name: root.icon;
@@ -121,6 +162,7 @@ export component Field inherits Rectangle {
                 height: 100%;
                 text <=> root.text;
                 enabled: root.enabled;
+                read-only: root.working;
                 input-type: root.secret && !root.shows ? InputType.password : InputType.text;
                 color: Colors.text;
                 font-size: Tokens.font-interface;
@@ -136,6 +178,9 @@ export component Field inherits Rectangle {
                     root.edited(self.text);
                 }
                 accepted => {
+                    if root.working {
+                        return;
+                    }
                     Theme.enters += 1;
                     root.accepted(self.text);
                 }
@@ -158,7 +203,19 @@ export component Field inherits Rectangle {
                 input.focus();
             }
         }
-        if root.secret: FieldButton {
+        if root.go > 0px: Middle {
+            Go {
+                width: root.go;
+                height: root.go;
+                enabled: root.enabled && !root.working;
+                working: root.working;
+                clicked => {
+                    input.focus();
+                    root.accepted(root.text);
+                }
+            }
+        }
+        if root.secret && root.go == 0px: FieldButton {
             icon: root.shows ? "eye-off" : "eye";
             name: root.shows ? "Hide password" : "Show password";
             clicked => {

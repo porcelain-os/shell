@@ -1,0 +1,15 @@
+# The dots while the computer starts. Runs from the initial RAM disk until the login screen: the "@"
+# in its name keeps systemd from ending it in between.
+[Unit]
+Description=Start screen
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+# Problems are told in text.
+Conflicts=emergency.service rescue.service
+Before=emergency.service rescue.service sysinit.target
+
+[Service]
+Type=exec
+ExecStart=@/usr/libexec/porcelain-splash @porcelain-splash
+# Only the picture is lost.
+SuccessExitStatus=0 1 SIGTERM

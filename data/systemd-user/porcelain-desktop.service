@@ -1,0 +1,20 @@
+[Unit]
+Description=The files on the desktop
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/porcelain-files --desktop
+# It also ends when the only screen goes away, and is back with the next one.
+Restart=on-failure
+RestartSec=1
+RestartSteps=6
+RestartMaxDelaySec=60
+# What was opened from the desktop stays open.
+KillMode=process
+Slice=session.slice
+
+[Install]
+WantedBy=graphical-session.target

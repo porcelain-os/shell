@@ -5,7 +5,7 @@ import { OverGlass, Groove, Icon, Words, Small, Large, Press, Middle, Tips } fro
 import { Button, Link } from "buttons.slint";
 import { Field } from "fields.slint";
 import { Progress } from "loading.slint";
-import { Opening, Menus } from "menus.slint";
+import { Opening, Menus, Over } from "menus.slint";
 import { Dates } from "dates.slint";
 import { PageDots } from "choices.slint";
 
@@ -106,6 +106,15 @@ component Asked inherits Rectangle {
     in property <length> above-inside: 0px;
     in property <length> inside-gap: 0px;
     out property <length> inside-width: panel.width - 2 * Tokens.dialog-padding;
+    out property <Over> over: {
+        x: panel.x,
+        y: panel.y - panel.away,
+        width: panel.width,
+        height: panel.height,
+        radius: Tokens.radius-dialog,
+        off: panel.away,
+        shown: panel.shown,
+    };
     callback pressed(button: int);
     public function take-focus() {
         keys.focus();
@@ -241,10 +250,21 @@ component Asked inherits Rectangle {
 }
 
 export component MessageLayer inherits Rectangle {
+    // For the desktop, which shows them over the windows.
+    out property <Over> question-over: asked.over;
+    out property <Over> toast-over: {
+        x: said.x,
+        y: said.y - said.away,
+        width: said.width,
+        height: said.height,
+        radius: Tokens.radius-control,
+        off: said.away,
+        shown: said.shown,
+    };
     private property <Question> question: Dialogs.question;
 
     // ---- A line about what just happened
-    Opening {
+    said := Opening {
         open: Toasts.open;
         width: ceil(toast.preferred-width / 1px) * 1px;
         height: Tokens.notice-toast-height;
@@ -370,6 +390,8 @@ export component Dialog inherits Rectangle {
     in property <[DialogButton]> buttons;
     // As wide as what is in it can be.
     out property <length> inside-width: asked.inside-width;
+    // For the desktop, which shows it over the windows.
+    out property <Over> over: asked.over;
     callback opened;
     callback answered(button: int);
     private property <bool> up;
