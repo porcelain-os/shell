@@ -361,8 +361,8 @@ pub fn run(done: &Path) -> anyhow::Result<()> {
         login.window.set_caps(capslock());
         login.window.set_wrong(false);
         login.window.set_say("".into());
-        // The light follows the key.
         let login = Rc::downgrade(login);
+        // The light follows the key. The time is not a design value.
         Timer::single_shot(Duration::from_millis(50), move || {
             if let Some(login) = login.upgrade() {
                 login.window.set_caps(capslock());

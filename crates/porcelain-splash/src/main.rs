@@ -161,6 +161,7 @@ fn quit() -> Result<()> {
     let Ok(mut running) = UnixStream::connect_addr(&address()?) else {
         return Ok(());
     };
+    // How long it may take is not a design value.
     running.set_read_timeout(Some(Duration::from_secs(3)))?;
     running.read_exact(&mut [0]).ok();
     Ok(())
