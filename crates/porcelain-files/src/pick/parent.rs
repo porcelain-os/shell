@@ -57,18 +57,24 @@ delegate_noop!(Heard: ignore ZxdgImportedV2);
 
 delegate_noop!(Heard: ZxdgExporterV2);
 
+/// The connection that a window has.
+pub fn connection(window: &slint::Window) -> anyhow::Result<Connection> {
+    let handle = window.window_handle();
+    let RawDisplayHandle::Wayland(display) = handle.display_handle()?.as_raw() else {
+        anyhow::bail!("our window isn't of Wayland");
+    };
+    // SAFETY: the window has this connection, and is longer there than what is made with it here.
+    let backend = unsafe { Backend::from_foreign_display(display.display.as_ptr().cast()) };
+    Ok(Connection::from_backend(backend))
+}
+
 /// The connection that a window has, and its surface there.
 fn surface(window: &slint::Window) -> anyhow::Result<(Connection, WlSurface)> {
     let handle = window.window_handle();
     let RawWindowHandle::Wayland(surface) = handle.window_handle()?.as_raw() else {
         anyhow::bail!("our window isn't of Wayland");
     };
-    let RawDisplayHandle::Wayland(display) = handle.display_handle()?.as_raw() else {
-        anyhow::bail!("our window isn't of Wayland");
-    };
-    // SAFETY: the window has this connection, and is longer there than what is made with it here.
-    let backend = unsafe { Backend::from_foreign_display(display.display.as_ptr().cast()) };
-    let connection = Connection::from_backend(backend);
+    let connection = connection(window)?;
     // SAFETY: it is the surface of the window, which is there now.
     let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.surface.as_ptr().cast()) };
     let surface = WlSurface::from_id(&connection, id?)?;
