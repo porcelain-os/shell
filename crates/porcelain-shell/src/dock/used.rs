@@ -13,9 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::dock::apps::App;
 
-const HALF_LIFE_SECS: f64 = 7. * 24. * 60. * 60.;
+const HALF_LIFE_SECS: f64 = 7. * 24. * 60. * 60.; // not a design value
 /// Less than this is as good as never.
-const FORGOTTEN: f64 = 0.01;
+const FORGOTTEN: f64 = 0.01; // not a design value
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct Use {

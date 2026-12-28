@@ -114,7 +114,8 @@ pub fn when_open<W: ComponentHandle + 'static>(
     let pinches = Rc::new(RefCell::new(None));
     let later = pinches.clone();
     // The window gets its connection a moment after it was told to show itself.
-    Timer::single_shot(Duration::from_millis(300), move || {
+    const SOON: Duration = Duration::from_millis(300); // not a design value
+    Timer::single_shot(SOON, move || {
         let Some(shown) = window.upgrade() else {
             return;
         };
