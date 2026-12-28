@@ -11,7 +11,7 @@ mod greetd;
 mod people;
 mod window;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -94,13 +94,24 @@ fn itself() -> OsString {
     std::env::current_exe().map_or_else(|_| "porcelain-login".into(), Into::into)
 }
 
+/// Runs a program with what it says kept in the journal. On the console, the first word would take
+/// the start-up picture off the screen; and niri throws away what the programs in it say.
+fn to_journal(program: impl AsRef<OsStr>) -> Command {
+    if !Path::new("/run/systemd/journal/stdout").exists() {
+        return Command::new(program);
+    }
+    let mut told = Command::new("systemd-cat");
+    told.args(["--identifier", "porcelain-login"]).arg(program);
+    told
+}
+
 fn open_niri() -> anyhow::Result<()> {
     let done = done_file()?;
     let config = runtime("porcelain-login.kdl")?;
     fs::write(&config, niri_config())?;
     for _ in 0..TRIES {
         let _ = fs::remove_file(&done);
-        let ended = Command::new("niri")
+        let ended = to_journal("niri")
             .arg("-c")
             .arg(&config)
             .arg("--")
@@ -117,16 +128,7 @@ fn open_niri() -> anyhow::Result<()> {
 }
 
 fn screen() -> anyhow::Result<()> {
-    // niri throws away what programs say; the journal keeps it.
-    let journal = Path::new("/run/systemd/journal/stdout").exists();
-    let mut window = if journal {
-        let mut told = Command::new("systemd-cat");
-        told.args(["--identifier", "porcelain-login"]).arg(itself());
-        told
-    } else {
-        Command::new(itself())
-    };
-    let ended = window.arg("--window").status();
+    let ended = to_journal(itself()).arg("--window").status();
     niri::request(&json!({ "Action": { "Quit": { "skip_confirmation": true } } }))?;
     let ended = ended.context("can't start the window")?;
     anyhow::ensure!(ended.success(), "the window: {ended}");
