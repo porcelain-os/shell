@@ -135,6 +135,8 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         .map(|(i, t)| Shown {
             tile: t.clone(),
             grow: if i + 1 == count { options.grow } else { 1. },
+            off: 0.,
+            lifted: false,
         })
         .collect();
     let search_width = if options.search.is_some() {

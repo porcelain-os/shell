@@ -2,7 +2,8 @@
 //! holds. The launcher button and the search field, a thin line, then the pinned apps and other
 //! open apps, each icon on a small tile of glass and a running dot under it when it has a window.
 //! Icons grow in and narrow away as apps open and close, and the dock widens and narrows with
-//! them. Hover glows around the tile's edge; launching pulses the glow.
+//! them. Hover glows around the tile's edge; launching pulses the glow. A tile can be dragged to
+//! another place; the others make room for it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -34,6 +35,19 @@ pub struct Tile {
     pub windows: Vec<u64>,
     /// What starts it, for pinned apps.
     pub exec: Vec<String>,
+    /// The desktop id it is pinned by, or would be. An unknown app has none and can't be moved.
+    pub id: Option<String>,
+}
+
+impl Tile {
+    fn is_pinned(&self) -> bool {
+        !self.key.starts_with("window:")
+    }
+
+    /// The same app: an open one that was just pinned keeps its windows.
+    fn is(&self, other: &Self) -> bool {
+        self.key == other.key || self.windows.iter().any(|w| other.windows.contains(w))
+    }
 }
 
 /// Everything the dock shows.
@@ -70,6 +84,7 @@ pub fn tiles(
             picture: apps::picture(app.icon.as_deref()),
             windows: Vec::new(),
             exec: app.exec.clone(),
+            id: Some(app.id.clone()),
         });
     }
     for window in windows.iter().rev() {
@@ -95,16 +110,56 @@ pub fn tiles(
                 picture: apps::picture(owner.and_then(|a| a.icon.as_deref())),
                 windows: vec![window.id],
                 exec: owner.map(|a| a.exec.clone()).unwrap_or_default(),
+                id: owner.map(|a| a.id.clone()),
             }),
         }
     }
     // Open apps that aren't pinned keep the order their first window opened in.
-    let pinned_count = tiles
-        .iter()
-        .filter(|t| !t.key.starts_with("window:"))
-        .count();
+    let pinned_count = pinned_count(&tiles);
     tiles[pinned_count..].reverse();
     tiles
+}
+
+fn pinned_count(tiles: &[Tile]) -> usize {
+    tiles.iter().filter(|t| t.is_pinned()).count()
+}
+
+/// Where a tile may go that is dragged to the place `to`: a pinned one stays among those. Another
+/// one gets pinned there, or goes back to where it was.
+fn place_for(tiles: &[Tile], from: usize, to: usize) -> usize {
+    let pinned = pinned_count(tiles);
+    if tiles[from].is_pinned() {
+        to.min(pinned.saturating_sub(1))
+    } else if to < pinned {
+        to
+    } else {
+        from
+    }
+}
+
+/// The pinned apps once the tile `from` is at `to`. Pinned apps that aren't installed have no tile
+/// and stay behind the one they were behind.
+fn pinned_after(pinned: &[String], tiles: &[Tile], from: usize, to: usize) -> Vec<String> {
+    if from == to {
+        return pinned.to_vec();
+    }
+    let mut tiles: Vec<&Tile> = tiles.iter().collect();
+    let moved = tiles.remove(from);
+    tiles.insert(to, moved);
+    let mut after: Vec<String> = tiles
+        .into_iter()
+        .filter(|t| t.is_pinned() || t.key == moved.key)
+        .filter_map(|t| t.id.clone())
+        .collect();
+    let mut before = None;
+    for id in pinned {
+        if !after.contains(id) {
+            let place = before.and_then(|before| after.iter().position(|a| a == before));
+            after.insert(place.map_or(0, |i| i + 1), id.clone());
+        }
+        before = Some(id);
+    }
+    after
 }
 
 /// What can be clicked on the dock.
@@ -134,10 +189,19 @@ pub struct DockLayout {
 pub struct Shown {
     pub tile: Tile,
     pub grow: f64,
+    /// How far it is from its place (logical pixels): dragged, or on the way there.
+    pub off: f64,
+    /// It is dragged, over the others.
+    pub lifted: bool,
 }
 
 /// Where the search field starts, from the dock's left edge (logical pixels).
 pub const SEARCH_X: f64 = DOCK_PADDING + TILE_SIZE + DOCK_GAP;
+
+/// Where the apps start, after the thin line.
+fn apps_x(search_width: f64) -> f64 {
+    SEARCH_X + search_width + DOCK_GAP + DOCK_GAP + 1. + DOCK_GAP
+}
 
 /// The dock's width in logical pixels, for what it shows: it hugs its contents.
 pub fn width(tiles: &[Shown], search_width: f64) -> f64 {
@@ -348,7 +412,13 @@ pub fn layout(
     x += 1. + DOCK_GAP;
 
     let dot = px(RUNNING_DOT, scale).max(2);
+    let mut places: Vec<(f64, &Shown)> = Vec::with_capacity(tiles.len());
     for shown in tiles {
+        places.push((x + shown.off, shown));
+        x += TILE_SIZE * shown.grow;
+    }
+    places.sort_by_key(|(_, shown)| shown.lifted);
+    for (x, shown) in places {
         let t = &shown.tile;
         let w = TILE_SIZE * shown.grow;
         let alpha = shown.grow as f32;
@@ -396,7 +466,6 @@ pub fn layout(
                 },
             });
         }
-        x += w;
     }
 
     DockLayout { placed, hits }
@@ -487,7 +556,25 @@ pub struct DockView {
     search_width: Tween,
     /// What the pointer is over.
     under: Option<Target>,
+    held: Option<Held>,
+    /// Tiles on the way to their place, by `tile_id`: how far they still are from it.
+    slides: HashMap<u64, Tween>,
 }
+
+/// A tile that the mouse button is held on.
+struct Held {
+    key: String,
+    /// Where on the tile, and where on the dock that was (logical pixels).
+    at: f64,
+    start: f64,
+    /// Where the pointer is now.
+    x: f64,
+    /// It moved far enough to be dragged, to this place among the tiles.
+    to: Option<usize>,
+}
+
+/// How far the pointer moves before a click becomes a drag (logical pixels).
+const DRAG_AFTER: f64 = 6.; // not a design value
 
 impl Default for DockView {
     fn default() -> Self {
@@ -500,6 +587,8 @@ impl Default for DockView {
             started: false,
             search_width: Tween::at(SEARCH_WIDTH),
             under: None,
+            held: None,
+            slides: HashMap::new(),
         }
     }
 }
@@ -510,7 +599,7 @@ impl DockView {
         let ms = if reduce_motion { 0 } else { TILE_GROW_MS };
         let mut next: Vec<(Tile, Tween)> = Vec::with_capacity(tiles.len());
         for t in tiles {
-            let grow = match self.tiles.iter().find(|(old, _)| old.key == t.key) {
+            let grow = match self.tiles.iter().find(|(old, _)| old.is(t)) {
                 Some((_, grow)) => {
                     let mut grow = *grow;
                     if grow.target() != 1. {
@@ -527,9 +616,21 @@ impl DockView {
             };
             next.push((t.clone(), grow));
         }
+        if let Some(held) = &self.held {
+            match next.iter().position(|(t, _)| t.key == held.key) {
+                Some(from) => {
+                    if let Some(to) = held.to {
+                        let tile = next.remove(from);
+                        next.insert(to.min(next.len()), tile);
+                    }
+                }
+                // Its app closed.
+                None => self.held = None,
+            }
+        }
         // Gone apps keep their place while they narrow away.
         for (i, (old, grow)) in self.tiles.iter().enumerate() {
-            if tiles.iter().any(|t| t.key == old.key) {
+            if tiles.iter().any(|t| t.is(old)) {
                 continue;
             }
             let mut grow = *grow;
@@ -546,13 +647,125 @@ impl DockView {
 
     /// The tiles as they are at `now`.
     fn shown(&self, now: Instant) -> Vec<Shown> {
+        let mut x = 0.;
+        let lifted = self.lifted(now);
         self.tiles
             .iter()
-            .map(|(tile, grow)| Shown {
-                tile: tile.clone(),
-                grow: grow.value(now).clamp(0., 1.),
+            .map(|(tile, grow)| {
+                let grow = grow.value(now).clamp(0., 1.);
+                let held = lifted.filter(|(key, _)| *key == tile.key);
+                let slide = self.slides.get(&tile_id(&tile.key));
+                let off = match held {
+                    Some((_, at)) => at - x,
+                    None => slide.map_or(0., |slide| slide.value(now)),
+                };
+                x += TILE_SIZE * grow;
+                Shown {
+                    tile: tile.clone(),
+                    grow,
+                    off,
+                    lifted: held.is_some(),
+                }
             })
             .collect()
+    }
+
+    /// The dragged tile's key and where it is, from where the apps start. It stays among them.
+    fn lifted(&self, now: Instant) -> Option<(&str, f64)> {
+        let held = self.held.as_ref().filter(|held| held.to.is_some())?;
+        let last = TILE_SIZE * self.tiles.len().saturating_sub(1) as f64;
+        let x = held.x - held.at - apps_x(self.search_width.value(now));
+        Some((&held.key, x.clamp(0., last)))
+    }
+
+    /// The button went down on this tile, at `x` (logical pixels).
+    pub fn hold(&mut self, target: Target, x: f64, now: Instant) {
+        let index = self
+            .tiles
+            .iter()
+            .position(|(t, _)| Target::Tile(tile_id(&t.key)) == target && t.id.is_some());
+        self.held = index.map(|i| {
+            let before = self.tiles[..i].iter();
+            let before: f64 = before.map(|(_, g)| TILE_SIZE * g.value(now)).sum();
+            Held {
+                key: self.tiles[i].0.key.clone(),
+                at: x - apps_x(self.search_width.value(now)) - before,
+                start: x,
+                x,
+                to: None,
+            }
+        });
+    }
+
+    /// The pointer moved with the button held. Returns whether a tile is dragged.
+    pub fn drag(&mut self, model: &Model, x: f64, now: Instant) -> bool {
+        let Some(held) = &mut self.held else {
+            return false;
+        };
+        held.x = x;
+        let Some(from) = model.tiles.iter().position(|t| t.key == held.key) else {
+            return false;
+        };
+        if held.to.is_none() && (x - held.start).abs() < DRAG_AFTER {
+            return false;
+        }
+        let was = held.to.unwrap_or(from);
+        held.to = Some(was);
+        let key = held.key.clone();
+        let at = self.lifted(now).map_or(0., |(_, at)| at);
+        let last = model.tiles.len().saturating_sub(1);
+        let to = ((at / TILE_SIZE).round() as usize).min(last);
+        let to = place_for(&model.tiles, from, to);
+        if to != was {
+            // The ones that it passed move over by one place, from where they are now.
+            let mut order: Vec<&str> = model.tiles.iter().map(|t| t.key.as_str()).collect();
+            order.remove(from);
+            order.insert(was, &key);
+            let passed = if to > was { was + 1..=to } else { to..=was - 1 };
+            let by = if to > was { TILE_SIZE } else { -TILE_SIZE };
+            for key in &order[passed] {
+                self.slide(tile_id(key), by, model.reduce_motion, now);
+            }
+            if let Some(held) = &mut self.held {
+                held.to = Some(to);
+            }
+        }
+        true
+    }
+
+    fn slide(&mut self, id: u64, from: f64, reduce_motion: bool, now: Instant) {
+        let ms = if reduce_motion { 0 } else { TILE_GROW_MS };
+        let off = self.slides.get(&id).map_or(0., |slide| slide.value(now));
+        let mut slide = Tween::at(off + from);
+        slide.set(0., ms, GLIDE, now);
+        self.slides.insert(id, slide);
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.held.as_ref().is_some_and(|held| held.to.is_some())
+    }
+
+    /// The button went up. If a tile was dragged: the pinned apps, in their new order.
+    pub fn let_go(
+        &mut self,
+        model: &Model,
+        pinned: &[String],
+        now: Instant,
+    ) -> Option<Vec<String>> {
+        let shown = self.shown(now).into_iter().find(|shown| shown.lifted);
+        let held = self.held.take()?;
+        let (to, shown) = (held.to?, shown?);
+        let from = model.tiles.iter().position(|t| t.key == held.key)?;
+        let after = pinned_after(pinned, &model.tiles, from, to);
+        // An open app that gets pinned has another key from now on.
+        let tile = &model.tiles[from];
+        let key = match &tile.id {
+            Some(id) if from != to => id,
+            _ => &tile.key,
+        };
+        self.slides.remove(&tile_id(key));
+        self.slide(tile_id(key), shown.off, model.reduce_motion, now);
+        Some(after)
     }
 
     /// The width (logical pixels) the dock needs now, following the model first.
@@ -590,6 +803,7 @@ impl DockView {
         self.hover.prune(now);
         self.pulses
             .retain(|_, start| now.saturating_duration_since(*start) < PULSE_IN + PULSE_OUT);
+        self.slides.retain(|_, slide| !slide.done(now));
         let animating = self.animating();
         let (hover, pulses) = (&self.hover, &self.pulses);
         let glow = |t: Target| {
@@ -627,6 +841,7 @@ impl DockView {
         let now = Instant::now();
         self.hover.animating(now)
             || !self.pulses.is_empty()
+            || !self.slides.is_empty()
             || self.tiles.iter().any(|(_, grow)| !grow.done(now))
             || !self.search_width.done(now)
     }
@@ -652,7 +867,8 @@ impl DockView {
 
     pub fn pointer_left(&mut self) -> bool {
         self.under = None;
-        self.hover.left()
+        let dragged = self.held.take().is_some_and(|held| held.to.is_some());
+        self.hover.left() || dragged
     }
 
     /// The tile under the pointer and its box (physical pixels), for its name label.
@@ -730,6 +946,79 @@ mod tests {
         assert_eq!(tiles[0].windows.len(), 2);
         assert_eq!(tiles[1].exec, ["gte"]);
         assert_eq!(tiles[2].picture, Picture::Glyph(Icon::Square));
+    }
+
+    fn dock(pinned: &[&str], open: &[&str]) -> (Vec<String>, Model) {
+        let apps: HashMap<_, _> = ["a", "b", "c", "d"]
+            .map(|id| (id.to_owned(), app(id, id)))
+            .into();
+        let windows: Vec<_> = (1..).zip(open).map(|(i, id)| window(i, id)).collect();
+        let pinned: Vec<String> = pinned.iter().map(|id| (*id).to_owned()).collect();
+        let tiles = tiles(&pinned, &apps, &windows);
+        let model = Model {
+            tiles,
+            ..Model::default()
+        };
+        (pinned, model)
+    }
+
+    #[test]
+    fn moved_apps_keep_the_rest_in_order() {
+        let (pinned, model) = dock(&["a", "gone", "b", "c"], &["d", "unknown"]);
+        let moved = |from, to| pinned_after(&pinned, &model.tiles, from, to);
+        assert_eq!(moved(0, 2), ["b", "c", "a", "gone"]);
+        assert_eq!(moved(2, 0), ["c", "a", "gone", "b"]);
+        assert_eq!(moved(1, 1), pinned);
+        // Pinned ones stay among themselves. An open one is pinned there, or goes back.
+        let place = |from, to| place_for(&model.tiles, from, to);
+        assert_eq!(place(0, 4), 2);
+        let open = model.tiles.iter().position(|t| t.key == "window:d");
+        let open = open.unwrap();
+        assert_eq!((place(open, 4), place(open, 1)), (open, 1));
+        assert_eq!(moved(open, 1), ["a", "gone", "d", "b", "c"]);
+    }
+
+    #[test]
+    fn dragging_a_tile() {
+        let (pinned, model) = dock(&["a", "b", "c"], &["d", "unknown"]);
+        let (mut view, now) = (DockView::default(), Instant::now());
+        view.width(&model, now);
+        let start = apps_x(SEARCH_WIDTH) + 10.;
+        let tile = |key| Target::Tile(tile_id(key));
+        let order = |view: &DockView| {
+            let shown = view.shown(now).into_iter();
+            shown.map(|t| t.tile.key).collect::<Vec<_>>()
+        };
+        // A click that trembles stays one.
+        view.hold(tile("a"), start, now);
+        assert!(!view.drag(&model, start + 3., now));
+        assert_eq!(view.let_go(&model, &pinned, now), None);
+        // Over the next one, which starts to move from where it was.
+        view.hold(tile("a"), start, now);
+        assert!(view.drag(&model, start + TILE_SIZE, now));
+        view.width(&model, now);
+        assert_eq!(order(&view)[..3], ["b", "a", "c"]);
+        assert!(view.shown(now)[1].lifted);
+        assert_eq!(view.shown(now)[0].off, TILE_SIZE);
+        assert!(view.animating());
+        let after = view.let_go(&model, &pinned, now);
+        assert_eq!(after.unwrap(), ["b", "a", "c"]);
+        assert!(!view.is_dragging());
+        // Nobody knows what to pin for this one.
+        view.hold(tile("window:unknown"), start + 3. * TILE_SIZE, now);
+        assert!(!view.drag(&model, start, now));
+    }
+
+    #[test]
+    fn a_pinned_app_keeps_its_tile() {
+        let (_, model) = dock(&["a"], &["d"]);
+        let (mut view, now) = (DockView::default(), Instant::now());
+        view.width(&model, now);
+        let (_, model) = dock(&["d", "a"], &["d"]);
+        view.width(&model, now);
+        let shown = view.shown(now);
+        assert_eq!(shown.len(), 2);
+        assert!(shown.iter().all(|t| t.grow == 1.));
     }
 
     #[test]
