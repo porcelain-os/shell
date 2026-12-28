@@ -68,18 +68,21 @@ export component AppearancePage inherits Page {
         note: Settings.wallpaper-failed ? "This picture didn't open" : "";
         ListRow {
             text: "Wallpaper";
-            if Settings.own-wallpaper: Button {
-                text: "Reset";
-                enabled: !Settings.wallpaper-asks;
-                clicked => {
-                    Settings.reset-wallpaper();
+            HorizontalLayout {
+                spacing: Tokens.space-snug;
+                if Settings.own-wallpaper: Button {
+                    text: "Reset";
+                    enabled: !Settings.wallpaper-asks;
+                    clicked => {
+                        Settings.reset-wallpaper();
+                    }
                 }
-            }
-            Button {
-                text: "Choose…";
-                enabled: !Settings.wallpaper-asks;
-                clicked => {
-                    Settings.choose-wallpaper();
+                Button {
+                    text: "Choose…";
+                    enabled: !Settings.wallpaper-asks;
+                    clicked => {
+                        Settings.choose-wallpaper();
+                    }
                 }
             }
         }

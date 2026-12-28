@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.19.2
+Version:        0.20.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -234,6 +234,13 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Mon Dec 28 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.20.0-1
+- Search shows the apps that people use first
+- Apps in the dock can be dragged to another place
+- Settings: a picture of your own as the wallpaper
+- Text Editor saves files by itself, as often as Settings says
+- Viewer: zoom with two fingers on the touchpad
+
 * Sun Dec 27 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.19.2-1
 - `update` can install versions with SELinux labels that the running one doesn't know
 
