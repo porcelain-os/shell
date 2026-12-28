@@ -9,6 +9,7 @@ pub use porcelain_ui::apps;
 pub mod preview;
 pub mod search;
 pub mod tile;
+pub mod used;
 pub mod view;
 
 use std::path::PathBuf;

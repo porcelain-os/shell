@@ -42,6 +42,7 @@ use wayland_protocols::xdg::shell::client::xdg_positioner;
 
 use crate::dock::apps::{self, App as DesktopApp};
 use crate::dock::search::{self, PANEL_WIDTH, Search};
+use crate::dock::used::{self, Used};
 use crate::dock::view::{
     self, DockView, LABEL_DELAY_MS, LABEL_GAP, LABEL_HEIGHT, Model, SEARCH_X, Target as DockTarget,
     tile_id,
@@ -156,6 +157,8 @@ pub struct Panel {
     search: Option<OpenSearch>,
     /// The dock has the keyboard (search is open and focused): the caret blinks.
     search_focused: bool,
+    /// What people open, for the order in search.
+    used: Used,
     caret_timer: Option<RegistrationToken>,
     caret_blinks: u32,
     label: Option<OpenLabel>,
@@ -213,6 +216,7 @@ impl Panel {
         let pinned = load_pinned();
         let apps = apps::load_all();
         let mut app = Self {
+            used: Used::load(),
             compositor,
             layer_shell,
             fractional_manager,
@@ -276,6 +280,11 @@ impl Panel {
                     self.unknown.insert(id.to_owned());
                 }
             }
+        }
+        if self.used.windows(&state.windows, &self.apps, used::now())
+            && let Err(err) = self.used.save()
+        {
+            log::warn!("can't remember the opened app: {err:#}");
         }
         self.niri = state;
         self.rebuild();
@@ -737,7 +746,7 @@ impl Panel {
             .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         dock.layer.commit();
         dock.autohide.set_held(true, Instant::now());
-        let view = Search::new(&self.apps);
+        let view = Search::new(&self.apps, &self.used);
         let height = view.target_height() as u32;
         self.search = Some(OpenSearch {
             output: dock.output.clone(),
@@ -874,6 +883,7 @@ impl Panel {
         let now = Instant::now();
         open.view.set_query(
             &self.apps,
+            &self.used,
             query.clone(),
             self.appearance.reduce_motion,
             now,

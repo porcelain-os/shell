@@ -14,6 +14,7 @@ use porcelain_ui::theme::*;
 
 use crate::dock::apps::{self, App, Picture};
 use crate::dock::tile::{self, Fits, Place};
+use crate::dock::used::{self, Used};
 
 /// The panel's width, and its insets.
 pub const PANEL_WIDTH: f64 = token::search::WIDTH;
@@ -67,20 +68,32 @@ pub fn score(app: &App, query: &str) -> u32 {
     0
 }
 
-/// The apps that match `query`, best first; with no query, all of them by name.
-pub fn results<'a>(apps: &'a HashMap<String, App>, query: &str) -> Vec<&'a App> {
+/// The apps that match `query`, best first: an app that people use a lot, and lately, comes before
+/// one that they don't. The text still counts more: a name that starts with `query` stays above
+/// one that only has it as a keyword. With no query, the used apps come first and the rest by name.
+pub fn results<'a>(
+    apps: &'a HashMap<String, App>,
+    query: &str,
+    used: &Used,
+    now: u64,
+) -> Vec<&'a App> {
     let query = query.trim().to_lowercase();
-    let mut found: Vec<(&App, u32)> = apps
+    let mut found: Vec<(&App, u32, f64)> = apps
         .values()
-        .map(|a| (a, score(a, &query)))
-        .filter(|(_, s)| *s > 0)
+        .map(|a| (a, score(a, &query), used.points(&a.id, now)))
+        .filter(|(_, s, _)| *s > 0)
         .collect();
-    found.sort_by(|(a, sa), (b, sb)| {
-        sb.cmp(sa)
+    // Names that start with the query, or have a word that does, are equally good matches.
+    let group = |s: u32| if s >= 80 { 80 } else { s };
+    found.sort_by(|(a, sa, ua), (b, sb, ub)| {
+        group(*sb)
+            .cmp(&group(*sa))
+            .then_with(|| ub.total_cmp(ua))
+            .then_with(|| sb.cmp(sa))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.id.cmp(&b.id))
     });
-    found.into_iter().map(|(a, _)| a).collect()
+    found.into_iter().map(|(a, _, _)| a).collect()
 }
 
 /// Where `query` first appears in `name`, ignoring case: a byte range of `name`, for drawing
@@ -126,10 +139,10 @@ pub struct Listing {
 }
 
 impl Listing {
-    pub fn new(apps: &HashMap<String, App>, query: &str) -> Self {
+    pub fn new(apps: &HashMap<String, App>, query: &str, used: &Used) -> Self {
         Self {
             query: query.to_owned(),
-            entries: results(apps, query)
+            entries: results(apps, query, used, used::now())
                 .into_iter()
                 .map(|a| Entry {
                     id: a.id.clone(),
@@ -394,8 +407,8 @@ pub struct Search {
 }
 
 impl Search {
-    pub fn new(apps: &HashMap<String, App>) -> Self {
-        let listing = Listing::new(apps, "");
+    pub fn new(apps: &HashMap<String, App>, used: &Used) -> Self {
+        let listing = Listing::new(apps, "", used);
         let mut search = Self {
             height: Tween::at(listing.height()),
             listing,
@@ -418,11 +431,12 @@ impl Search {
     pub fn set_query(
         &mut self,
         apps: &HashMap<String, App>,
+        used: &Used,
         query: String,
         reduce_motion: bool,
         now: Instant,
     ) {
-        let listing = Listing::new(apps, &query);
+        let listing = Listing::new(apps, &query, used);
         for entry in &listing.entries {
             if !self.listing.entries.iter().any(|e| e.id == entry.id) {
                 let at = if reduce_motion {
@@ -615,7 +629,10 @@ mod tests {
     }
 
     fn names(apps: &HashMap<String, App>, q: &str) -> Vec<String> {
-        results(apps, q).iter().map(|a| a.name.clone()).collect()
+        results(apps, q, &Used::default(), 0)
+            .iter()
+            .map(|a| a.name.clone())
+            .collect()
     }
 
     #[test]
@@ -634,13 +651,40 @@ mod tests {
     }
 
     #[test]
+    fn used_apps_come_first() {
+        let a = apps();
+        let mut used = Used::default();
+        used.opened("porcelain-text-editor", 0);
+        let names = |q: &str| -> Vec<String> {
+            let found = results(&a, q, &used, 0);
+            found.iter().map(|a| a.name.clone()).collect()
+        };
+        assert_eq!(names(""), ["Text Editor", "Settings", "Terminal"]);
+        assert_eq!(names("te"), ["Text Editor", "Terminal"]);
+        // Used or not, a name that starts with the text beats one that only contains it.
+        used.opened("porcelain-settings", 0);
+        used.opened("porcelain-settings", 0);
+        let found = results(&a, "t", &used, 0);
+        assert_eq!(found.last().unwrap().name, "Settings");
+    }
+
+    #[test]
     fn heights_follow_the_demo() {
         let a = apps();
         // Label 30, three rows of 36, padding 6 and 6.
-        assert_eq!(Listing::new(&a, "").height(), 12. + 30. + 108.);
+        assert_eq!(
+            Listing::new(&a, "", &Used::default()).height(),
+            12. + 30. + 108.
+        );
         // Best match, then the other apps.
-        assert_eq!(Listing::new(&a, "te").height(), 12. + 60. + 60. + 36.);
-        assert_eq!(Listing::new(&a, "zzz").height(), 12. + 46.);
+        assert_eq!(
+            Listing::new(&a, "te", &Used::default()).height(),
+            12. + 60. + 60. + 36.
+        );
+        assert_eq!(
+            Listing::new(&a, "zzz", &Used::default()).height(),
+            12. + 46.
+        );
     }
 
     #[test]
@@ -658,7 +702,7 @@ mod tests {
             .map(|i| app(&format!("app{i:02}"), &format!("App {i:02}"), &[]))
             .map(|a| (a.id.clone(), a))
             .collect();
-        let mut s = Search::new(&many);
+        let mut s = Search::new(&many, &Used::default());
         assert_eq!(s.listing.entries.len(), 20);
         assert_eq!(s.target_height(), MAX_HEIGHT);
         // Down to the ninth row: the list scrolls one row.
@@ -680,12 +724,12 @@ mod tests {
     #[test]
     fn arrows_stay_in_the_list() {
         let a = apps();
-        let mut s = Search::new(&a);
+        let mut s = Search::new(&a, &Used::default());
         assert!(!s.step(-1));
         assert!(s.step(1));
         assert!(s.step(5));
         assert_eq!(s.selected, 2);
-        s.set_query(&a, "te".into(), false, Instant::now());
+        s.set_query(&a, &Used::default(), "te".into(), false, Instant::now());
         assert_eq!(s.selected, 0);
         assert_eq!(s.selected_entry().unwrap().name, "Terminal");
     }
@@ -693,7 +737,7 @@ mod tests {
     #[test]
     fn rows_lay_out_with_a_best_match() {
         let a = apps();
-        let listing = Listing::new(&a, "te");
+        let listing = Listing::new(&a, "te", &Used::default());
         let measure = |piece: &Piece| {
             let painted = piece.paint(1.).unwrap();
             Size {
@@ -726,7 +770,7 @@ mod tests {
             .map(|i| app(&format!("app{i:02}"), &format!("App {i:02}"), &[]))
             .map(|a| (a.id.clone(), a))
             .collect();
-        let listing = Listing::new(&many, "");
+        let listing = Listing::new(&many, "", &Used::default());
         for scale in [1., 1.25, 2.] {
             let tiles = |scroll: f64| {
                 let laid = layout(

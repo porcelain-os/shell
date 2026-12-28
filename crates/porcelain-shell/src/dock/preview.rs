@@ -276,7 +276,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         }))
         .map(|a| (a.id.clone(), a))
         .collect();
-        let listing = crate::dock::search::Listing::new(&apps, query);
+        let listing = crate::dock::search::Listing::new(&apps, query, &Default::default());
         let panel_h = px(listing.height(), scale);
         let laid = crate::dock::search::layout(
             &listing,

@@ -4155,6 +4155,8 @@ dependencies = [
  "log",
  "porcelain-ui",
  "rustix 1.1.6",
+ "serde",
+ "serde_json",
  "smithay-client-toolkit 0.21.1",
  "wayland-client",
  "wayland-protocols",
