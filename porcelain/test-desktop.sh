@@ -32,6 +32,7 @@ wait_for sway test -S "$dir/wayland-1"
 cat > "$dir/niri.kdl" <<'K'
 hotkey-overlay { skip-at-startup; }
 gestures { hot-corners { off; }; }
+layout { focus-ring { off; }; }
 output "winit" { scale 1.25; }
 window-rule { open-floating true; default-floating-position x=400 y=60 relative-to="top-left"; }
 K
