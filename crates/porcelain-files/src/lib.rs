@@ -1,7 +1,9 @@
 //! Files, Porcelain's file browser: the window around `porcelain-files-engine`.
 
+pub mod desk;
 pub mod disks;
 pub mod film;
+mod held;
 mod looks;
 mod model;
 mod openers;
@@ -20,7 +22,7 @@ mod words;
 mod work;
 
 pub use pane::Place;
-pub use window::{Files, open, run};
+pub use window::{Files, open, open_desktop, run};
 
 /// What Slint makes of ui/windows.slint.
 #[allow(clippy::all, clippy::pedantic)]

@@ -29,6 +29,22 @@ pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from)
 }
 
+/// The folder whose files are on the desktop.
+pub fn desktop() -> PathBuf {
+    let home = home();
+    let folder = user_folder(&user_dirs(&home), "DESKTOP", &home);
+    folder
+        .filter(|path| *path != home)
+        .unwrap_or_else(|| home.join("Desktop"))
+}
+
+/// What the user calls the usual folders.
+fn user_dirs(home: &Path) -> String {
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let config = config.unwrap_or_else(|| home.join(".config"));
+    fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default()
+}
+
 /// Where the trash of the home folder's disk keeps what is in it.
 pub fn trash_files() -> PathBuf {
     let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
@@ -39,9 +55,7 @@ pub fn trash_files() -> PathBuf {
 
 pub fn all(volumes: &[Volume]) -> Vec<Spot> {
     let home = home();
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let config = config.unwrap_or_else(|| home.join(".config"));
-    let user = fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default();
+    let user = user_dirs(&home);
     let mounts = fs::read("/proc/self/mountinfo").unwrap_or_default();
     let spot = |icon, name: &str, path: PathBuf, is_disk| Spot {
         icon,
@@ -53,6 +67,7 @@ pub fn all(volumes: &[Volume]) -> Vec<Spot> {
     };
     let mut spots = vec![spot("home", "Home", home.clone(), false)];
     let folders = [
+        ("monitor", "Desktop", "DESKTOP"),
         ("file-text", "Documents", "DOCUMENTS"),
         ("download", "Downloads", "DOWNLOAD"),
         ("image", "Pictures", "PICTURES"),

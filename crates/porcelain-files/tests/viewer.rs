@@ -72,6 +72,14 @@ impl Frames for Film {
 struct Asked(Mutex<Vec<String>>);
 
 impl Keeper for Asked {
+    fn show_terminal(&self, _: &Path) {
+        unreachable!()
+    }
+
+    fn show_wallpapers(&self) {
+        unreachable!()
+    }
+
     fn mount(&self, _: &Volume) -> Result<PathBuf, DiskTrouble> {
         unreachable!()
     }

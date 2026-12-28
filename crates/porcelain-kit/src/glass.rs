@@ -179,6 +179,18 @@ pub struct Over {
     pub scale: f32,
 }
 
+/// Where a picture is that fills the whole screen, as a wallpaper does: its left, top, width and
+/// height.
+pub fn fills((wide, high): (f32, f32), (width, height): (f32, f32)) -> [f32; 4] {
+    let by = (width / wide).max(height / high);
+    [
+        (width - wide * by) / 2.,
+        (height - high * by) / 2.,
+        wide * by,
+        high * by,
+    ]
+}
+
 /// Glass over a picture that is moved and zoomed. Works out only the part under the glass, from a
 /// small version of the picture, so it is quick enough to do for every step. It needs no more
 /// pixels than one for each [`over_picture_step`] on the screen.

@@ -23,6 +23,10 @@ pub trait Keeper: Send + Sync {
     fn show_folder(&self, folder: Option<&Path>);
     /// What is known about these, in a window of its own.
     fn show_properties(&self, of: Of);
+    /// The Terminal, in this folder.
+    fn show_terminal(&self, folder: &Path);
+    /// Settings, where the wallpaper is.
+    fn show_wallpapers(&self);
 }
 
 /// UDisks2. Each of these can take long, and has a connection of its own.
@@ -56,6 +60,14 @@ impl Keeper for System {
             }
         }
     }
+
+    fn show_terminal(&self, folder: &Path) {
+        run(Command::new("foot").arg("-D").arg(folder), Vec::new());
+    }
+
+    fn show_wallpapers(&self) {
+        run(&mut Command::new("porcelain-settings"), Vec::new());
+    }
 }
 
 /// Another window, as a program of its own: closing this one doesn't stop what it does.
@@ -66,8 +78,11 @@ fn start(args: impl IntoIterator<Item = impl AsRef<OsStr>>) {
 /// The same, with something to read for it.
 fn start_with(args: impl IntoIterator<Item = impl AsRef<OsStr>>, input: Vec<u8>) {
     let me = std::env::current_exe().unwrap_or_else(|_| "porcelain-files".into());
-    let mut window = Command::new(me);
-    match window.args(args).stdin(Stdio::piped()).spawn() {
+    run(Command::new(me).args(args), input);
+}
+
+fn run(window: &mut Command, input: Vec<u8>) {
+    match window.stdin(Stdio::piped()).spawn() {
         Ok(mut window) => drop(thread::spawn(move || {
             // It closes at the end of this, or the window would wait for more.
             let sent = window.stdin.take().map(|mut to| to.write_all(&input));

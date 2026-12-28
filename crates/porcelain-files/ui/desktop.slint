@@ -1,0 +1,377 @@
+// Files and folders on the desktop: columns from the top left, under the windows.
+import {
+    Art, Theme, Tokens, Colors, File, Glow, Ring, Icon, Touch, Carried, Opening, Over, OverGlass, Transfer,
+} from "@porcelain";
+import { Work } from "work.slint";
+
+// A name in one or two lines. The halo around it, faint copies near and far, keeps it readable on
+// any wallpaper.
+component Name inherits Rectangle {
+    in property <string> name;
+    in property <float> strength: 1;
+    private property <string> text: Art.fit-name(root.name, Tokens.desk-name, root.width, 2);
+    private property <length> far: Tokens.desk-halo-radius;
+    for place in [
+        { x: 0.17, y: 0 }, { x: -0.17, y: 0 }, { x: 0, y: 0.17 }, { x: 0, y: -0.17 },
+        { x: 0.17, y: 0.17 }, { x: -0.17, y: 0.17 }, { x: 0.17, y: -0.17 }, { x: -0.17, y: -0.17 },
+        { x: 0.34, y: 0 }, { x: -0.34, y: 0 }, { x: 0, y: 0.34 }, { x: 0, y: -0.34 },
+        { x: 0.34, y: 0.34 }, { x: -0.34, y: 0.34 }, { x: 0.34, y: -0.34 }, { x: -0.34, y: -0.34 },
+        { x: 0.6, y: 0.2 }, { x: -0.6, y: 0.2 }, { x: 0.2, y: 0.6 }, { x: 0.2, y: -0.6 },
+        { x: 0.6, y: -0.2 }, { x: -0.6, y: -0.2 }, { x: -0.2, y: 0.6 }, { x: -0.2, y: -0.6 },
+    ]: Text {
+        x: place.x * root.far;
+        y: place.y * root.far;
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        color: Colors.desktop-bottom;
+        opacity: root.strength * Tokens.desk-halo-strength * 0.2;
+        font-size: Tokens.desk-name;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+    }
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        color: Colors.text;
+        opacity: root.strength;
+        font-size: Tokens.desk-name;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+    }
+}
+
+// Works like the kit's `Files`: the app keeps the list, and which are chosen.
+export component DeskFiles inherits Rectangle {
+    in property <[File]> files;
+    in property <int> chosen;
+    in-out property <int> current: -1;
+    // Turning these gives it the keyboard. `enters` also goes on from the current one.
+    in property <int> enters;
+    in property <int> holds;
+    callback clicked(index: int, more: bool, range: bool);
+    callback opened(index: int);
+    // Boxes count along the columns, which are `down` long.
+    callback boxed(from-column: int, to-column: int, from-row: int, to-row: int, more: bool);
+    callback nothing;
+    callback everything;
+    callback grabbed(index: int);
+    callback takes(folder: int) -> bool;
+    callback dropped(folder: int, copy: bool);
+    callback menu(index: int, x: length, y: length);
+
+    private property <length> step-x: Tokens.desk-item-width + Tokens.desk-gap;
+    private property <length> step-y: Tokens.desk-item-height + Tokens.desk-gap;
+    out property <int> down: max(1, floor((root.height - Tokens.desk-top - Tokens.desk-bottom + Tokens.desk-gap) / root.step-y));
+    private property <int> total: root.files.length;
+    accessible-role: AccessibleRole.list;
+    accessible-label: "Desktop";
+    forward-focus: keys;
+
+    pure function place-x(index: int) -> length {
+        return Tokens.desk-left + floor(index / root.down) * root.step-x;
+    }
+    pure function place-y(index: int) -> length {
+        return Tokens.desk-top + Math.mod(index, root.down) * root.step-y;
+    }
+    // The file there, or -1: between two of them is the desktop.
+    pure function under(x: length, y: length) -> int {
+        return x < Tokens.desk-left || y < Tokens.desk-top || y >= Tokens.desk-top + root.down * root.step-y ? -1
+            : Math.mod((x - Tokens.desk-left) / 1px, root.step-x / 1px) >= Tokens.desk-item-width / 1px ? -1
+            : Math.mod((y - Tokens.desk-top) / 1px, root.step-y / 1px) >= Tokens.desk-item-height / 1px ? -1
+            : floor((x - Tokens.desk-left) / root.step-x) * root.down + floor((y - Tokens.desk-top) / root.step-y);
+    }
+    function go(to: int, range: bool) {
+        if root.total > 0 {
+            root.current = clamp(to, 0, root.total - 1);
+            root.clicked(root.current, false, range);
+        }
+    }
+    function show-menu() {
+        if root.current >= 0 && root.current < root.total && root.files[root.current].chosen {
+            root.menu(root.current, root.place-x(root.current) + Tokens.desk-item-width / 2, root.place-y(root.current) + Tokens.desk-item-height / 2);
+        } else {
+            root.menu(-1, Tokens.desk-left, Tokens.desk-top);
+        }
+    }
+    init => {
+        keys.focus();
+    }
+    changed enters => {
+        keys.focus();
+        root.go(root.current, false);
+    }
+    changed holds => {
+        keys.focus();
+    }
+
+    // While some are dragged over: the folder under the mouse, or -1 for the desktop.
+    private property <int> target: -1;
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.modifiers.control && event.text == " " {
+                if root.current >= 0 && root.current < root.total {
+                    root.clicked(root.current, true, false);
+                }
+            } else if event.text == Key.Menu || (event.text == Key.F10 && event.modifiers.shift) {
+                root.show-menu();
+            } else if event.modifiers.control && event.text.to-lowercase() == "a" {
+                root.everything();
+            } else if event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
+                return reject;
+            } else if event.text == Key.UpArrow {
+                root.go(root.current - 1, event.modifiers.shift);
+            } else if event.text == Key.DownArrow {
+                root.go(root.current + 1, event.modifiers.shift);
+            } else if event.text == Key.LeftArrow {
+                root.go(root.current < root.down ? root.current : root.current - root.down, event.modifiers.shift);
+            } else if event.text == Key.RightArrow {
+                root.go(root.current < 0 ? 0 : root.current + root.down, event.modifiers.shift);
+            } else if event.text == Key.Home {
+                root.go(0, event.modifiers.shift);
+            } else if event.text == Key.End {
+                root.go(root.total - 1, event.modifiers.shift);
+            } else if event.text == Key.Return && root.current >= 0 {
+                root.opened(root.current);
+            } else if event.text == Key.Escape {
+                root.nothing();
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+    }
+    // Behind the files: a press here lets go of all, and a drag draws a box.
+    ground := Touch {
+        width: 100%;
+        height: 100%;
+        private property <bool> boxing;
+        // With Ctrl, those in the box join the chosen ones.
+        private property <bool> more;
+        private property <length> left: min(self.pressed-x, self.mouse-x);
+        private property <length> top: min(self.pressed-y, self.mouse-y);
+        private property <length> right: max(self.pressed-x, self.mouse-x);
+        private property <length> bottom: max(self.pressed-y, self.mouse-y);
+        pointer-event(event) => {
+            self.noticed(event);
+            if event.kind == PointerEventKind.down {
+                keys.focus();
+                self.more = event.modifiers.control || event.modifiers.meta;
+                if !self.more {
+                    root.nothing();
+                }
+                if event.button == PointerEventButton.right {
+                    root.menu(-1, self.mouse-x, self.mouse-y);
+                }
+            }
+            if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                self.boxing = false;
+            }
+        }
+        moved => {
+            self.boxing = true;
+            root.boxed(
+                max(0, floor((self.left - Tokens.desk-left + Tokens.desk-gap) / root.step-x)),
+                floor((self.right - Tokens.desk-left) / root.step-x),
+                max(0, floor((self.top - Tokens.desk-top + Tokens.desk-gap) / root.step-y)),
+                min(root.down - 1, floor((self.bottom - Tokens.desk-top) / root.step-y)),
+                self.more);
+        }
+    }
+    landing := DropArea {
+        width: 100%;
+        height: 100%;
+        can-drop(event) => {
+            Carried.x = event.position.x;
+            Carried.y = event.position.y;
+            root.target = root.under(event.position.x, event.position.y);
+            if root.target >= root.total || root.target < 0 || !root.files[root.target].folder {
+                root.target = -1;
+            }
+            // They are from the desktop already, and none goes into itself.
+            if Carried.stopped || root.target < 0 || root.files[root.target].chosen {
+                return DragAction.none;
+            }
+            return root.takes(root.target) ? event.proposed-action : DragAction.none;
+        }
+        dropped(event) => {
+            // Said here as well: the files they were dragged from can be gone after this.
+            Carried.on = false;
+            if Carried.stopped {
+                return DragAction.none;
+            }
+            root.dropped(root.target, event.proposed-action == DragAction.copy);
+            return event.proposed-action;
+        }
+    }
+    // Counted, not one for each file: those are new ones after every click, and a double click needs
+    // the same one twice.
+    for i in root.total: drag := DragArea {
+        private property <File> file: root.files[i];
+        x: root.place-x(i);
+        y: root.place-y(i);
+        width: Tokens.desk-item-width;
+        height: Tokens.desk-item-height;
+        data: Art.carry();
+        allow-copy: true;
+        allow-move: true;
+        changed dragging => {
+            Carried.on = self.dragging;
+            if self.dragging {
+                Carried.stopped = false;
+                Carried.text = root.chosen > 1 ? root.chosen + " items" : drag.file.name;
+            }
+        }
+        touch := Touch {
+            private property <bool> was-chosen;
+            width: 100%;
+            height: 100%;
+            accessible-role: AccessibleRole.list-item;
+            accessible-label: drag.file.name;
+            accessible-description: drag.file.note;
+            accessible-item-index: i;
+            accessible-item-selectable: true;
+            accessible-item-selected: drag.file.chosen;
+            pointer-event(event) => {
+                self.noticed(event);
+                if event.kind == PointerEventKind.down {
+                    keys.focus();
+                    self.was-chosen = drag.file.chosen;
+                    root.current = i;
+                    if !drag.file.chosen || event.modifiers.control || event.modifiers.meta || event.modifiers.shift {
+                        root.clicked(i, event.modifiers.control || event.modifiers.meta, event.modifiers.shift);
+                    }
+                    root.grabbed(i);
+                    if event.button == PointerEventButton.right {
+                        root.menu(i, drag.x + self.mouse-x, drag.y + self.mouse-y);
+                    }
+                } else if event.kind == PointerEventKind.up {
+                    if self.was-chosen && event.button == PointerEventButton.left && !event.modifiers.control && !event.modifiers.meta && !event.modifiers.shift {
+                        root.clicked(i, false, false);
+                    }
+                }
+            }
+            double-clicked => {
+                root.opened(i);
+            }
+            Glow {
+                width: 100%;
+                height: 100%;
+                radius: Tokens.radius-card;
+                lit: landing.has-drag && Carried.on && root.target == i;
+            }
+            Rectangle {
+                border-radius: Tokens.radius-card;
+                background: drag.file.chosen ? Colors.selection : transparent;
+            }
+            Ring {
+                width: 100%;
+                height: 100%;
+                radius: Tokens.radius-card;
+                shown: i == root.current && keys.has-focus && Theme.keyboard;
+            }
+            if !drag.file.has-picture: Rectangle {
+                y: Tokens.desk-padding;
+                height: Tokens.desk-icon;
+                Image {
+                    private property <string> icon: drag.file.icon != "" ? drag.file.icon : drag.file.folder ? "folder" : "file";
+                    width: self.source.width * 1phx;
+                    height: self.source.height * 1phx;
+                    source: Art.icon-glow(self.icon, Tokens.desk-icon, 1px / 1phx);
+                    colorize: Colors.desktop-bottom;
+                    opacity: Tokens.desk-halo-strength;
+                }
+                Icon {
+                    width: 100%;
+                    height: 100%;
+                    name: drag.file.icon != "" ? drag.file.icon : drag.file.folder ? "folder" : "file";
+                    size: Tokens.desk-icon;
+                    lit: touch.has-hover;
+                    pressed: touch.pressed;
+                }
+            }
+            if drag.file.has-picture: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: Tokens.desk-padding;
+                width: Tokens.file-thumb-width;
+                height: Tokens.file-thumb-height;
+                border-radius: Tokens.radius-tile;
+                clip: true;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: drag.file.picture;
+                    image-fit: cover;
+                }
+            }
+            Name {
+                x: Tokens.space-small;
+                y: Tokens.desk-padding + Tokens.desk-icon + Tokens.desk-icon-gap;
+                width: parent.width - 2 * self.x;
+                height: 2 * Tokens.desk-line;
+                name: drag.file.name;
+            }
+        }
+    }
+    if ground.boxing: Rectangle {
+        x: round(ground.left / 1px) * 1px;
+        y: round(ground.top / 1px) * 1px;
+        width: round((ground.right - ground.left) / 1px) * 1px;
+        height: round((ground.bottom - ground.top) / 1px) * 1px;
+        border-radius: Tokens.desk-box-radius;
+        background: Colors.selection.with-alpha(Colors.selection.to-hsv().alpha * Tokens.desk-box-strength);
+        border-width: 1px;
+        border-color: Colors.accent.with-alpha(Tokens.desk-box-line-strength);
+    }
+}
+
+// What is being copied or moved, at the bottom right.
+export component DeskWorks inherits Opening {
+    in property <[Work]> works;
+    callback pause-changed(index: int, paused: bool);
+    callback stopped(index: int);
+    out property <Over> over: {
+        x: root.x,
+        y: root.y - root.away,
+        width: root.width,
+        height: root.height,
+        radius: Tokens.radius-card,
+        off: root.away,
+        shown: root.shown,
+    };
+    private property <bool> any: root.works.length > 0;
+    changed any => {
+        if root.any {
+            Theme.look();
+        }
+        root.open = root.any;
+    }
+    width: Tokens.dialog-width;
+    height: list.preferred-height;
+    OverGlass {
+        width: 100%;
+        height: 100%;
+    }
+    TouchArea { }
+    list := VerticalLayout {
+        padding: Tokens.space-medium;
+        padding-left: Tokens.space-large;
+        spacing: Tokens.space-medium;
+        for work[i] in root.works: Transfer {
+            icon: work.icon;
+            name: work.name;
+            under: work.under;
+            value: work.value;
+            paused: work.paused;
+            pause-changed(paused) => {
+                root.pause-changed(i, paused);
+            }
+            stopped => {
+                root.stopped(i);
+            }
+        }
+    }
+}

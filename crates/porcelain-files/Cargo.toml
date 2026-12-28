@@ -21,6 +21,8 @@ porcelain-theme.workspace = true
 porcelain-ui.workspace = true
 porcelain-video.workspace = true
 anyhow.workspace = true
+calloop.workspace = true
+calloop-wayland-source.workspace = true
 chrono.workspace = true
 dbus.workspace = true
 env_logger.workspace = true
@@ -36,13 +38,13 @@ raw-window-handle.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-slint = { workspace = true, features = ["raw-window-handle-06"] }
+slint = { workspace = true, features = ["raw-window-handle-06", "renderer-software"] }
+smithay-client-toolkit.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable"] }
 wayland-protocols-wlr.workspace = true
 
 [dev-dependencies]
-slint = { workspace = true, features = ["renderer-software"] }
 tiny-skia = { workspace = true, features = ["png-format"] }
 
 [build-dependencies]

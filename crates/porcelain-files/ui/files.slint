@@ -1,21 +1,15 @@
-// The Files window: places on the left, the open folder on the right.
+// The Files window: places on the left, the open folder on the right. The desktop is one, too, with
+// nothing of a window around it.
 import {
     PorcelainWindow, Art, Theme, Tokens, Picks, Choice, Joined, IconButton, Menus, MenuItem, UprightLine, Line,
     File, Files, FileList, FileColumn, FileColumns, Shelf, FileColumn, Preview, Fact, PathBar, Toolbar, StatusBar, Transfer, State, Scroller, Dialogs, Toasts,
-    Popover, Toggle, Slider, Segments, Small, Words, Middle, Field, Button, Dialog, Check,
+    Popover, Over, Toggle, Slider, Segments, Small, Words, Middle, Field, Button, Dialog, Check,
 } from "@porcelain";
 
 import { Opener, Opening } from "opener.slint";
 import { Getter, GetterStep } from "getter.slint";
-
-// Something that is being copied, moved or deleted.
-export struct Work {
-    icon: string,
-    name: string,
-    under: string,
-    value: float,
-    paused: bool,
-}
+import { Work } from "work.slint";
+import { DeskFiles, DeskWorks } from "desktop.slint";
 
 // Something in the view options that is on or off.
 component Option inherits HorizontalLayout {
@@ -40,6 +34,8 @@ component Option inherits HorizontalLayout {
 
 export component FilesWindow inherits PorcelainWindow {
     in property <string> name: "Files";
+    // It is the desktop: only its files, on the wallpaper.
+    in property <bool> desk;
     in property <[Choice]> places;
     in-out property <int> place;
     in property <[string]> path;
@@ -116,7 +112,7 @@ export component FilesWindow inherits PorcelainWindow {
     callback takes-step(index: int) -> bool;
     callback dropped-step(index: int, copy: bool);
     callback menu(column: int, index: int, x: length, y: length);
-    callback menu-picked(ticket: int, index: int);
+    callback menu-picked(ticket: int, index: int, inside: int);
     // What a key does; says whether there is such a key.
     callback act(what: string);
     callback typed(text: string);
@@ -125,6 +121,8 @@ export component FilesWindow inherits PorcelainWindow {
     // Called from other threads.
     callback news;
     callback settings-changed;
+    callback wallpaper-came;
+    callback likes-changed;
     callback disks-changed;
     callback sudo-changed;
     // Whether to turn it on, and to never ask again.
@@ -139,6 +137,18 @@ export component FilesWindow inherits PorcelainWindow {
     callback getter-go;
     callback getter-cancelled;
 
+    // What is open over the desktop, the lowest first. The windows on it are above everything here,
+    // so the desktop shows these over them.
+    out property <Over> over-works: working.over;
+    out property <Over> over-toast: root.toast-over;
+    out property <Over> over-question: root.question-over;
+    out property <Over> over-opener: opener.over;
+    out property <Over> over-getter: getter.over;
+    out property <Over> over-menu: root.menu-over;
+    out property <Over> over-inner: root.inner-over;
+    public function close-menu() {
+        Menus.close();
+    }
     public function show-menu(items: [MenuItem], x: length, y: length) -> int {
         return Menus.show(items, x, y, y, false);
     }
@@ -207,12 +217,12 @@ export component FilesWindow inherits PorcelainWindow {
 
     private property <int> answers: Menus.answer.count;
     changed answers => {
-        root.menu-picked(Menus.answer.ticket, Menus.answer.index);
+        root.menu-picked(Menus.answer.ticket, Menus.answer.index, Menus.answer.inside);
     }
 
     // The glass: niri blurs what's behind it.
     Rectangle {
-        background: Theme.glass;
+        background: root.desk ? transparent : Theme.glass;
     }
     FocusScope {
         private property <string> letter;
@@ -221,6 +231,10 @@ export component FilesWindow inherits PorcelainWindow {
         capture-key-pressed(event) => {
             // There the keys belong to the words.
             if root.types-path {
+                return reject;
+            }
+            // The desktop is one folder: there is nowhere else to go.
+            if root.desk && event.text != Key.Return {
                 return reject;
             }
             if event.modifiers.control && !event.modifiers.shift && event.text == Key.UpArrow {
@@ -265,7 +279,7 @@ export component FilesWindow inherits PorcelainWindow {
                     root.act(event.modifiers.shift ? "new-folder" : "new-window");
                 } else if self.letter == "i" {
                     root.act("properties");
-                } else if self.letter == "l" {
+                } else if self.letter == "l" && !root.desk {
                     root.type-path();
                 } else if self.letter == "w" {
                     root.act("close");
@@ -282,11 +296,11 @@ export component FilesWindow inherits PorcelainWindow {
                 }
                 return accept;
             }
-            if event.modifiers.alt && self.letter == "d" {
+            if event.modifiers.alt && self.letter == "d" && !root.desk {
                 root.type-path();
                 return accept;
             }
-            if event.modifiers.alt && self.letter == "p" {
+            if event.modifiers.alt && self.letter == "p" && !root.desk {
                 root.preview-changed(!root.preview);
                 return accept;
             }
@@ -295,7 +309,7 @@ export component FilesWindow inherits PorcelainWindow {
             }
             if event.text == Key.Delete {
                 root.act(event.modifiers.shift ? "delete" : "trash");
-            } else if event.text == Key.F4 {
+            } else if event.text == Key.F4 && !root.desk {
                 root.type-path();
             } else if event.text == Key.F2 {
                 root.act("rename");
@@ -310,7 +324,45 @@ export component FilesWindow inherits PorcelainWindow {
             }
             return accept;
         }
+        if root.desk: desktop := DeskFiles {
+            width: 100%;
+            height: 100%;
+            files: root.files;
+            chosen: root.chosen;
+            current <=> root.current;
+            enters: root.enters;
+            holds: root.holds;
+            clicked(i, more, range) => {
+                root.clicked(0, i, more, range);
+            }
+            opened(i) => {
+                root.opened(0, i);
+            }
+            // The app counts along rows: here those are the columns.
+            boxed(from-column, to-column, from-row, to-row, more) => {
+                root.boxed(0, self.down, from-row, to-row, from-column, to-column, more);
+            }
+            nothing => {
+                root.nothing(0);
+            }
+            everything => {
+                root.everything(0);
+            }
+            grabbed(i) => {
+                root.grabbed(0, i);
+            }
+            takes(folder) => {
+                return root.takes(0, folder);
+            }
+            dropped(folder, copy) => {
+                root.dropped(0, folder, copy);
+            }
+            menu(i, x, y) => {
+                root.menu(0, i, x, y);
+            }
+        }
         HorizontalLayout {
+            visible: !root.desk;
             Scroller {
                 width: Tokens.settings-sidebar-width;
                 content-height: side.preferred-height;
@@ -458,7 +510,7 @@ export component FilesWindow inherits PorcelainWindow {
                 vertical-stretch: 1;
                 if root.view != 2: Rectangle {
                     horizontal-stretch: 1;
-                    if root.view == 0: icons := Files {
+                    if root.view == 0 && !root.desk: icons := Files {
                         private property <int> enters: root.enters;
                         changed enters => {
                             self.enter();
@@ -563,7 +615,7 @@ export component FilesWindow inherits PorcelainWindow {
                         }
                     }
                     // Under the mouse is still the folder: it takes files and has a menu.
-                    if root.state-title != "": State {
+                    if root.state-title != "" && !root.desk: State {
                         width: 100%;
                         height: 100%;
                         icon: root.state-icon;
@@ -638,7 +690,7 @@ export component FilesWindow inherits PorcelainWindow {
                 Line {
                     inset: 0px;
                 }
-                if root.works.length > 0: VerticalLayout {
+                if root.works.length > 0 && !root.desk: VerticalLayout {
                     vertical-stretch: 0;
                     padding: Tokens.space-medium;
                     padding-left: Tokens.space-large;
@@ -662,6 +714,17 @@ export component FilesWindow inherits PorcelainWindow {
                     note: root.room;
                 }
             }
+        }
+    }
+    working := DeskWorks {
+        x: root.width - self.width - Tokens.desk-left;
+        y: root.height - self.height - Tokens.desk-bottom + self.away;
+        works: root.desk ? root.works : [];
+        pause-changed(i, paused) => {
+            root.pause-changed(i, paused);
+        }
+        stopped(i) => {
+            root.stopped(i);
         }
     }
     options := Popover {

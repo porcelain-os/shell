@@ -25,6 +25,18 @@ export struct MenuItem {
     items: [SubItem],
 }
 
+// Where something is that opened over the window, with the corners it has, and how much of it can be
+// seen while it comes and goes: from 0 to 1. `off` is how far it still has to go down.
+export struct Over {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    radius: length,
+    off: length,
+    shown: float,
+}
+
 export struct Answer {
     ticket: int,
     count: int,
@@ -180,6 +192,25 @@ component MenuRow inherits Rectangle {
 
 // What opens over everything: the menu, its inner menu, a drop-down list, suggestions, a label.
 export component MenuLayer inherits Rectangle {
+    // For the desktop, which shows them over the windows.
+    out property <Over> menu-over: {
+        x: menu.x,
+        y: menu.y - (menu.upward ? menu.away : -1 * menu.away),
+        width: menu.width,
+        height: menu.height,
+        radius: Tokens.radius-card,
+        off: menu.upward ? menu.away : -1 * menu.away,
+        shown: menu.shown,
+    };
+    out property <Over> inner-over: {
+        x: inside.x,
+        y: inside.y + inside.away,
+        width: inside.width,
+        height: inside.height,
+        radius: Tokens.radius-card,
+        off: -1 * inside.away,
+        shown: inside.shown,
+    };
     private property <bool> listing: Menus.choices.length > 0;
     private property <length> room: Tokens.space-small;
     // The row with the light on it, in the menu and in the inner one.
@@ -313,7 +344,7 @@ export component MenuLayer inherits Rectangle {
         open: root.open && !root.listing;
         width: max(Tokens.list-menu-narrowest, ceil(rows.preferred-width / 1px) * 1px);
         height: rows.preferred-height;
-        private property <bool> upward: Menus.at-y + self.height > root.height - root.room;
+        out property <bool> upward: Menus.at-y + self.height > root.height - root.room;
         x: clamp(Menus.to-left ? Menus.at-x - self.width : Menus.at-x, root.room, root.width - self.width - root.room);
         y: (self.upward ? max(root.room, Menus.up - self.height) + self.away : Menus.at-y - self.away);
         OverGlass {
@@ -367,8 +398,12 @@ export component MenuLayer inherits Rectangle {
         return Menus.items[0].tick || Menus.items[1].tick || Menus.items[2].tick || Menus.items[3].tick || Menus.items[4].tick || Menus.items[5].tick || Menus.items[6].tick || Menus.items[7].tick || Menus.items[8].tick || Menus.items[9].tick || Menus.items[10].tick || Menus.items[11].tick;
     }
 
+    pure function inner-has-tick() -> bool {
+        return root.inner-items[0].tick || root.inner-items[1].tick || root.inner-items[2].tick || root.inner-items[3].tick || root.inner-items[4].tick || root.inner-items[5].tick;
+    }
+
     // ---- The menu in the menu
-    Opening {
+    inside := Opening {
         open: root.open && root.inner >= 0;
         width: max(Tokens.list-menu-narrowest, ceil(inner-rows.preferred-width / 1px) * 1px);
         height: inner-rows.preferred-height;
@@ -386,7 +421,7 @@ export component MenuLayer inherits Rectangle {
             accessible-role: AccessibleRole.list;
             for item[i] in root.inner-items: MenuRow {
                 item: { icon: item.icon, text: item.text, key: item.key, tick: item.tick, off: item.off };
-                ticks: false;
+                ticks: root.inner-items.length > 0 && root.inner-has-tick();
                 lit: i == root.inner-at;
                 pressed: inner-touch.pressed;
                 accessible-role: AccessibleRole.list-item;

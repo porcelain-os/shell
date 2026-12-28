@@ -198,14 +198,7 @@ impl Login {
         let scale = window.window().scale_factor();
         let screen = window.window().size();
         let (width, height) = (screen.width as f32, screen.height as f32);
-        // Fills the screen, as the window shows it.
-        let by = (width / wide).max(height / high);
-        let place = [
-            (width - wide * by) / 2.,
-            (height - high * by) / 2.,
-            wide * by,
-            high * by,
-        ];
+        let place = glass::fills((*wide, *high), (width, height));
         let glass = [
             window.get_corner_x(),
             window.get_corner_y(),
