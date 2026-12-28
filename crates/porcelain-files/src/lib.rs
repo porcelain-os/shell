@@ -8,6 +8,7 @@ mod openers;
 mod pane;
 pub mod paper;
 pub mod pick;
+pub mod pinch;
 pub mod places;
 pub mod properties;
 pub mod sticks;

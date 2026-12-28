@@ -25,6 +25,7 @@ use slint::{
 };
 
 use crate::openers::{self, Openers};
+use crate::pinch;
 use crate::properties::Of;
 use crate::sticks::{self, Keeper};
 use crate::ui;
@@ -222,6 +223,7 @@ pub fn run(files: Vec<PathBuf>) -> anyhow::Result<()> {
     let viewer = open(files, Arc::new(loader::Glycin), Arc::new(sticks::System))?;
     slint::set_xdg_app_id(APP_ID)?;
     follow_settings(&viewer.window)?;
+    let _pinches = pinch::when_open(&viewer.window, |window, by| window.invoke_pinch(by));
     let end = viewer.window.run().context("the window stopped");
     viewer.app.end();
     end
@@ -380,6 +382,10 @@ fn connect(window: &ui::ViewerWindow, app: &Rc<App>) {
     on!(on_moved, |app, x, y| app.drag(x, y));
     on!(on_scrolled, |app, x, y, sideways, down, control| app
         .scrolled((x, y), sideways, down, control));
+    on!(on_pinched, |app, x, y, by| {
+        let at = app.on_screen((x, y));
+        app.change(false, |view| view.zoom(view.scale() * by, at));
+    });
     on!(on_toggled, |app, x, y| app.toggle((x, y)));
     on!(on_menu_asked, |app, x, y| app.show_menu(x, y));
     on!(on_menu_picked, |app, ticket, index, inside| {

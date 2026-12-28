@@ -29,6 +29,7 @@ use slint::{
 };
 
 use crate::openers::{self, Openers};
+use crate::pinch;
 use crate::properties::Of;
 use crate::sticks::{self, Keeper};
 use crate::ui;
@@ -218,6 +219,7 @@ pub fn run(path: PathBuf) -> anyhow::Result<()> {
     let paper = open(path, Arc::new(Locked::default()), Arc::new(sticks::System))?;
     slint::set_xdg_app_id(APP_ID)?;
     follow_settings(&paper.window)?;
+    let _pinches = pinch::when_open(&paper.window, |window, by| window.invoke_pinch(by));
     let end = paper.window.run().context("the window stopped");
     paper.app.end();
     end
@@ -399,6 +401,10 @@ fn connect(window: &ui::PaperWindow, app: &Rc<App>) {
     on!(on_released, |app| app.released());
     on!(on_scrolled, |app, x, y, sideways, down, control| app
         .scrolled((x, y), sideways, down, control));
+    on!(on_pinched, |app, x, y, by| {
+        let at = app.on_screen((x, y));
+        app.change(false, |view| view.zoom_to(view.zoom() * by, at));
+    });
     on!(on_bar_moved, |app, at| app.bar_moved(at));
     on!(on_list_moved, |app| app.fill());
     on!(on_turned_to, |app, page| app.turn_to(page.max(0) as usize));
