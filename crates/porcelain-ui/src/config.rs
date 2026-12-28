@@ -14,7 +14,7 @@
 //!   },
 //!   "dock": { "pinned": ["foot", "porcelain-settings"] },
 //!   "files": { "always_sudo": false },
-//!   "text_editor": { "tabs": false },
+//!   "text_editor": { "tabs": false, "save_after": 0.5 },
 //!   "input": {
 //!     "mouse": { "natural_scroll": false, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false },
 //!     "touchpad": {
@@ -69,7 +69,7 @@ pub const ABOUT: &str = "Porcelain settings. Change a value and save: it applies
     \"available\"), refresh_rate (optional) and scale (1.0 = 100%, 1.25, 1.5, 2.0...) for each \
     display. dock: pinned apps, by the name of their .desktop file. files: always_sudo \
     (starts in sudo mode, once that was allowed). text_editor: tabs (files open in tabs, not \
-    in a window each). input: mouse and touchpad \
+    in a window each) and save_after (minutes until a change is saved by itself, or \"never\"). input: mouse and touchpad \
     (speed -1.0 to 1.0, scroll_speed 1.0 = normal, right_click: corner or two_fingers) and keyboard (layouts, by xkb name, up to 4; \
     none keeps the one chosen when installing; switch_shortcut: super_space, alt_shift, \
     caps_lock or none; repeat_delay in milliseconds, repeat_rate per second). night_light: \
@@ -173,11 +173,22 @@ pub struct Files {
 }
 
 /// The Text Editor.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TextEditor {
     /// Files open in tabs, and not in a window each.
     pub tabs: bool,
+    /// How long after a change a file is saved by itself.
+    pub save_after: After,
+}
+
+impl Default for TextEditor {
+    fn default() -> Self {
+        Self {
+            tabs: false,
+            save_after: After::minutes(0.5),
+        }
+    }
 }
 
 /// Mouse, touchpad and keyboard. niri's `SetInput` request takes it as it is.
@@ -699,6 +710,16 @@ mod tests {
                 .text_editor
                 .tabs
         );
+    }
+
+    #[test]
+    fn text_is_saved_by_itself_unless_never() {
+        let after = |text| parse(text).unwrap().text_editor.save_after;
+        assert_eq!(after("{}"), After::minutes(0.5));
+        let tabs = r#"{"text_editor":{"tabs":true}}"#;
+        assert_eq!(after(tabs), After::minutes(0.5));
+        let never = r#"{"text_editor":{"save_after":"never"}}"#;
+        assert_eq!(after(never), After::NEVER);
     }
 
     #[test]

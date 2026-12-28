@@ -1,4 +1,4 @@
-import { ListRow, Line, Toggle } from "@porcelain";
+import { ListRow, Line, Toggle, Dropdown } from "@porcelain";
 import { Page, Group } from "page.slint";
 import { Settings } from "state.slint";
 
@@ -39,6 +39,18 @@ export component FilesPage inherits Page {
                 on <=> Settings.text-tabs;
                 toggled(on) => {
                     Settings.set-text-tabs(on);
+                }
+            }
+        }
+        Line { }
+        ListRow {
+            text: "Save automatically after";
+            Dropdown {
+                name: "Save automatically after";
+                choices: Settings.save-times;
+                current <=> Settings.save-time;
+                picked(index) => {
+                    Settings.set-save-time(index);
                 }
             }
         }

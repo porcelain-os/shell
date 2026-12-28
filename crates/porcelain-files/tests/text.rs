@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use common::{Desk, Screen};
 use porcelain_files::text::{Start, TextApp, open};
 use porcelain_files::ui;
+use porcelain_ui::config::After;
 use slint::platform::{Key, PointerEventButton};
 use slint::{ComponentHandle as _, Model as _};
 
@@ -99,6 +100,7 @@ fn the_editor() {
     finds(&desk);
     keeps(&desk);
     asks(&desk);
+    saves_by_itself(&desk);
     others_change_it(&desk);
     has_tabs(&desk);
     encodes(&desk);
@@ -335,6 +337,36 @@ fn asks(desk: &Desk) {
     assert_eq!(name(&screen), "New.md");
     screen.write("# Hi");
     saved(&mut screen, &path, "# Hi");
+}
+
+fn saves_by_itself(desk: &Desk) {
+    let path = desk.file("Itself.txt", "one");
+    let mut screen = show(desk, &[&path], false);
+    screen.write("a ");
+    screen.wait(300);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "one");
+    let soon = After::minutes(0.2 / 60.);
+    screen.files.app.save_after(soon);
+    screen.until("it is saved", |screen| name(screen) == "Itself");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "a one");
+    screen.write("b ");
+    screen.until("it is saved again", |screen| name(screen) == "Itself");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "a b one");
+    // Not over what another program wrote.
+    fs::write(&path, "theirs").unwrap();
+    screen.write("c ");
+    screen.wait(600);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+    screen.files.app.save_after(After::NEVER);
+    // A text without a name has no place to go.
+    let mut screen = show(desk, &[], false);
+    screen.files.app.save_after(soon);
+    screen.write("x");
+    screen.wait(600);
+    assert_eq!(name(&screen), "Untitled •");
+    screen.ctrl('w');
+    question(&mut screen);
+    answer(&mut screen, 0);
 }
 
 fn others_change_it(desk: &Desk) {

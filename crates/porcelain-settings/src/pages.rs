@@ -114,6 +114,7 @@ pub struct Times {
 
 const SCREEN_MINUTES: [f64; 7] = [1., 2., 5., 10., 15., 30., 60.];
 const SLEEP_MINUTES: [f64; 6] = [5., 10., 15., 30., 60., 120.];
+const SAVE_MINUTES: [f64; 4] = [0.25, 0.5, 1., 5.];
 
 impl Times {
     /// A time written into the file by hand is offered too.
@@ -128,6 +129,11 @@ impl Times {
             chosen: place.unwrap_or(times.len() - 1),
             times,
         }
+    }
+
+    /// When the Text Editor saves by itself.
+    pub fn save(after: After) -> Self {
+        Self::new(SAVE_MINUTES, after)
     }
 
     pub fn screen(idle: Idle) -> Self {
@@ -409,6 +415,15 @@ mod tests {
         let sleep = Times::sleep(idle);
         assert_eq!(sleep.words()[..2], ["30 seconds", "10 minutes"]);
         assert_eq!(sleep.chosen, 0);
+    }
+
+    #[test]
+    fn times_to_save() {
+        let save = Times::save(After::minutes(0.5));
+        let words = ["15 seconds", "30 seconds", "1 minute", "5 minutes", "Never"];
+        assert_eq!(save.words(), words);
+        assert_eq!(save.chosen, 1);
+        assert_eq!(Times::save(After::NEVER).chosen, 4);
     }
 
     #[test]

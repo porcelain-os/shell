@@ -274,7 +274,7 @@ displays in it, with the resolutions they offer.
     "battery": { "screen_off": 5, "sleep": 15 },
     "charger": { "screen_off": 10, "sleep": "never" }
   },
-  "text_editor": { "tabs": false }
+  "text_editor": { "tabs": false, "save_after": 0.5 }
 }
 ```
 
@@ -328,6 +328,8 @@ sockets in `$XDG_RUNTIME_DIR/porcelain/text-editor`, so a file that is open alre
   and kept.
 - It never writes as root. A file that only the system can change is read only, with "Save a copy".
 - Tabs are off; `text_editor.tabs` in the settings turns them on.
+- A file is saved by itself half a minute after a change (`text_editor.save_after`: minutes, or
+  "never"). Not one that has no name yet, or that another program changed meanwhile.
 
 ## Viewer
 

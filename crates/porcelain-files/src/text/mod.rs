@@ -25,7 +25,7 @@ use porcelain_text::file::{self, Encoding, Ending, Opened, Stamp, Trouble};
 use porcelain_text::find::{self, Wanted};
 use porcelain_text::{Chosen, How, Rope, kept};
 use porcelain_theme::font;
-use porcelain_ui::config;
+use porcelain_ui::config::{self, After};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use serde::{Deserialize, Serialize};
@@ -183,6 +183,8 @@ struct State {
     at: usize,
     ids: u64,
     tabs: bool,
+    /// How long after a change a file is saved by itself.
+    save_after: After,
     likes: Likes,
     menu: (i32, Vec<Vec<Option<Act>>>),
     asking: Option<(i32, Answered)>,
@@ -219,6 +221,7 @@ pub struct App {
     /// What is being written right now.
     saves: RefCell<Vec<thread::JoinHandle<()>>>,
     keeps: Timer,
+    autosaves: Timer,
     counts: Timer,
     /// Says when something in the files' folders changes.
     folders: Option<Arc<OwnedFd>>,
@@ -235,7 +238,8 @@ pub struct TextApp {
 }
 
 pub fn run(start: Start) -> anyhow::Result<()> {
-    let tabs = config::load().is_ok_and(|settings| settings.text_editor.tabs);
+    let likes = config::load().unwrap_or_default().text_editor;
+    let tabs = likes.tabs;
     let mut files: Vec<_> = start.files.iter().map(|path| whole(path)).collect();
     let wanted = !files.is_empty();
     files.retain(|path| !others::ask(Wish::Show, path));
@@ -254,6 +258,7 @@ pub fn run(start: Start) -> anyhow::Result<()> {
     };
     slint::set_xdg_app_id(APP_ID)?;
     follow_settings(&text.window)?;
+    text.app.save_after(likes.save_after);
     text.app.follow_folders()?;
     let _mine = text.app.listen();
     let end = text.window.run().context("the window stopped");
@@ -341,6 +346,7 @@ pub fn open(start: Start, tabs: bool) -> anyhow::Result<Option<TextApp>> {
             at: 0,
             ids: ids.start,
             tabs,
+            save_after: After::NEVER,
             likes: Likes::load(),
             menu: (-1, Vec::new()),
             asking: None,
@@ -357,6 +363,7 @@ pub fn open(start: Start, tabs: bool) -> anyhow::Result<Option<TextApp>> {
         told,
         saves: RefCell::default(),
         keeps: Timer::default(),
+        autosaves: Timer::default(),
         counts: Timer::default(),
         folders: folders.ok().map(Arc::new),
         asks: Cell::new(false),
@@ -505,6 +512,7 @@ fn connect(window: &ui::TextWindow, app: &Rc<App>) {
         show_settings(&app.window());
         if let Ok(settings) = config::load() {
             app.state.borrow_mut().tabs = settings.text_editor.tabs;
+            app.save_after(settings.text_editor.save_after);
             app.show();
         }
     });
@@ -707,6 +715,7 @@ impl App {
 
     fn after_change(&self) {
         self.keep_soon();
+        self.autosave_soon();
         self.count_soon();
         if self.state.borrow().find.open
             && let Some(app) = self.me.upgrade()
@@ -1200,7 +1209,7 @@ impl App {
             Told::Opened(id, path, Err(trouble)) => self.not_opened(id, &path, &trouble),
             Told::Saved(id, version, path, Ok(stamp), then) => {
                 let again = self.doc(id, |doc| {
-                    doc.saving = false;
+                    (doc.saving, doc.by_hand) = (false, false);
                     doc.text.was_saved(version);
                     doc.path = Some(whole(&path));
                     doc.stamp = Some(stamp);
@@ -1213,6 +1222,7 @@ impl App {
                 });
                 self.watch();
                 self.keep_soon();
+                self.autosave_soon();
                 self.show();
                 if let Some((path, then)) = again.flatten() {
                     return self.write(id, path, then);
@@ -1225,7 +1235,9 @@ impl App {
                 }
             }
             Told::Saved(id, _, path, Err(trouble), then) => {
-                self.doc(id, |doc| (doc.saving, doc.again) = (false, None));
+                self.doc(id, |doc| {
+                    (doc.saving, doc.by_hand, doc.again) = (false, true, None);
+                });
                 self.not_saved(id, path, trouble, then);
             }
             Told::Kept(id, version, took) => {
@@ -1432,6 +1444,49 @@ impl App {
                     thread::spawn(move || keep_now(keep, &tell));
                 }
             });
+    }
+
+    /// `After::NEVER` turns it off.
+    pub fn save_after(&self, after: After) {
+        let before = std::mem::replace(&mut self.state.borrow_mut().save_after, after);
+        if before != after {
+            self.autosaves.stop();
+            self.autosave_soon();
+        }
+    }
+
+    /// Counts from the first change on, so that someone who writes all the time is saved, too.
+    fn autosave_soon(&self) {
+        let after = {
+            let state = self.state.borrow();
+            let any = state.docs.iter().any(Doc::saves_itself);
+            state.save_after.duration().filter(|_| any)
+        };
+        let Some(after) = after.filter(|_| !self.autosaves.running()) else {
+            return;
+        };
+        let weak = self.me.clone();
+        self.autosaves
+            .start(slint::TimerMode::SingleShot, after, move || {
+                if let Some(app) = weak.upgrade() {
+                    app.autosave();
+                }
+            });
+    }
+
+    fn autosave(self: &Rc<Self>) {
+        let ready: Vec<_> = {
+            let state = self.state.borrow();
+            let docs = state.docs.iter().filter(|doc| doc.saves_itself());
+            docs.filter_map(|doc| Some((doc.id, doc.path.clone()?, doc.stamp)))
+                .collect()
+        };
+        for (id, path, stamp) in ready {
+            // Gone, or changed by someone else: that is for whoever writes to decide.
+            if Stamp::at(&path) == stamp {
+                self.write(id, path, Then::Stay);
+            }
+        }
     }
 
     /// The window has gone. What isn't saved, because nobody was asked, is kept.

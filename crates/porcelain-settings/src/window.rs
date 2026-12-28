@@ -208,6 +208,12 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
     on!(on_set_text_tabs, |settings, _state, on| {
         settings.text_editor.tabs = on
     });
+    on!(on_set_save_time, |settings, _state, index| {
+        let times = Times::save(settings.text_editor.save_after).times;
+        if let Some(time) = times.get(index as usize) {
+            settings.text_editor.save_after = *time;
+        }
+    });
     on!(on_set_resolution, |settings, state, id, index| {
         state.pick(settings, &id, |screen, display| {
             screen.pick_resolution(index as usize, display);
@@ -682,6 +688,9 @@ fn show_settings(window: &ui::SettingsWindow, state: &mut State) {
 
     let can = state.status.clone().unwrap_or_default();
     page.set_text_tabs(state.settings.text_editor.tabs);
+    let save = Times::save(state.settings.text_editor.save_after);
+    page.set_save_times(words(&save.words()));
+    page.set_save_time(save.chosen as i32);
     page.set_sudo_offered(state.may_sudo);
     page.set_sudo_allowed(state.sudo);
     page.set_sudo_always(state.sudo && state.settings.files.always_sudo);
