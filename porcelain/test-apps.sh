@@ -80,7 +80,6 @@ try() {
   is "nothing of it is left" "$(apps)$(find "$home/.local" -name '*smallapp*' | wc -l)" 0
   is "and nothing of its system" "$(ls "$data/$kind" 2>/dev/null | xargs)" ""
   is "but its document" "$(cat "$home/Documents/mine")" x
-  [ $bad = 0 ] || cat "$work/$kind.err"
   return $bad
 }
 try deb-tester debian deb & one=$!
@@ -88,4 +87,6 @@ try rpm-tester fedora rpm & two=$!
 bad=0
 wait $one || bad=1
 wait $two || bad=1
+# What the programs said, if it matters.
+[ $bad = 0 ] || tail -n 40 "$work"/*.err
 exit $bad
