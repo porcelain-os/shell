@@ -195,7 +195,7 @@ fn remove_all(asides: &mut [Aside], more: Vec<PathBuf>, teller: &mut Teller, rep
         teller.now.all_items = all.saturating_sub(asides.len() as u64);
         teller.phase(Phase::Working);
         asides
-            .iter()
+            .iter_mut()
             .try_for_each(|aside| aside.remove(teller, report))
     });
     if let Err(fault) = result {
@@ -268,6 +268,11 @@ fn note_of(name: &OsStr) -> OsString {
 struct Aside {
     bin: PathBuf,
     folder: PathBuf,
+    /// If it was the whole trash: the names of what is to go. Another program that was just moving
+    /// something there can be so late that it still lands in here.
+    ours: Option<HashSet<OsString>>,
+    /// The notes that went back without a thing, which is about to follow.
+    waiting: HashSet<OsString>,
     /// Locked for as long as we are here.
     #[expect(dead_code, reason = "closing it lets go")]
     lock: File,
@@ -292,6 +297,8 @@ impl Aside {
         Ok(Self {
             bin: bin.to_path_buf(),
             folder,
+            ours: None,
+            waiting: HashSet::new(),
             lock,
         })
     }
@@ -430,11 +437,23 @@ impl Aside {
                 self.put_back(&name, &self.info())?;
             }
         }
+        self.ours = Some(ours.iter().map(|&name| name.to_owned()).collect());
+        self.notes_back()?;
+        // From here on it doesn't go back by itself.
+        self.mark(SORTING, GONE)
+    }
+
+    fn is_ours(&self, name: &OsStr) -> bool {
+        self.ours.as_ref().is_none_or(|ours| ours.contains(name))
+    }
+
+    /// The notes of what isn't ours.
+    fn notes_back(&mut self) -> Result<(), Fault> {
         for entry in fs::read_dir(self.info())?.flatten() {
             let note = entry.file_name();
             let name = note.as_bytes().strip_suffix(INFO.as_bytes());
             let name = OsStr::from_bytes(name.unwrap_or_default());
-            if ours.contains(name) {
+            if self.is_ours(name) {
                 continue;
             }
             // Its thing came after us, or is about to.
@@ -447,12 +466,15 @@ impl Aside {
                         .map_or(true, |age| age < SOON),
                 )
             };
-            if bin.join("files").join(name).symlink_metadata().is_ok() || new() == Some(true) {
-                let _ = sys::place(&entry.path(), &bin.join("info").join(&note));
+            let there = self.bin.join("files").join(name).symlink_metadata().is_ok();
+            if (there || new() == Some(true))
+                && sys::place(&entry.path(), &self.bin.join("info").join(&note)).is_ok()
+                && !there
+            {
+                self.waiting.insert(name.to_owned());
             }
         }
-        // From here on it doesn't go back by itself.
-        self.mark(SORTING, GONE)
+        Ok(())
     }
 
     /// What is to happen with it, if we don't get to.
@@ -467,8 +489,8 @@ impl Aside {
         Ok(())
     }
 
-    /// Removes everything in it. What can't be removed stays, and is in the report.
-    fn remove(&self, teller: &mut Teller, report: &mut Report) -> Result<(), Fault> {
+    /// Removes all that is ours. What can't be removed stays, and is in the report.
+    fn remove(&mut self, teller: &mut Teller, report: &mut Report) -> Result<(), Fault> {
         let files = match File::open(self.files()) {
             // Cut off when it was already empty, or not even filled yet.
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -490,6 +512,15 @@ impl Aside {
                     continue;
                 }
                 teller.control.check()?;
+                let known = OsStr::from_bytes(name.to_bytes());
+                if !self.is_ours(known) {
+                    match self.put_back(known, &self.info()) {
+                        Ok(()) => some = true,
+                        // It can the next time.
+                        Err(_) => drop(stuck.insert(name.to_owned())),
+                    }
+                    continue;
+                }
                 let result = match unlinkat(&files, name, AtFlags::empty()) {
                     Ok(()) => teller.did_one(),
                     Err(Errno::NOENT) => Ok(()),
@@ -525,6 +556,7 @@ impl Aside {
                 break;
             }
         }
+        self.notes_back()?;
         // Notes without a thing.
         if stuck.is_empty() {
             sys::remove_inside(&self.info(), &mut || teller.control.check())?;
@@ -572,7 +604,8 @@ impl Aside {
         for new in same.chain(numbered) {
             let to = self.bin.join("info").join(note_of(&new));
             // Another program has the name, and moves its thing there any moment.
-            if !noted && fs::symlink_metadata(&to).is_ok() {
+            let is_its = self.waiting.contains(&new);
+            if !noted && !is_its && fs::symlink_metadata(&to).is_ok() {
                 continue;
             }
             if noted && to != note {
@@ -607,5 +640,61 @@ fn swap(one: &Path, empty: &Path) -> io::Result<()> {
             }
         }
         result => Ok(result?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Quiet;
+
+    /// Another program looked up the trash right before it was moved aside, and only then puts its
+    /// thing there. Some disks don't even show it to who began to look before.
+    #[test]
+    fn who_comes_too_late_stays() {
+        let bin = std::env::temp_dir().join(format!("porcelain-late-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&bin);
+        for part in ["files", "info"] {
+            fs::create_dir_all(bin.join(part)).unwrap();
+        }
+        let thing = |at: &Path, name: &str| fs::write(at.join("files").join(name), name).unwrap();
+        let note = |at: &Path, name: &str| {
+            fs::write(at.join("info").join(format!("{name}.trashinfo")), name).unwrap();
+        };
+        for name in ["one", "two"] {
+            note(&bin, name);
+            thing(&bin, name);
+        }
+        // Its note is here in time.
+        note(&bin, "a bit late");
+        let ours = HashSet::from(["one", "two"].map(OsStr::new));
+        let mut aside = Aside::take_whole(&bin, &ours).unwrap();
+        thing(&aside.folder, "a bit late");
+        // Nothing of this one is.
+        note(&aside.folder, "late");
+        thing(&aside.folder, "late");
+        // And of this one only the note is late.
+        note(&aside.folder, "half");
+        thing(&bin, "half");
+
+        let control = Control::new();
+        let mut quiet = Quiet;
+        let mut teller = Teller::new(&control, &mut quiet);
+        let mut report = Report::default();
+        aside.remove(&mut teller, &mut report).unwrap();
+        aside.back();
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+
+        let list = |part: &str| {
+            let all = fs::read_dir(bin.join(part)).unwrap();
+            let mut all: Vec<_> = all.map(|one| one.unwrap().file_name()).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(list("files"), ["a bit late", "half", "late"]);
+        let notes = ["a bit late.trashinfo", "half.trashinfo", "late.trashinfo"];
+        assert_eq!(list("info"), notes);
+        assert_eq!(list("").len(), 2, "nothing is left aside");
+        fs::remove_dir_all(&bin).unwrap();
     }
 }
