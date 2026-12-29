@@ -502,6 +502,8 @@ checks the picture and the settings file (it needs grim too).
 `porcelain/test-settings-pages.sh target/release/porcelain-settings` uses every control of the
 Night light, Mouse, Touchpad, Keyboard, Power and Files pages with the keyboard, and checks what the
 settings file says after each.
+`porcelain/test-login.sh target/release/porcelain-login` logs two made-up people in on the login screen,
+with a stand-in for greetd. It writes to system folders, so it only runs in a container.
 `porcelain/test-text.sh target/release/porcelain-files` writes in the Text Editor, saves, opens its
 menu, and ends it in the middle of a sentence to see that the text comes back.
 `porcelain/test-viewer.sh target/release/porcelain-files` opens pictures and PDFs in the Viewer with

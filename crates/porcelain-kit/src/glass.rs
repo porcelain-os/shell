@@ -4,7 +4,7 @@
 //! menu or dialog that opens over the window's own content takes a picture of it once, when it
 //! opens: blurred, more colorful, and with its brightness evened out so words stay readable.
 
-use porcelain_theme::{menu_glass, window_glass};
+use porcelain_theme::{login, menu_glass, window_glass};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 /// Colors as numbers from 0 to 1, small enough to blur fast.
@@ -93,6 +93,27 @@ impl Small {
         }
     }
 
+    /// Keeps it bright enough for dark words, or dark enough for white ones, whatever the picture.
+    fn hold_back(&mut self, dark: bool) {
+        let limit = linear(if dark {
+            login::WALLPAPER_DARK_BRIGHTEST
+        } else {
+            login::WALLPAPER_LIGHT_DARKEST
+        } as f32);
+        for p in &mut self.pixels {
+            let bright = luminance(*p);
+            if dark && bright > limit {
+                *p = p.map(|v| unlinear(linear(v) * limit / bright));
+            } else if !dark && bright < limit {
+                let white = (limit - bright) / (1. - bright);
+                *p = p.map(|v| {
+                    let v = linear(v);
+                    unlinear(v + (1. - v) * white)
+                });
+            }
+        }
+    }
+
     /// More colorful, and even enough for words on it.
     fn as_menu(&mut self, dark: bool) {
         let (saturation, contrast, brightness) = if dark {
@@ -152,6 +173,27 @@ impl Small {
         }
         out
     }
+}
+
+/// A color's part as an amount of light, and back.
+fn linear(v: f32) -> f32 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn unlinear(v: f32) -> f32 {
+    if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1. / 2.4) - 0.055
+    }
+}
+
+fn luminance(c: [f32; 3]) -> f32 {
+    0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
 }
 
 /// Cheap even noise (xorshift).
@@ -287,6 +329,87 @@ impl Behind {
     }
 }
 
+/// A wallpaper turned into soft color, for a screen that has something else to say, with a window's
+/// glass over it.
+pub struct Soft {
+    small: Small,
+    /// Where the picture is on the screen, and how many screen pixels one of the small ones is.
+    left: f32,
+    top: f32,
+    by: f32,
+    screen: (u32, u32),
+    dark: bool,
+}
+
+impl Soft {
+    /// The picture fills the screen (its size in screen pixels), as a wallpaper does.
+    pub fn new(
+        picture: &SharedPixelBuffer<Rgba8Pixel>,
+        screen: (u32, u32),
+        dark: bool,
+        scale: f32,
+    ) -> Self {
+        let size = (picture.width() as f32, picture.height() as f32);
+        let [left, top, wide, _] = fills(size, (screen.0 as f32, screen.1 as f32));
+        // In pixels of the picture. A blur this soft looks the same at a fraction of the size.
+        let grown = wide / size.0;
+        let sigma = login::WALLPAPER_BLUR as f32 * scale / grown;
+        let by = ((sigma / 4.) as usize).max(1);
+        let mut small = Small::new(picture, by, [0; 3]);
+        small.blur(sigma / by as f32);
+        if dark {
+            small.saturate(login::WALLPAPER_DARK_SATURATION as f32);
+            small.even_out(1., login::WALLPAPER_DARK_BRIGHTNESS as f32);
+        } else {
+            small.saturate(login::WALLPAPER_LIGHT_SATURATION as f32);
+        }
+        small.hold_back(dark);
+        Self {
+            small,
+            left,
+            top,
+            by: by as f32 * grown,
+            screen,
+            dark,
+        }
+    }
+
+    fn part(&self, small: &Small, x: f32, y: f32, size: (u32, u32), grain: Grain) -> Image {
+        let from = (x - self.left, y - self.top);
+        Image::from_rgba8(small.grown(from, size, self.by, grain))
+    }
+
+    /// The whole screen. The grain is only there so that soft colors don't show steps.
+    pub fn whole(&self) -> Image {
+        let faint = Grain {
+            amount: window_glass::DARK_NOISE as f32,
+            ..grain(self.dark)
+        };
+        self.part(&self.small, 0., 0., self.screen, faint)
+    }
+
+    /// A window's glass over it, without the tint: its left, top, width and height in screen pixels.
+    pub fn glass(&self, place: [f32; 4]) -> Image {
+        let [x, y, w, h] = place.map(f32::round);
+        if w < 1. || h < 1. || w > 8192. || h > 8192. {
+            return Image::default();
+        }
+        let mut small = Small {
+            width: self.small.width,
+            height: self.small.height,
+            pixels: self.small.pixels.clone(),
+        };
+        // Its own blur can't be seen on something this soft.
+        small.saturate(if self.dark {
+            window_glass::DARK_SATURATION
+        } else {
+            window_glass::LIGHT_SATURATION
+        } as f32);
+        small.hold_back(self.dark);
+        self.part(&small, x, y, (w as u32, h as u32), grain(self.dark))
+    }
+}
+
 /// A window's glass over a picture, without the tint: for the gallery, which draws its own
 /// desktop. On the real one this is the compositor's work.
 pub fn behind_window(
@@ -347,17 +470,6 @@ mod tests {
     use super::*;
     use porcelain_theme::{Color, DARK, LIGHT};
 
-    fn luminance(c: [f32; 3]) -> f32 {
-        let f = |v: f32| {
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
-    }
-
     fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
@@ -396,6 +508,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn mean(picture: &Image) -> [f32; 3] {
+        let picture = picture.to_rgba8().unwrap();
+        let all = picture.as_slice();
+        let mean = |f: fn(&Rgba8Pixel) -> u8| {
+            all.iter().map(|p| f32::from(f(p))).sum::<f32>() / all.len() as f32 / 255.
+        };
+        [mean(|p| p.r), mean(|p| p.g), mean(|p| p.b)]
+    }
+
+    #[test]
+    fn words_on_a_soft_wallpaper_can_be_read_whatever_it_is() {
+        let steps = [0u8, 85, 170, 255];
+        for (dark, palette) in [(false, LIGHT), (true, DARK)] {
+            for i in 0..64 {
+                let [r, g, b] = [i / 16, i / 4 % 4, i % 4].map(|i| steps[i]);
+                let mut wallpaper = SharedPixelBuffer::<Rgba8Pixel>::new(48, 27);
+                let color = Rgba8Pixel::new(r, g, b, 255);
+                wallpaper.make_mut_slice().fill(color);
+                let soft = Soft::new(&wallpaper, (96, 54), dark, 1.);
+                let card = mean(&soft.glass([10., 10., 60., 30.]));
+                let card = over(palette.window_tint, card);
+                let field = over(palette.field, card);
+                for (what, words, ground) in [
+                    ("the time", palette.text, mean(&soft.whole())),
+                    ("the name", palette.text, card),
+                    ("the hint", palette.secondary_text, field),
+                    ("wrong password", palette.red_words, field),
+                ] {
+                    let seen = contrast(over(words, ground), ground);
+                    assert!(seen >= 4.4, "{what} over {r} {g} {b}, dark {dark}: {seen}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_soft_wallpaper_lies_where_the_sharp_one_does() {
+        // Twice as wide as the screen: the sides are cut off. Dark left, bright right.
+        let mut wallpaper = SharedPixelBuffer::<Rgba8Pixel>::new(400, 100);
+        for (i, pixel) in wallpaper.make_mut_slice().iter_mut().enumerate() {
+            let v = if i % 400 < 200 { 0 } else { 80 };
+            *pixel = Rgba8Pixel::new(v, v, v, 255);
+        }
+        let soft = Soft::new(&wallpaper, (1600, 800), true, 1.);
+        let whole = soft.whole().to_rgba8().unwrap();
+        assert_eq!((whole.width(), whole.height()), (1600, 800));
+        let at = |x: usize| f32::from(whole.as_slice()[400 * 1600 + x].g);
+        assert!(at(20) < 4. && at(1580) > 40., "{} {}", at(20), at(1580));
+        let middle = (at(20) + at(1580)) / 2.;
+        assert!((at(800) - middle).abs() < 6., "{} {middle}", at(800));
     }
 
     #[test]

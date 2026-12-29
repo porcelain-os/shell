@@ -11,6 +11,7 @@ itself, without written permission from Porcelain OS.
 ## Porcelain OS artwork in this repository
 
 - `data/logo.png`: the logo, on the dock's launcher button
+- `data/logo-large.png`: the same, large, on the card of the login screen
 - `docs/settings-light.png`, `docs/settings-dark.png`: pictures of the Settings window
 - `docs/banner-light.png`, `docs/banner-dark.png`: pictures of the banner
 

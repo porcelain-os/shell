@@ -1,12 +1,38 @@
-// The login screen: the wallpaper with its logo in full view, the time at the top, the name and the
-// password field at the bottom, and what the computer itself can do in the corner.
+// The login screen: the wallpaper turned into soft color, the time at the top, a glass card in the
+// middle with the person and the password, and what the computer itself can do in the corner.
 import {
-    Tokens, Colors, Theme, Art, Words, Small, Field, IconButton, OverGlass, Middle, Press, PorcelainWindow,
+    Tokens, Colors, Theme, Art, Words, Field, Icon, IconButton, Slab, Edge, Middle, Press, PorcelainWindow,
 } from "@porcelain";
 export { Theme, Art, Colors }
 
+// A person's picture.
+component Face inherits Rectangle {
+    in property <length> size;
+    in property <length> icon;
+    in property <bool> main;
+    width: root.size;
+    height: root.size;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    Slab {
+        width: 100%;
+        height: 100%;
+        main: root.main;
+    }
+    Icon {
+        width: 100%;
+        height: 100%;
+        name: "user";
+        size: root.icon;
+        ink: root.main ? Colors.main-text : Colors.text;
+    }
+}
+
 export component LoginWindow inherits PorcelainWindow {
     in property <image> wallpaper;
+    // The same as soft color, and the card's glass over that. See `glass::Soft`.
+    in property <image> soft;
+    in property <image> look;
     in property <string> clock;
     in property <string> day;
     in property <[string]> people;
@@ -15,7 +41,9 @@ export component LoginWindow inherits PorcelainWindow {
     // What the system asks for, usually the password.
     in property <string> hint: "Password";
     in property <bool> secret: true;
+    // What it has to say besides, and why nobody is logged in.
     in property <string> say;
+    in property <string> trouble;
     in property <bool> wrong;
     in property <bool> caps;
     in property <bool> checking;
@@ -27,19 +55,17 @@ export component LoginWindow inherits PorcelainWindow {
     // The password was right.
     in property <bool> leaves;
 
-    // For the glass of the corner: see `glass::over_picture`.
-    in property <image> look;
-    out property <length> corner-x: corner.x;
-    out property <length> corner-y: corner.y;
-    out property <length> corner-width: corner.width;
-    out property <length> corner-height: corner.height;
-    changed corner-width => {
+    // Where the card is.
+    out property <length> card-x: card.x;
+    out property <length> card-y: card.y;
+    out property <length> card-width: card.width;
+    out property <length> card-height: card.height;
+    private property <length> screen-width: root.width;
+    private property <length> screen-height: root.height;
+    changed screen-width => {
         root.moved();
     }
-    changed corner-x => {
-        root.moved();
-    }
-    changed corner-y => {
+    changed screen-height => {
         root.moved();
     }
 
@@ -75,6 +101,7 @@ export component LoginWindow inherits PorcelainWindow {
             source: root.wallpaper;
             image-fit: cover;
         }
+        // It goes away with the card: then the wallpaper is as sharp as the desktop has it.
         Rectangle {
             width: 100%;
             height: 100%;
@@ -83,142 +110,246 @@ export component LoginWindow inherits PorcelainWindow {
                 duration: Tokens.login-fade-out-time;
                 easing: Tokens.motion-glide;
             }
-            Text {
-                y: Tokens.login-clock-top;
+            Image {
                 width: 100%;
-                height: self.font-size;
-                text: root.clock;
-                color: Colors.text;
-                font-size: Tokens.login-clock;
-                font-weight: Tokens.login-clock-weight;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+                height: 100%;
+                source: root.soft;
+                image-fit: fill;
             }
-            Text {
-                y: Tokens.login-clock-top + Tokens.login-clock + Tokens.login-gap;
-                width: 100%;
-                text: root.day;
-                color: Colors.text;
-                font-size: Tokens.login-day;
-                horizontal-alignment: center;
-            }
+
+            // ---- The time
             VerticalLayout {
-                y: parent.height - self.height - Tokens.login-gap;
+                y: (card.y - self.height) / 2;
                 width: 100%;
                 height: self.preferred-height;
-                spacing: Tokens.login-gap;
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: Tokens.space-large;
-                    for name[i] in root.people: one := Press {
-                        width: words.preferred-width;
-                        height: words.preferred-height;
-                        enabled: root.people.length > 1 && !root.checking;
-                        accessible-role: AccessibleRole.radio-button;
-                        accessible-label: name;
-                        accessible-checked: i == root.person;
-                        clicked => {
-                            root.person = i;
-                            root.person-picked();
-                        }
-                        words := Words {
-                            text: name;
-                            strong: true;
-                            quiet: i != root.person;
-                            lit: one.lit;
-                            font-size: Tokens.login-name;
-                        }
-                    }
+                spacing: Tokens.login-clock-gap;
+                Text {
+                    height: self.font-size;
+                    text: root.clock;
+                    color: Colors.text;
+                    font-size: Tokens.login-clock;
+                    font-weight: Tokens.login-clock-weight;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
-                HorizontalLayout {
-                    alignment: center;
-                    field := Field {
-                        width: Tokens.login-field-width;
-                        tall: Tokens.login-field-height;
-                        go: Tokens.login-go;
-                        hint: root.hint;
-                        secret: root.secret;
-                        text <=> root.typed;
-                        wrong: root.wrong;
-                        working: root.checking;
-                        accepted => {
-                            root.accepted();
-                        }
-                        key(event) => {
-                            root.key();
-                            return reject;
-                        }
-                    }
-                }
-                Words {
-                    height: Tokens.login-say-height;
-                    text: root.say != "" ? root.say : root.caps ? "Caps Lock is on" : "";
-                    color: root.wrong ? Colors.red-words : Colors.text;
-                    font-size: Tokens.font-small;
+                Text {
+                    text: root.day;
+                    color: Colors.text;
+                    font-size: Tokens.login-day;
                     horizontal-alignment: center;
                 }
             }
-            corner := Rectangle {
-                x: parent.width - self.width - Tokens.login-corner-inset;
-                y: parent.height - self.height - Tokens.login-corner-inset;
-                width: ceil(inside.preferred-width / 1px) * 1px;
-                height: Tokens.login-corner-height;
-                OverGlass {
-                    width: 100%;
-                    height: 100%;
-                    radius: Tokens.radius-control;
-                    own-look: true;
-                    look: root.look;
+
+            // ---- The card
+            card := Rectangle {
+                private property <bool> glass: !Theme.solid && root.look.width > 0;
+                x: round((parent.width - self.width) / 2 / 1phx) * 1phx;
+                y: round((parent.height - self.height) / 2 / 1phx) * 1phx;
+                width: round(Tokens.login-card-width / 1phx) * 1phx;
+                height: round(Tokens.login-card-height / 1phx) * 1phx;
+                // Its shadow, and what it is made of without glass. A hair smaller, so that it doesn't
+                // show around the glass.
+                Rectangle {
+                    x: 1phx;
+                    y: 1phx;
+                    width: parent.width - 2phx;
+                    height: parent.height - 2phx;
+                    border-radius: Tokens.radius-dialog;
+                    background: Colors.solid;
+                    drop-shadow-blur: Tokens.window-shadow-reach;
+                    drop-shadow-offset-y: Tokens.window-shadow-drop;
+                    drop-shadow-color: Colors.window-shadow;
                 }
-                inside := HorizontalLayout {
+                Rectangle {
+                    border-radius: Tokens.radius-dialog;
+                    clip: true;
+                    if card.glass: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: root.look;
+                    }
+                    if card.glass: Rectangle {
+                        background: Colors.window-tint;
+                    }
+                    Image {
+                        x: parent.width - self.width + Tokens.login-mark-right;
+                        y: -1 * Tokens.login-mark-top;
+                        width: Tokens.login-mark;
+                        height: Tokens.login-mark;
+                        source: @image-url("../../../data/logo-large.png");
+                        colorize: Colors.text;
+                        opacity: Theme.dark ? Tokens.login-mark-dark-strength : Tokens.login-mark-light-strength;
+                    }
+                    // The logo ends at the field.
+                    Rectangle {
+                        x: field.x;
+                        y: field.y;
+                        width: field.width;
+                        height: field.height;
+                        border-radius: self.height / 2;
+                        background: Colors.solid;
+                        clip: true;
+                        if card.glass: Image {
+                            x: -1 * field.x;
+                            y: -1 * field.y;
+                            width: card.width;
+                            height: card.height;
+                            source: root.look;
+                        }
+                        if card.glass: Rectangle {
+                            background: Colors.window-tint;
+                        }
+                    }
+                }
+                Edge {
                     width: 100%;
                     height: 100%;
-                    padding-left: Tokens.space-medium;
-                    padding-right: Tokens.space-medium;
-                    spacing: Tokens.space-tight;
-                    if root.language != "": language := Press {
-                        width: said.preferred-width + 2 * Tokens.space-tight;
-                        accessible-role: AccessibleRole.button;
-                        accessible-label: root.language;
-                        clicked => {
-                            root.next-language();
-                            field.take-focus();
+                    radius: Tokens.radius-dialog;
+                    line: card.glass ? transparent : Colors.line;
+                    start: Colors.edge-start;
+                    middle: Colors.edge-middle;
+                    end: Colors.edge-end;
+                }
+                HorizontalLayout {
+                    x: Tokens.login-face-inset;
+                    y: Tokens.login-face-inset;
+                    width: parent.width - 2 * Tokens.login-face-inset;
+                    height: Tokens.login-face;
+                    spacing: Tokens.login-face-gap;
+                    Face {
+                        size: Tokens.login-face;
+                        icon: Tokens.login-face-icon;
+                        main: true;
+                    }
+                    Words {
+                        horizontal-stretch: 1;
+                        text: root.person < root.people.length ? root.people[root.person] : "";
+                        strong: true;
+                        font-size: Tokens.login-name;
+                    }
+                }
+                Words {
+                    x: field.x + Tokens.login-field-inset;
+                    y: field.y - self.height - Tokens.login-say-gap;
+                    width: field.width - 2 * Tokens.login-field-inset;
+                    height: self.preferred-height;
+                    text: root.say != "" ? root.say : root.caps ? "Caps Lock is on" : "";
+                    font-size: Tokens.login-say;
+                }
+                field := Field {
+                    x: Tokens.login-card-padding;
+                    y: parent.height - self.height - Tokens.login-card-padding;
+                    width: parent.width - 2 * Tokens.login-card-padding;
+                    tall: Tokens.login-field-height;
+                    go: Tokens.login-go;
+                    go-icon: Tokens.login-go-icon;
+                    inset: Tokens.login-field-inset;
+                    text-size: Tokens.login-field-text;
+                    calm: true;
+                    hint: root.trouble != "" ? root.trouble : root.hint;
+                    secret: root.secret;
+                    text <=> root.typed;
+                    wrong: root.wrong;
+                    working: root.checking;
+                    accepted => {
+                        root.accepted();
+                    }
+                    key(event) => {
+                        root.key();
+                        return reject;
+                    }
+                }
+            }
+
+            // ---- The others
+            HorizontalLayout {
+                y: card.y + card.height + Tokens.login-others-gap;
+                width: 100%;
+                height: Tokens.login-others-face;
+                alignment: center;
+                for name[i] in root.people: one := Press {
+                    private property <bool> here: i != root.person;
+                    // Room for the glow, and between two.
+                    width: self.here ? inside.preferred-width : 0px;
+                    visible: self.here;
+                    enabled: self.here && !root.checking;
+                    accessible-role: AccessibleRole.button;
+                    accessible-label: name;
+                    clicked => {
+                        root.person = i;
+                        root.person-picked();
+                    }
+                    inside := HorizontalLayout {
+                        padding-left: Tokens.space-medium;
+                        padding-right: Tokens.space-medium;
+                        spacing: Tokens.space-medium;
+                        Face {
+                            size: Tokens.login-others-face;
+                            icon: Tokens.login-others-icon;
                         }
-                        said := Words {
-                            width: 100%;
-                            height: 100%;
-                            text: root.language;
-                            strong: true;
-                            lit: language.lit;
-                            horizontal-alignment: center;
+                        Words {
+                            text: name;
+                            lit: one.lit;
+                            font-size: Tokens.login-others-name;
                             overflow: clip;
                         }
                     }
-                    Middle {
-                        IconButton {
-                            icon: "moon";
-                            name: "Sleep";
-                            clicked => {
-                                root.sleep();
-                            }
+                }
+            }
+
+            // ---- The corner
+            HorizontalLayout {
+                x: parent.width - self.width - Tokens.login-corner-right;
+                y: parent.height - self.height - Tokens.login-corner-bottom;
+                width: self.preferred-width;
+                height: Tokens.button-round;
+                spacing: Tokens.space-medium;
+                if root.language != "": language := Press {
+                    width: said.preferred-width + 2 * Tokens.space-tight;
+                    accessible-role: AccessibleRole.button;
+                    accessible-label: root.language;
+                    clicked => {
+                        root.next-language();
+                        field.take-focus();
+                    }
+                    said := Words {
+                        width: 100%;
+                        height: 100%;
+                        text: root.language;
+                        strong: true;
+                        lit: language.lit;
+                        font-size: Tokens.login-corner-text;
+                        horizontal-alignment: center;
+                        overflow: clip;
+                    }
+                }
+                Middle {
+                    IconButton {
+                        icon: "moon";
+                        name: "Sleep";
+                        size: Tokens.login-corner-icon;
+                        clicked => {
+                            root.sleep();
                         }
                     }
-                    Middle {
-                        IconButton {
-                            icon: "rotate-cw";
-                            name: "Restart";
-                            clicked => {
-                                root.restart();
-                            }
+                }
+                Middle {
+                    IconButton {
+                        icon: "rotate-cw";
+                        name: "Restart";
+                        size: Tokens.login-corner-icon;
+                        clicked => {
+                            root.restart();
                         }
                     }
-                    Middle {
-                        IconButton {
-                            icon: "power";
-                            name: "Turn off";
-                            clicked => {
-                                root.turn-off();
-                            }
+                }
+                Middle {
+                    IconButton {
+                        icon: "power";
+                        name: "Turn off";
+                        size: Tokens.login-corner-icon;
+                        clicked => {
+                            root.turn-off();
                         }
                     }
                 }
