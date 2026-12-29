@@ -304,6 +304,8 @@ impl Disks {
                 result => match result.map_err(Trouble::from) {
                     Err(Trouble::InUse(_)) if start.elapsed() < BUSY => thread::sleep(TRY_AGAIN),
                     Err(Trouble::InUse(_)) => return Err(Trouble::InUse(who_uses(at))),
+                    // Someone else was faster, and UDisks2 only heard it from `umount`.
+                    Err(Trouble::Other(why)) if why == "not mounted" => return Ok(()),
                     result => return result,
                 },
             }
