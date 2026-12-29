@@ -614,6 +614,7 @@ mod tests {
             icon: None,
             wm_class: None,
             keywords: keywords.iter().map(|k| (*k).to_owned()).collect(),
+            installed: None,
         }
     }
 

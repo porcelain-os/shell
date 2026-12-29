@@ -210,6 +210,14 @@ impl Shell {
         self.banner.reload_appearance();
     }
 
+    pub fn apps_changed(&mut self) {
+        self.dock.reload_apps();
+    }
+
+    pub fn running_changed(&mut self) {
+        self.dock.reload_running();
+    }
+
     /// Gives both panels the seat and the pointer.
     fn share_seat(&mut self) {
         self.bar.set_seat(self.seat.clone());

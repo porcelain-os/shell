@@ -1,13 +1,37 @@
 //! .deb: an `ar` archive with two packed tar archives in it, the package's head and its files.
 
-use std::io::{BufRead, Read, copy, sink};
+use std::io::{BufRead, Read, Seek, SeekFrom, copy, sink};
 
-use anyhow::{Context as _, bail};
+use anyhow::{Context as _, bail, ensure};
 
 use super::{About, Finds, Kind, unpacked};
 
 /// The head is a few kilobytes of text and scripts.
 const LARGEST_HEAD: u64 = 16 << 20;
+
+pub const START: &[u8; 8] = b"!<arch>\n";
+
+/// One of the parts of an `ar` archive: its name and its size.
+fn part(head: &[u8; 60]) -> anyhow::Result<(&str, u64)> {
+    let text = |range: std::ops::Range<usize>| std::str::from_utf8(&head[range]).map(str::trim);
+    let size = text(48..58)?.parse().context("a broken archive")?;
+    Ok((text(0..16)?.trim_end_matches('/'), size))
+}
+
+/// A download that stopped halfway should be noticed at once, not after half a minute of installing.
+pub fn is_whole(file: &mut (impl Read + Seek), length: u64) -> anyhow::Result<()> {
+    let mut at = START.len() as u64;
+    while at < length {
+        file.seek(SeekFrom::Start(at))?;
+        let mut head = [0; 60];
+        file.read_exact(&mut head)?;
+        let (_, size) = part(&head)?;
+        at = at.saturating_add(60).saturating_add(size);
+        ensure!(at <= length, "a part of it is missing");
+        at += size % 2;
+    }
+    Ok(())
+}
 
 pub fn look(mut file: impl BufRead, finds: &mut Finds) -> anyhow::Result<()> {
     file.read_exact(&mut [0; 8])?;
@@ -18,9 +42,7 @@ pub fn look(mut file: impl BufRead, finds: &mut Finds) -> anyhow::Result<()> {
             return Ok(());
         }
         file.read_exact(&mut head)?;
-        let text = |range: std::ops::Range<usize>| std::str::from_utf8(&head[range]).map(str::trim);
-        let name = text(0..16)?.trim_end_matches('/').to_owned();
-        let size: u64 = text(48..58)?.parse().context("a broken archive")?;
+        let (name, size) = part(&head)?;
         let mut part = (&mut file).take(size);
         if let Some(how) = name.strip_prefix("control.tar") {
             let about = control(unpacked(&mut part, how.trim_start_matches('.'))?)?;
@@ -97,6 +119,18 @@ fn files(unpacked: impl Read, finds: &mut Finds) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_what_is_missing() {
+        let mut file = START.to_vec();
+        for (name, size) in [("debian-binary", 3), ("data.tar.xz", 40)] {
+            file.extend(format!("{name:<48}{size:<10}`\n").bytes());
+            file.extend(vec![0; size + size % 2]);
+        }
+        let whole = |n: usize| is_whole(&mut std::io::Cursor::new(&file[..n]), n as u64).is_ok();
+        assert!(whole(file.len()));
+        assert!(!whole(file.len() - 1) && !whole(100));
+    }
 
     #[test]
     fn reads_a_head() {

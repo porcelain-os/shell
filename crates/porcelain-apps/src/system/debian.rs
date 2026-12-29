@@ -26,6 +26,9 @@ apt-get -q -y install ca-certificates xdg-utils libglib2.0-bin shared-mime-info 
   libgl1 libglx-mesa0 libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers \
   libpulse0 libasound2-plugins dconf-gsettings-backend gsettings-desktop-schemas \
   adwaita-icon-theme hicolor-icon-theme
+# Every desktop has these, so some packages don't say that they need them, and can't be installed then.
+mkdir -p /opt /usr/share/applications /usr/share/pixmaps /usr/share/metainfo /usr/share/appdata \
+  /usr/share/mime/packages /usr/share/man/man1 /usr/share/doc /usr/local/share/applications
 printf '%s\n' 'pcm.!default pulse' 'ctl.!default pulse' > /etc/asound.conf
 apt-get clean
 "#;

@@ -108,6 +108,13 @@ jobs:
           cargo build --locked -p porcelain-files
           porcelain/test-files.sh target/debug/porcelain-files
 
+      - name: Install apps from .deb and .rpm files
+        run: |
+          dnf5 -y install --setopt=install_weak_deps=False curl desktop-file-utils libcap python3 \
+            shadow-utils skopeo util-linux
+          cargo build --locked -p porcelain-apps
+          porcelain/test-apps.sh target/debug
+
       - name: Show the files on the desktop in niri
         run: porcelain/test-desktop.sh target/debug/porcelain-files
 

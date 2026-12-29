@@ -1,0 +1,8 @@
+name = RustDesk
+deb = rustdesk
+rpm = rustdesk
+from = rustdesk.com github.com/rustdesk/rustdesk release-assets.githubusercontent.com/github-production-release-asset/299354207
+deb update = github rustdesk/rustdesk -x86_64.deb
+rpm update = github rustdesk/rustdesk -0.x86_64.rpm
+deb update aarch64 = github rustdesk/rustdesk -aarch64.deb
+rpm update aarch64 = github rustdesk/rustdesk -0.aarch64.rpm

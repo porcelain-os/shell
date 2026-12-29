@@ -76,7 +76,12 @@ pub fn run() -> anyhow::Result<()> {
 pub fn look(mut file: impl Read + Seek, hint: &str, to: &mut dyn Write) -> anyhow::Result<()> {
     let mut start = [0; 8];
     file.read_exact(&mut start).context("it is empty")?;
+    let length = file.seek(SeekFrom::End(0))?;
     file.seek(SeekFrom::Start(0))?;
+    if start == *deb::START {
+        deb::is_whole(&mut file, length)?;
+        file.seek(SeekFrom::Start(0))?;
+    }
     let mut finds = Finds {
         to,
         hint: hint.trim_start_matches('/'),
@@ -88,8 +93,8 @@ pub fn look(mut file: impl Read + Seek, hint: &str, to: &mut dyn Write) -> anyho
     };
     let file = BufReader::with_capacity(1 << 16, file);
     match &start {
-        b"!<arch>\n" => deb::look(file, &mut finds)?,
-        [0xed, 0xab, 0xee, 0xdb, ..] => rpm::look(file, &mut finds)?,
+        deb::START => deb::look(file, &mut finds)?,
+        [0xed, 0xab, 0xee, 0xdb, ..] => rpm::look(file, length, &mut finds)?,
         _ => bail!("it is no package"),
     }
     finds.end()

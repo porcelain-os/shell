@@ -6,6 +6,10 @@ use anyhow::{Context as _, bail, ensure};
 
 use super::{About, Finds, Kind, unpacked};
 
+/// How much follows after the signature. Its numbers are others than the head's.
+const SIZE: u32 = 1000;
+const LONG_SIZE: u32 = 270;
+
 const NAME: u32 = 1000;
 const VERSION: u32 = 1001;
 const RELEASE: u32 = 1002;
@@ -57,6 +61,13 @@ impl Head {
         self.index.len() * 16 + self.data.len()
     }
 
+    /// A number of so many bytes.
+    fn number(&self, tag: u32, bytes: usize) -> Option<u64> {
+        let entry = self.index.iter().find(|entry| entry[0] == tag)?;
+        let data = self.data.get(entry[2] as usize..)?.get(..bytes)?;
+        Some(data.iter().fold(0, |all, &byte| all << 8 | u64::from(byte)))
+    }
+
     /// Text, one or more. Types 6, 8 and 9 are text.
     fn texts(&self, tag: u32) -> impl Iterator<Item = &str> {
         let mut index = self.index.iter();
@@ -72,14 +83,17 @@ impl Head {
     }
 }
 
-pub fn look(mut file: impl BufRead, finds: &mut Finds) -> anyhow::Result<()> {
+pub fn look(mut file: impl BufRead, length: u64, finds: &mut Finds) -> anyhow::Result<()> {
     file.read_exact(&mut [0; 96])?;
     let signature = Head::read(&mut file)?;
     // The next one starts at a multiple of eight.
-    let odd = signature.size() % 8;
-    if odd > 0 {
-        file.read_exact(&mut [0; 8][..8 - odd])?;
-    }
+    let odd = (8 - signature.size() % 8) % 8;
+    file.read_exact(&mut [0; 8][..odd])?;
+    // A download that stopped halfway should be noticed at once.
+    let rest = signature.number(LONG_SIZE, 8).or(signature.number(SIZE, 4));
+    let start = (96 + 16 + signature.size() + odd) as u64;
+    let is_whole = rest.is_none_or(|rest| start.saturating_add(rest) <= length);
+    ensure!(is_whole, "a part of it is missing");
     let head = Head::read(&mut file)?;
     let is_driver = |name: &str| name.ends_with(".ko") || name.ends_with(".ko.xz");
     finds.about(About {

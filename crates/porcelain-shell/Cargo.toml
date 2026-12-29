@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+porcelain-apps.workspace = true
 porcelain-ui.workspace = true
 anyhow.workspace = true
 calloop.workspace = true

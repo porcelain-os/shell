@@ -152,6 +152,23 @@ impl Store {
         self.folder.join("homes").join(id.file())
     }
 
+    /// How many bytes an app keeps for itself.
+    pub fn keeps(&self, id: &Id) -> u64 {
+        fn all(folder: &Path) -> u64 {
+            let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+            let sizes = entries.filter_map(|entry| {
+                let about = entry.metadata().ok()?;
+                Some(if about.is_dir() {
+                    all(&entry.path())
+                } else {
+                    about.len()
+                })
+            });
+            sizes.sum()
+        }
+        all(&self.home(id))
+    }
+
     pub fn kind(&self, kind: Kind) -> PathBuf {
         self.folder.join(kind.name())
     }

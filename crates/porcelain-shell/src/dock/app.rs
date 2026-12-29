@@ -145,6 +145,11 @@ impl Dock {
     }
 }
 
+fn running() -> Vec<String> {
+    let running = porcelain_apps::running::apps().into_iter();
+    running.map(|id| id.to_string()).collect()
+}
+
 pub struct Panel {
     compositor: CompositorState,
     layer_shell: LayerShell,
@@ -183,6 +188,8 @@ pub struct Panel {
     apps: HashMap<String, DesktopApp>,
     /// App ids no installed app owns (so a rescan doesn't repeat for them).
     unknown: HashSet<String>,
+    /// The apps that people installed and that run now, with or without a window.
+    running: Vec<String>,
     model: Model,
 }
 
@@ -253,6 +260,7 @@ impl Panel {
             pinned,
             apps,
             unknown: HashSet::new(),
+            running: running(),
             model: Model {
                 look: Look::of(appearance),
                 reduce_motion: appearance.reduce_motion,
@@ -266,7 +274,7 @@ impl Panel {
 
     /// Rebuilds the tiles; redraws if they changed.
     fn rebuild(&mut self) {
-        let tiles = view::tiles(&self.pinned, &self.apps, &self.niri.windows);
+        let tiles = view::tiles(&self.pinned, &self.apps, &self.niri.windows, &self.running);
         if tiles != self.model.tiles {
             self.model.tiles = tiles;
             self.save_tiles();
@@ -351,6 +359,33 @@ impl Panel {
             return;
         }
         self.pinned = pinned;
+        self.rebuild();
+    }
+
+    /// An app was installed or uninstalled.
+    pub fn reload_apps(&mut self) {
+        let apps = apps::load_all();
+        if apps == self.apps {
+            return;
+        }
+        self.apps = apps;
+        self.model.fits.clear();
+        self.unknown.clear();
+        self.rebuild();
+        if let Some(open) = &mut self.search {
+            let query = open.view.query().to_owned();
+            let reduce_motion = self.appearance.reduce_motion;
+            let now = Instant::now();
+            open.view
+                .set_query(&self.apps, &self.used, query, reduce_motion, now);
+            open.dirty = true;
+            self.draw_search();
+        }
+    }
+
+    /// An installed app started or ended.
+    pub fn reload_running(&mut self) {
+        self.running = running();
         self.rebuild();
     }
 
@@ -1104,6 +1139,27 @@ impl Panel {
                     if let Some(row) = open.view.row_at(x, y) {
                         open.view.selected = row;
                         self.launch_selected();
+                    }
+                }
+                PointerEventKind::Press {
+                    button: BTN_RIGHT,
+                    serial,
+                    ..
+                } => {
+                    let entry = open.view.row_at(x, y).and_then(|row| {
+                        open.view.selected = row;
+                        open.view.selected_entry()
+                    });
+                    let id = entry.map(|entry| entry.id.clone());
+                    // The panel is above its dock, from where the field starts.
+                    let at = (
+                        (SEARCH_X + event.position.0) as i32,
+                        (event.position.1 - f64::from(open.size.1) - MENU_GAP) as i32,
+                    );
+                    let output = open.output.clone();
+                    let index = self.docks.iter().position(|d| d.output == output);
+                    if let (Some(id), Some(index)) = (id, index) {
+                        self.open_found_menu(index, &id, at, serial);
                     }
                 }
                 // The wheel scrolls a row a notch; a touchpad, by its pixels.

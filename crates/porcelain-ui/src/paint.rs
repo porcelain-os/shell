@@ -201,6 +201,7 @@ pub enum Icon {
     ExternalLink,
     Pin,
     PinOff,
+    Trash2,
 }
 
 /// Draws an icon into a square image `ICON_SIZE` logical pixels wide.
@@ -847,6 +848,14 @@ fn draw_feather(p: &Pen, icon: Icon) {
 
     match icon {
         Icon::Activity => p.path("M22 12L18 12 15 21 9 3 6 12 2 12"),
+        Icon::Trash2 => {
+            p.polyline(&[(3., 6.), (5., 6.), (21., 6.)]);
+            p.path(
+                "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2",
+            );
+            p.line(10., 11., 10., 17.);
+            p.line(14., 11., 14., 17.);
+        }
         Icon::Power => {
             p.path("M18.36 6.64a9 9 0 1 1-12.73 0");
             p.line(12., 2., 12., 12.);

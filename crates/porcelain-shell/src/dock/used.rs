@@ -144,6 +144,7 @@ mod tests {
             icon: None,
             wm_class: None,
             keywords: vec![],
+            installed: None,
         };
         let apps = HashMap::from([(app.id.clone(), app)]);
         let mut used = Used::default();

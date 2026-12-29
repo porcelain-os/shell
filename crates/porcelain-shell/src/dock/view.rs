@@ -22,6 +22,8 @@ use crate::dock::tile::{self, Fits, Place};
 
 /// The app id of the window that opens and saves files, in porcelain-files.
 const FILE_WINDOW: &str = "porcelain-file-window";
+/// Installs and uninstalls apps. A part of Files, but nothing that people start by itself.
+const INSTALL_WINDOW: &str = "porcelain-install";
 
 /// A tile in the middle of the dock.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,11 +39,29 @@ pub struct Tile {
     pub exec: Vec<String>,
     /// The desktop id it is pinned by, or would be. An unknown app has none and can't be moved.
     pub id: Option<String>,
+    /// Which one it is of those that people installed: see `App::installed`.
+    pub installed: Option<String>,
+    /// It runs, without a window.
+    pub in_background: bool,
 }
 
 impl Tile {
     fn is_pinned(&self) -> bool {
         !self.key.starts_with("window:")
+    }
+
+    /// An app that isn't in the dock.
+    pub fn closed(app: &App) -> Self {
+        Self {
+            key: app.id.clone(),
+            name: app.name.clone(),
+            picture: apps::picture(app.icon.as_deref()),
+            windows: Vec::new(),
+            exec: app.exec.clone(),
+            id: Some(app.id.clone()),
+            installed: app.installed.clone(),
+            in_background: false,
+        }
     }
 
     /// The same app: an open one that was just pinned keeps its windows.
@@ -71,6 +91,7 @@ pub fn tiles(
     pinned: &[String],
     apps: &HashMap<String, App>,
     windows: &[niri::Window],
+    running: &[String],
 ) -> Vec<Tile> {
     let mut tiles: Vec<Tile> = Vec::new();
     for id in pinned {
@@ -78,14 +99,7 @@ pub fn tiles(
             log::debug!("pinned app {id} isn't installed");
             continue;
         };
-        tiles.push(Tile {
-            key: app.id.clone(),
-            name: app.name.clone(),
-            picture: apps::picture(app.icon.as_deref()),
-            windows: Vec::new(),
-            exec: app.exec.clone(),
-            id: Some(app.id.clone()),
-        });
+        tiles.push(Tile::closed(app));
     }
     for window in windows.iter().rev() {
         let Some(app_id) = window.app_id.as_deref() else {
@@ -102,16 +116,47 @@ pub fn tiles(
             continue;
         }
         let key = format!("window:{app_id}");
+        let (name, icon) = match owner {
+            Some(app) => (app.name.clone(), app.icon.as_deref()),
+            None if app_id == INSTALL_WINDOW => ("Apps".to_owned(), Some("porcelain-files")),
+            None => (app_id.to_owned(), None),
+        };
         match tiles.iter_mut().find(|t| t.key == key) {
             Some(tile) => tile.windows.push(window.id),
             None => tiles.push(Tile {
                 key,
-                name: owner.map_or_else(|| app_id.to_owned(), |a| a.name.clone()),
-                picture: apps::picture(owner.and_then(|a| a.icon.as_deref())),
+                name,
+                picture: apps::picture(icon),
                 windows: vec![window.id],
                 exec: owner.map(|a| a.exec.clone()).unwrap_or_default(),
                 id: owner.map(|a| a.id.clone()),
+                installed: owner.and_then(|a| a.installed.clone()),
+                in_background: false,
             }),
+        }
+    }
+    for one in running {
+        let is_it = |installed: &Option<String>| installed.as_ref() == Some(one);
+        let (mut open, mut any) = (false, false);
+        for tile in tiles.iter_mut().filter(|t| is_it(&t.installed)) {
+            (open, any) = (open || !tile.windows.is_empty(), true);
+        }
+        if open {
+            continue;
+        }
+        if any {
+            let mine = tiles.iter_mut().filter(|t| is_it(&t.installed));
+            mine.for_each(|tile| tile.in_background = true);
+            continue;
+        }
+        // Without a place in the dock nobody could close it. Of several entries, the plainest.
+        let mine = apps.values().filter(|a| is_it(&a.installed));
+        if let Some(app) = mine.min_by_key(|a| (a.id.len(), &a.id)) {
+            tiles.push(Tile {
+                key: format!("window:{}", app.wm_class.as_ref().unwrap_or(&app.id)),
+                in_background: true,
+                ..Tile::closed(app)
+            });
         }
     }
     // Open apps that aren't pinned keep the order their first window opened in.
@@ -441,7 +486,13 @@ pub fn layout(
             scale,
             place,
         );
-        if !t.windows.is_empty() {
+        if !t.windows.is_empty() || t.in_background {
+            let alpha = if t.windows.is_empty() {
+                // As quiet as the dot of a desktop that isn't shown.
+                alpha * token::workspaces::INACTIVE_DOT as f32
+            } else {
+                alpha
+            };
             placed.push(Placed {
                 piece: Piece::Shape {
                     width: f64::from(dot) / scale,
@@ -915,6 +966,7 @@ mod tests {
             icon: None,
             wm_class: None,
             keywords: Vec::new(),
+            installed: None,
         }
     }
 
@@ -943,7 +995,7 @@ mod tests {
             window(4, "foot"),
             window(5, FILE_WINDOW),
         ];
-        let tiles = tiles(&pinned, &apps, &windows);
+        let tiles = tiles(&pinned, &apps, &windows, &[]);
         let keys: Vec<&str> = tiles.iter().map(|t| t.key.as_str()).collect();
         assert_eq!(
             keys,
@@ -954,13 +1006,50 @@ mod tests {
         assert_eq!(tiles[2].picture, Picture::Glyph(Icon::Square));
     }
 
+    #[test]
+    fn the_install_window_has_a_name() {
+        let open = window(1, INSTALL_WINDOW);
+        let tiles = tiles(&[], &HashMap::new(), &[open], &[]);
+        assert_eq!(tiles[0].name, "Apps");
+        assert_eq!(tiles[0].picture, apps::picture(Some("porcelain-files")));
+    }
+
+    #[test]
+    fn an_app_without_a_window_stays_until_it_ends() {
+        let mine = |id: &str| App {
+            installed: Some(format!("debian/{id}")),
+            ..app(id, id)
+        };
+        let apps: HashMap<_, _> = ["discord", "steam"]
+            .map(|id| (id.to_owned(), mine(id)))
+            .into();
+        let pinned = ["discord".to_owned()];
+        let running = ["debian/discord", "debian/steam", "debian/gone"].map(str::to_owned);
+        let shown = |windows: &[niri::Window], running: &[String]| {
+            let tiles = tiles(&pinned, &apps, windows, running);
+            let shown = tiles.into_iter();
+            shown.map(|t| (t.key, t.in_background)).collect::<Vec<_>>()
+        };
+        let (discord, steam) = ("discord".to_owned(), "window:steam".to_owned());
+        assert_eq!(
+            shown(&[window(1, "steam")], &running),
+            [(discord.clone(), true), (steam.clone(), false)]
+        );
+        // Its place is the same without the window.
+        assert_eq!(
+            shown(&[], &running),
+            [(discord.clone(), true), (steam, true)]
+        );
+        assert_eq!(shown(&[], &[]), [(discord, false)]);
+    }
+
     fn dock(pinned: &[&str], open: &[&str]) -> (Vec<String>, Model) {
         let apps: HashMap<_, _> = ["a", "b", "c", "d"]
             .map(|id| (id.to_owned(), app(id, id)))
             .into();
         let windows: Vec<_> = (1..).zip(open).map(|(i, id)| window(i, id)).collect();
         let pinned: Vec<String> = pinned.iter().map(|id| (*id).to_owned()).collect();
-        let tiles = tiles(&pinned, &apps, &windows);
+        let tiles = tiles(&pinned, &apps, &windows, &[]);
         let model = Model {
             tiles,
             ..Model::default()

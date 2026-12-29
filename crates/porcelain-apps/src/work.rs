@@ -220,8 +220,8 @@ fn update_kind(
 
 /// Asks the maker's server whether its newest file is another one, and gets it then.
 fn newer(app: &Installed, address: &str, folder: &Path) -> anyhow::Result<Option<News>> {
-    ensure!(address.starts_with("https://"), "no safe address");
-    let ask = |more: &[&str]| -> anyhow::Result<String> {
+    let ask = |address: &str, more: &[&str]| -> anyhow::Result<String> {
+        ensure!(address.starts_with("https://"), "no safe address");
         let out = Command::new("/usr/bin/curl")
             .args([
                 "--silent",
@@ -249,13 +249,27 @@ fn newer(app: &Installed, address: &str, folder: &Path) -> anyhow::Result<Option
         ensure!(out.status.success(), "{}", said.trim());
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };
+    let found;
+    let address = match address.strip_prefix("github ") {
+        Some(project) => {
+            let (project, ending) = project.split_once(' ').context("no ending")?;
+            let latest = format!("https://api.github.com/repos/{project}/releases/latest");
+            found = asset(&ask(&latest, &[])?, ending.trim()).context("no such file")?;
+            &found
+        }
+        None => address,
+    };
     let looks = "%{url_effective} %header{etag} %header{last-modified} %header{content-length}";
-    let newest = ask(&["--head", "--output", "/dev/null", "--write-out", looks])?;
+    let newest = ask(
+        address,
+        &["--head", "--output", "/dev/null", "--write-out", looks],
+    )?;
+    let newest = steady(&newest);
     if newest == app.newest {
         return Ok(None);
     }
     let file = folder.join(&app.id.package);
-    ask(&["--output", &file.to_string_lossy()])?;
+    ask(address, &["--output", &file.to_string_lossy()])?;
     let about = about(&file)?;
     ensure!(
         about.kind == app.id.kind && about.package == app.id.package,
@@ -268,4 +282,42 @@ fn newer(app: &Installed, address: &str, folder: &Path) -> anyhow::Result<Option
         file,
         newest,
     }))
+}
+
+/// The file with this ending in a project's newest release.
+fn asset(release: &str, ending: &str) -> Option<String> {
+    let release: serde_json::Value = serde_json::from_str(release).ok()?;
+    let mut files = release["assets"].as_array()?.iter();
+    let file = files.find(|file| {
+        file["name"]
+            .as_str()
+            .is_some_and(|name| name.ends_with(ending))
+    })?;
+    Some(file["browser_download_url"].as_str()?.to_owned())
+}
+
+/// What stays the same as long as the file does: some servers sign every address anew, after a "?".
+fn steady(newest: &str) -> String {
+    let (address, rest) = newest.split_once(' ').unwrap_or((newest, ""));
+    let address = address.split('?').next().unwrap_or_default();
+    format!("{address} {rest}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_projects_newest_file() {
+        let release = r#"{"assets":[{"name":"a-1.deb.sig","browser_download_url":"https://x/1"},{"name":"a-1_amd64.deb","browser_download_url":"https://x/2"}]}"#;
+        assert_eq!(asset(release, "_amd64.deb").as_deref(), Some("https://x/2"));
+        assert_eq!(asset(release, ".rpm"), None);
+    }
+
+    #[test]
+    fn a_new_signature_is_no_new_file() {
+        let of = |signature| steady(&format!("https://x.org/a.deb?se={signature} \"e\" date 12"));
+        assert_eq!(of(1), of(2));
+        assert_eq!(of(1), "https://x.org/a.deb \"e\" date 12");
+    }
 }

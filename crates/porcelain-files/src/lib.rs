@@ -5,6 +5,7 @@ pub mod disks;
 mod drags;
 pub mod film;
 mod held;
+pub mod install;
 mod looks;
 mod model;
 mod openers;

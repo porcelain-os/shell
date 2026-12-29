@@ -1,0 +1,5 @@
+name = Google Chrome
+deb = google-chrome-stable
+rpm = google-chrome-stable
+from = google.com
+picture = /opt/google/chrome/product_logo_256.png

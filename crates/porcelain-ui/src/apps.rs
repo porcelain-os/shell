@@ -19,6 +19,9 @@ pub struct App {
     pub wm_class: Option<String>,
     /// Other words search finds it by: its Keywords and GenericName, lower case.
     pub keywords: Vec<String>,
+    /// Which one it is of those that people installed from a file, like "debian/discord". The ones
+    /// that are a part of the system have none.
+    pub installed: Option<String>,
 }
 
 impl App {
@@ -176,6 +179,7 @@ pub fn parse(id: &str, text: &str) -> Option<App> {
             .map(|w| w.trim().to_lowercase())
             .filter(|w| !w.is_empty())
             .collect(),
+        installed: fields.get("X-Porcelain-App").map(|s| (*s).to_owned()),
     })
 }
 
