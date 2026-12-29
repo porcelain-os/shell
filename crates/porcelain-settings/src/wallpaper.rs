@@ -6,10 +6,10 @@ use std::io::{BufReader, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use anyhow::Context as _;
 use image::codecs::png::PngEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageDecoder as _, ImageReader};
+use porcelain_ui::folders;
 
 /// What can be chosen.
 pub const TYPES: [&str; 5] = [
@@ -25,16 +25,13 @@ const LARGEST: (u32, u32) = (2560, 1440);
 /// A photo of 130 million pixels.
 const MOST_MEMORY: u64 = 512 << 20;
 
-fn folder() -> anyhow::Result<PathBuf> {
-    let own = std::env::var_os("XDG_DATA_HOME").filter(|path| !path.is_empty());
-    let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share"));
-    let data = own.map(PathBuf::from).or_else(home);
-    Ok(data.context("no home folder")?.join("porcelain"))
+fn folder() -> PathBuf {
+    folders::data().join("porcelain")
 }
 
 /// Copies this picture. Every copy has a new name, so that everyone sees that it changed.
 pub fn copy(picture: &Path) -> anyhow::Result<PathBuf> {
-    copy_to(picture, &folder()?)
+    copy_to(picture, &folder())
 }
 
 fn copy_to(picture: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
@@ -74,7 +71,7 @@ fn read(picture: &Path) -> anyhow::Result<DynamicImage> {
 /// isn't ours and stays.
 pub fn forget(copy: &Path) {
     let name = copy.file_name().unwrap_or_default().to_string_lossy();
-    let ours = folder().is_ok_and(|folder| copy.parent() == Some(&folder))
+    let ours = copy.parent() == Some(&folder())
         && name.starts_with("wallpaper-")
         && name.ends_with(".png");
     if ours && let Err(err) = fs::remove_file(copy) {
