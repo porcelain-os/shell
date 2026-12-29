@@ -152,8 +152,8 @@ export component LoginWindow inherits PorcelainWindow {
                 Rectangle {
                     x: 1phx;
                     y: 1phx;
-                    width: parent.width - 2phx;
-                    height: parent.height - 2phx;
+                    width: parent.width - 2 * self.x;
+                    height: parent.height - 2 * self.y;
                     border-radius: Tokens.radius-dialog;
                     background: Colors.solid;
                     drop-shadow-blur: Tokens.window-shadow-reach;
