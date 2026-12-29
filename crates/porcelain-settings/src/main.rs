@@ -13,6 +13,7 @@ mod hints;
 mod pages;
 mod pictures;
 mod screens;
+mod storage;
 mod wallpaper;
 mod window;
 

@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use anyhow::Context as _;
+use porcelain_kit::porcelain_theme::{Accent, Color, Palette};
 use porcelain_ui::config;
 use rustix::process::{Pid, Signal, getuid, kill_process};
 
@@ -26,6 +27,39 @@ pub fn set_dark_mode(dark: bool) {
     if let Err(err) = set_gtk(dark) {
         log::warn!("can't switch GTK apps: {err:#}");
     }
+}
+
+/// The file with the colors that follow the user's accent, for programs that aren't written in Rust,
+/// like the browser: `{"light": {"text": "rgb(…)", …}, "dark": {…}}`, with the names of tokens.css.
+const COLORS_FILE: &str = "colors.json";
+
+/// Without an accent of the user's own there is no file, and everyone's colors are right as they are.
+pub fn set_colors(dir: &Path, accent: Option<Accent>) -> anyhow::Result<()> {
+    let path = dir.join(COLORS_FILE);
+    let Some(accent) = accent else {
+        return match fs::remove_file(&path) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err.into()),
+            _ => Ok(()),
+        };
+    };
+    let colors = |dark| {
+        let named = Palette::of(dark, Some(accent)).named();
+        let css = |c: Color| {
+            let byte = |v: f32| (v * 255.).round() as u8;
+            let (r, g, b) = (byte(c.r), byte(c.g), byte(c.b));
+            format!("rgb({r} {g} {b} / {:.3})", c.a)
+        };
+        let named = named.map(|(name, color)| (name.to_owned(), css(color).into()));
+        serde_json::Value::Object(named.into_iter().collect())
+    };
+    let text = serde_json::json!({ "light": colors(false), "dark": colors(true) }).to_string();
+    if fs::read_to_string(&path).is_ok_and(|now| now == text) {
+        return Ok(());
+    }
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(".colors.json.tmp");
+    fs::write(&tmp, text).with_context(|| format!("can't write {}", tmp.display()))?;
+    fs::rename(&tmp, &path).with_context(|| format!("can't replace {}", path.display()))
 }
 
 /// New Terminals read the file; open ones switch on a signal. Nothing happens if the file
@@ -129,6 +163,24 @@ fn set_gsetting(key: &str, value: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colors_for_the_browser() {
+        let dir = std::env::temp_dir().join(format!("porcelain-colors-{}", std::process::id()));
+        let path = dir.join(COLORS_FILE);
+        set_colors(&dir, None).unwrap();
+        set_colors(&dir, Accent::parse("#A3485E")).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let colors: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for mode in ["light", "dark"] {
+            let accent = colors[mode]["accent"].as_str().unwrap();
+            assert!(accent.starts_with("rgb("), "{accent}");
+            assert!(colors[mode]["window-tint"].is_string());
+        }
+        set_colors(&dir, None).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir(&dir).unwrap();
+    }
 
     #[test]
     fn only_signals_processes_that_handle_it() {

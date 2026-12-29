@@ -34,6 +34,9 @@ def main():
         # The first account is an administrator's, as the installer makes it.
         vm.run(f"useradd --create-home --uid 1000 --groups wheel {USER} && echo {USER}:{password} | chpasswd\n"
                f"install -m 600 /dev/null /root/password && echo {password} > /root/password")
+        # The login screen only looks for people when it starts.
+        vm.run(f"systemctl stop greetd; rm -f {boot_test.LOGIN_SHOWN}; systemctl start greetd")
+        boot_test.wait_for_login(vm)
         for name in ("check.py", "power.py"):
             put(vm, Path(__file__).with_name(name), f"/root/{name}")
         right = {"desktop": desktop, "update": update}[options.what](vm, password)
@@ -57,7 +60,7 @@ def put(vm, path, to):
 
 def started(vm):
     boot_test.wait_for("an answer from the system", vm.answers, 180)
-    boot_test.wait_for("the login screen", lambda: vm.run("pgrep -x tuigreet", check=False), 90)
+    boot_test.wait_for_login(vm)
 
 
 def restart(vm):
@@ -78,9 +81,8 @@ def restart(vm):
 
 
 def log_in(vm, password):
+    # The login screen has the only person already chosen.
     time.sleep(2)
-    vm.type(f"{USER}\n")
-    time.sleep(1.5)
     vm.type(f"{password}\n")
     boot_test.wait_for("the desktop", lambda: {"porcelain-bar", "porcelain-dock"} <= boot_test.layers(vm), 60)
     boot_test.log("logged in")

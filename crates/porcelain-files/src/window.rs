@@ -1,7 +1,7 @@
 //! The Files window: what every click and key does.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::ErrorKind;
@@ -27,10 +27,15 @@ use porcelain_ui::apps::{self, Picture};
 use porcelain_ui::config;
 use rustix::event::{PollFd, PollFlags, poll};
 use serde::{Deserialize, Serialize};
+use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{
-    CloseRequestResponse, ComponentHandle, Model as _, ModelRc, SharedString, Timer, VecModel, Weak,
+    CloseRequestResponse, ComponentHandle, LogicalPosition, Model as _, ModelRc, SharedString,
+    Timer, VecModel, Weak,
 };
+use wayland_client::Connection;
 
+use crate::desk::cells::{Cells, Grid};
+use crate::drags::{self, Carry, Drags, Over};
 use crate::film::fetch::{self, Flathub, Shop};
 use crate::film::getter::{Asks, Getter};
 use crate::film::{self, is_film};
@@ -38,7 +43,8 @@ use crate::held::{self, Held};
 use crate::looks::{Finder, Looks};
 use crate::model::Rows;
 use crate::openers::{self, Openers};
-use crate::pane::{self, Pane, Place};
+use crate::pane::{self, Pane, Place, Shown};
+use crate::pick::parent;
 use crate::places::{self, Spot};
 use crate::properties::Of;
 use crate::sticks::{self, Keeper};
@@ -79,6 +85,8 @@ pub(crate) struct Likes {
     pub(crate) picture: i32,
     /// Turning on sudo mode asks first.
     asks_sudo: bool,
+    /// How large the icons are on the desktop: 0, 1 or 2.
+    desk_size: i32,
     /// Those of the desktop, which has its own.
     #[serde(skip)]
     desk: bool,
@@ -97,6 +105,7 @@ impl Default for Likes {
             compact: false,
             picture: file::PICTURE as i32,
             asks_sudo: true,
+            desk_size: 1,
             desk: false,
         }
     }
@@ -137,6 +146,7 @@ impl Likes {
         Self {
             sort_by: likes.sort_by.clamp(0, 3),
             down: likes.down,
+            desk_size: likes.desk_size.clamp(0, 2),
             preview: false,
             endings: Self::load().endings,
             desk: true,
@@ -160,6 +170,15 @@ impl Likes {
         }
     }
 
+    /// How large the pictures are.
+    fn picture(&self) -> f64 {
+        let picture = f64::from(self.picture);
+        match self.desk {
+            true => picture * DESK_ICONS[self.desk_size as usize] / desk::ICON,
+            false => picture,
+        }
+    }
+
     pub(crate) fn order(&self) -> Order {
         Order {
             by: pane::by(self.sort_by),
@@ -168,6 +187,10 @@ impl Likes {
         }
     }
 }
+
+/// The icons of the desktop, and the file that says where everything is on it.
+const DESK_ICONS: [f64; 3] = [desk::ICON_SMALL, desk::ICON, desk::ICON_LARGE];
+const PLACES: &str = "desktop-places.json";
 
 struct Open {
     pane: Pane,
@@ -212,6 +235,7 @@ enum Act {
     DiskProperties,
     // For the desktop.
     SortBy,
+    IconSize,
     Wallpaper,
     Terminal,
 }
@@ -273,8 +297,15 @@ struct State {
     open: Vec<Open>,
     back: Vec<Place>,
     forward: Vec<Place>,
-    /// Which column the dragged files are from.
+    /// Which column the dragged files are from, and which one the mouse has.
     dragged: usize,
+    grabbed: usize,
+    /// Files that the system carries over this window, and whether they can be moved.
+    guests: Option<(Vec<PathBuf>, bool)>,
+    /// For the desktop: its cells, where everything is in them, and how many there are.
+    cells: Cells,
+    at: Vec<usize>,
+    grid: Option<Grid>,
     works: Vec<Work>,
     /// For tests: new work waits before its first step.
     holds: bool,
@@ -341,6 +372,9 @@ pub struct App {
     typing: Timer,
     /// The message with "Undo" in it, and whether something else was done since.
     toast: Cell<Option<i32>>,
+    /// What the system says about files that are dragged between windows.
+    over: Arc<Mutex<VecDeque<Over>>>,
+    drags: RefCell<Option<Drags>>,
 }
 
 /// An open window.
@@ -360,7 +394,13 @@ pub fn run(folder: Option<PathBuf>) -> anyhow::Result<()> {
     files.app.follow_sticks()?;
     // What a power cut left half copied, or half deleted.
     files.app.clean_up();
+    let later = files.app.clone();
+    parent::when_open(&files.window, move |_, connection| {
+        later.follow_drags(connection);
+    });
     files.window.run().context("the window stopped")?;
+    // Before the window's connection.
+    files.app.drags.take();
     // It needs no window for that, and nobody has to wait for it.
     files.app.deleting.wait();
     Ok(())
@@ -384,6 +424,11 @@ impl Deleting {
 }
 
 impl Files {
+    /// For the desktop: files can come from other windows, and go there.
+    pub(crate) fn drags(&self, connection: Connection) {
+        self.app.follow_drags(connection);
+    }
+
     /// For tests: these sticks are in, and someone else takes care of them.
     pub fn sticks_are(&self, keeper: Arc<dyn Keeper>, sticks: Vec<Volume>) {
         self.app.state.borrow_mut().keeper = keeper;
@@ -450,6 +495,14 @@ fn open_with(folder: Option<PathBuf>, likes: Likes) -> anyhow::Result<Files> {
             back: Vec::new(),
             forward: Vec::new(),
             dragged: 0,
+            grabbed: 0,
+            guests: None,
+            cells: match likes.desk {
+                true => Cells::load(&Likes::file(PLACES)),
+                false => Cells::default(),
+            },
+            at: Vec::new(),
+            grid: None,
             works: Vec::new(),
             holds: false,
             next: 0,
@@ -481,6 +534,8 @@ fn open_with(folder: Option<PathBuf>, likes: Likes) -> anyhow::Result<Files> {
         told,
         typing: Timer::default(),
         toast: Cell::new(None),
+        over: Arc::default(),
+        drags: RefCell::default(),
     });
     window.set_shelves(app.shelves.clone().into());
     window.set_works(app.works.clone().into());
@@ -500,11 +555,12 @@ fn open_with(folder: Option<PathBuf>, likes: Likes) -> anyhow::Result<Files> {
     window.set_compact(likes.compact);
     window.set_picture(part(likes.picture.into()));
     app.looks.endings.set(likes.endings);
-    app.looks.picture.set(likes.picture.into());
+    app.looks.picture.set(likes.picture());
     app.looks.on.set(likes.view == 0);
     let sudo = sudo::is_on();
     window.set_sudo(sudo);
     window.set_sudo_switch(sudo);
+    window.set_desk_size(likes.desk_size);
     window.set_sort_by(likes.sort_by);
     window.set_down(likes.down);
     let folder = folder.and_then(|folder| fs::canonicalize(folder).ok());
@@ -517,8 +573,17 @@ fn open_with(folder: Option<PathBuf>, likes: Likes) -> anyhow::Result<Files> {
         ),
     });
     let (folder, file) = folder.unwrap_or_else(|| (places::home(), None));
-    app.open_at(Place::Folder(folder), file);
+    let place = match folder == places::trash_files() {
+        true => Place::Trash,
+        false => Place::Folder(folder),
+    };
+    app.open_at(place, file);
     Ok(Files { window, app })
+}
+
+fn names(shown: &Shown) -> Vec<OsString> {
+    let keys = (0..shown.len()).map(|row| shown.key(row).to_owned());
+    keys.collect()
 }
 
 /// What the design kit draws by itself: icons, glows, edges, menus' glass.
@@ -539,13 +604,9 @@ fn teller(weak: Weak<ui::FilesWindow>) -> impl Fn() + Send + Clone + 'static {
 
 pub(crate) fn show_settings(window: &ui::FilesWindow) {
     // A broken file is probably halfway through an edit; the next save brings a new try.
-    let Some(appearance) = config::appearance() else {
-        return;
-    };
-    let theme = window.global::<ui::Theme>();
-    theme.set_reduce_motion(appearance.reduce_motion);
-    theme.set_dark(appearance.dark_mode);
-    theme.set_solid(appearance.reduce_transparency);
+    if let Some(appearance) = config::appearance() {
+        crate::dress(window, appearance);
+    }
 }
 
 /// Follows the settings, and which disks are in. The thread sleeps until the system says that
@@ -721,9 +782,25 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
             return;
         };
         let count = rows.row_count() as i32;
-        let boxed = (from_y..=to_y.min(count / across.max(1)))
-            .flat_map(|y| (from_x..=to_x).map(move |x| (y * across + x) as usize));
-        rows.boxed(boxed, more);
+        let desk = app.is_desk();
+        let last = if desk {
+            to_y
+        } else {
+            to_y.min(count / across.max(1))
+        };
+        let boxed =
+            (from_y..=last).flat_map(|y| (from_x..=to_x).map(move |x| (y * across + x) as usize));
+        if desk {
+            let state = app.state.borrow();
+            let boxed: HashSet<_> = boxed.collect();
+            let at = state.at.iter().enumerate();
+            let boxed = at.filter(|(_, cell)| boxed.contains(cell)).map(|(i, _)| i);
+            let boxed: Vec<_> = boxed.collect();
+            drop(state);
+            rows.boxed(boxed.into_iter(), more);
+        } else {
+            rows.boxed(boxed, more);
+        }
         app.choice_changed(c as usize);
     });
     on!(on_nothing, |app, c| {
@@ -733,8 +810,26 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         app.choice_changed(c as usize);
     });
     on!(on_everything, |app, c| app.everything(c as usize));
-    on!(on_grabbed, |app, c, _i| app.state.borrow_mut().dragged =
-        c as usize);
+    on!(on_grabbed, |app, c, i| {
+        let mut state = app.state.borrow_mut();
+        (state.dragged, state.grabbed) = (c as usize, i as usize);
+    });
+    on!(on_carried, |app, label| app.carry(label.into()));
+    on!(on_let_go, |app| if let Some(drags) = &*app.drags.borrow() {
+        drags.let_go();
+    });
+    on!(on_drag_news, |app| app.drag_news());
+    on!(on_grid_changed, |app, down, across| {
+        let grid = Grid {
+            down: down.max(1) as u32,
+            across: across.max(1) as u32,
+        };
+        app.state.borrow_mut().grid = Some(grid);
+        app.lay_out();
+    });
+    on!(on_beside, |app, i, right, down| app.beside(i, right, down));
+    on!(on_arranges, |app| app.arranges());
+    on!(on_landed, |app, cell| app.landed(cell.max(0) as usize));
     on!(on_takes, |app, c, folder| {
         let place = app.target(c as usize, folder);
         place.is_some_and(|place| app.takes(&place))
@@ -785,6 +880,7 @@ fn connect(window: &ui::FilesWindow, app: &Rc<App>) {
         };
         match act.flatten() {
             Some(Act::SortBy) => app.sort_by(inside),
+            Some(Act::IconSize) => app.desk_size(inside),
             Some(act) => app.act(act),
             None => {}
         }
@@ -887,7 +983,204 @@ impl App {
     /// The desktop's order. The newest and the largest are what people look for.
     fn sort_by(&self, column: i32) {
         self.likes(|likes| (likes.sort_by, likes.down) = (column, column == 1 || column == 2));
+        self.state.borrow_mut().cells.forget();
+        self.lay_out();
         self.sort();
+    }
+
+    fn desk_size(&self, size: i32) {
+        self.likes(|likes| likes.desk_size = size.clamp(0, 2));
+        self.window().set_desk_size(size);
+        self.looks.picture.set(self.state.borrow().likes.picture());
+        self.look_again();
+    }
+
+    // ---- The cells of the desktop
+
+    /// Says where everything is, as it is shown now.
+    fn lay_out(&self) {
+        if let Some(rows) = self.rows(0) {
+            self.lay(&rows.shown());
+        }
+    }
+
+    fn lay(&self, shown: &Shown) {
+        let mut state = self.state.borrow_mut();
+        let state = &mut *state;
+        let Some(grid) = state.grid.filter(|_| state.likes.desk) else {
+            return;
+        };
+        let names = names(shown);
+        state.at = state.cells.lay(&names, grid, !shown.reading);
+        if state.cells.news
+            && let Err(err) = state.cells.save(&Likes::file(PLACES))
+        {
+            log::warn!("can't write where things are on the desktop: {err:#}");
+        }
+        let mut in_cell = vec![-1; state.at.iter().max().map_or(0, |last| last + 1)];
+        for (i, &cell) in state.at.iter().enumerate() {
+            in_cell[cell] = i as i32;
+        }
+        let at: Vec<_> = state.at.iter().map(|&cell| cell as i32).collect();
+        let window = self.window();
+        window.set_cells(ModelRc::new(VecModel::from(at)));
+        window.set_in_cell(ModelRc::new(VecModel::from(in_cell)));
+    }
+
+    /// The closest one in a direction, for the arrow keys.
+    fn beside(&self, from: i32, right: i32, down: i32) -> i32 {
+        let state = self.state.borrow();
+        let (Some(grid), Some(&start)) = (state.grid, state.at.get(from.max(0) as usize)) else {
+            return 0;
+        };
+        if from < 0 {
+            return 0;
+        }
+        let place = |cell: usize| {
+            let (cell, down) = (cell as i32, grid.down as i32);
+            (cell / down, cell % down)
+        };
+        let (column, row) = place(start);
+        let ways = state.at.iter().enumerate().filter_map(|(i, &cell)| {
+            let (other, line) = place(cell);
+            let (x, y) = (other - column, line - row);
+            let along = x * right + y * down;
+            let aside = (x * down).abs() + (y * right).abs();
+            // Rather straight on than a little closer.
+            (along > 0).then_some((aside * 4 + along, i as i32)) // not a design value
+        });
+        ways.min().map_or(from, |(_, i)| i)
+    }
+
+    /// Whether what is dragged is on the desktop already, and only needs another cell.
+    fn arranges(&self) -> bool {
+        let here = self.here();
+        let state = self.state.borrow();
+        let here = here.as_ref().and_then(Place::folder);
+        state.likes.desk
+            && state
+                .guests
+                .as_ref()
+                .is_none_or(|(paths, _)| paths.iter().all(|path| path.parent() == here))
+    }
+
+    /// What was dragged goes to this cell.
+    fn landed(&self, cell: usize) {
+        let arranges = self.arranges();
+        let Some(rows) = self.rows(0) else { return };
+        {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let Some(grid) = state.grid else { return };
+            let names = names(&rows.shown());
+            if arranges {
+                let moved = rows.chosen_rows();
+                if moved.contains(&state.grabbed) && state.at.len() == names.len() {
+                    let grabbed = state.grabbed;
+                    state
+                        .cells
+                        .put(&names, &state.at, &moved, grabbed, cell, grid);
+                }
+            } else if let Some((paths, _)) = &state.guests {
+                let coming = paths.iter().filter_map(|path| path.file_name());
+                let coming = coming.map(OsStr::to_owned).collect();
+                state.cells.expect(&names, &state.at, coming, cell, grid);
+            }
+        }
+        self.lay_out();
+    }
+
+    // ---- Dragging between windows
+
+    fn follow_drags(&self, connection: Connection) {
+        let over = self.over.clone();
+        let window = self.window.clone();
+        let drags = Drags::follow(connection, move |what| {
+            over.lock().unwrap().push_back(what);
+            let _ = window.upgrade_in_event_loop(|window| window.invoke_drag_news());
+        });
+        match drags {
+            Ok(drags) => _ = self.drags.replace(Some(drags)),
+            Err(err) => log::warn!("no dragging between windows: {err:#}"),
+        }
+    }
+
+    /// The system may take over what is dragged in this window.
+    fn carry(&self, label: String) {
+        let drags = self.drags.borrow();
+        let Some(drags) = &*drags else { return };
+        let state = self.state.borrow();
+        let Some(open) = state.open.get(state.dragged) else {
+            return;
+        };
+        // Things in the trash are put back, not moved.
+        if open.folder().is_none() {
+            return;
+        }
+        let window = self.window();
+        let (window, desk) = (window.window(), state.likes.desk);
+        let scale = window.scale_factor();
+        let size = window.size().to_logical(scale);
+        let appearance = config::appearance().unwrap_or_default();
+        drags.carry(Carry {
+            paths: open.rows.chosen_paths(),
+            label,
+            look: appearance.palette(),
+            inside: (!desk).then_some((size.width.into(), size.height.into())),
+            scale: scale.into(),
+        });
+    }
+
+    /// The system carries files over this window.
+    fn drag_news(&self) {
+        let news = std::mem::take(&mut *self.over.lock().unwrap());
+        let window = self.window();
+        let carried = window.global::<ui::Carried>();
+        let end = || {
+            carried.set_on(false);
+            carried.set_by_system(false);
+            self.state.borrow_mut().guests = None;
+        };
+        for (i, over) in news.iter().enumerate() {
+            if *over == Over::Taken {
+                // The window never hears that the button was let go.
+                window
+                    .window()
+                    .dispatch_event(WindowEvent::PointerReleased {
+                        position: LogicalPosition::new(-1., -1.),
+                        button: PointerEventButton::Left,
+                    });
+                carried.set_on(false);
+                continue;
+            }
+            let moves = match over {
+                Over::Came { paths, moves } => {
+                    self.state.borrow_mut().guests = Some((paths.clone(), *moves));
+                    *moves
+                }
+                // Only the last place counts.
+                Over::At(..) if matches!(news.get(i + 1), Some(Over::At(..))) => continue,
+                _ => match &self.state.borrow().guests {
+                    Some((_, moves)) => *moves,
+                    None => continue,
+                },
+            };
+            carried.set_by_system(true);
+            carried.set_stopped(false);
+            carried.set_on(true);
+            let action = drags::pass(&window, over, moves);
+            let drags = self.drags.borrow();
+            let Some(drags) = &*drags else { continue };
+            match over {
+                Over::Taken | Over::Came { .. } => {}
+                Over::At(..) => drags.would(action),
+                Over::Dropped => {
+                    end();
+                    drags.did(action);
+                }
+                Over::Gone => end(),
+            }
+        }
     }
 
     fn is_desk(&self) -> bool {
@@ -1033,6 +1326,7 @@ impl App {
         for (open, (_, chosen)) in open.iter().zip(way) {
             open.pane.wait(SOON);
             if let Some(shown) = open.pane.take() {
+                self.lay(&shown);
                 open.rows.show(shown);
             }
             let start = chosen
@@ -1503,6 +1797,7 @@ impl App {
                 window.set_current(at.map_or(-1, |at| at as i32));
             }
             log::debug!("column {column}: {} files", shown.len());
+            self.lay(&shown);
             rows.show(shown);
             self.choose_wanted(column);
         }
@@ -1804,6 +2099,7 @@ impl App {
             let open = self.open_pane(&place);
             open.pane.wait(SOON);
             if let Some(shown) = open.pane.take() {
+                self.lay(&shown);
                 open.rows.show(shown);
             }
             open
@@ -2042,6 +2338,16 @@ impl App {
 
     fn takes(&self, to: &Place) -> bool {
         let state = self.state.borrow();
+        if let Some((paths, moves)) = &state.guests {
+            return match to {
+                Place::Trash => *moves,
+                Place::Folder(to) => {
+                    !to.as_os_str().is_empty()
+                        && !paths.iter().all(|path| path.parent() == Some(to))
+                        && !paths.iter().any(|path| to.starts_with(path))
+                }
+            };
+        }
         let Some(from) = state.open.get(state.dragged) else {
             return false;
         };
@@ -2062,9 +2368,15 @@ impl App {
     }
 
     fn dropped(self: &Rc<Self>, to: Place, copy: bool) {
-        let from = self.state.borrow().dragged;
-        let Some(rows) = self.rows(from) else { return };
-        let paths = rows.chosen_paths();
+        let guests = self.state.borrow().guests.clone();
+        let paths = match guests {
+            Some((paths, _)) => paths,
+            None => {
+                let from = self.state.borrow().dragged;
+                let Some(rows) = self.rows(from) else { return };
+                rows.chosen_paths()
+            }
+        };
         match to {
             Place::Trash => self.trash(paths),
             Place::Folder(folder) => {
@@ -2169,15 +2481,28 @@ impl App {
             }
             items.push(line());
             let mut order = item(Act::SortBy, "Sort by", "list", "");
-            let current = self.state.borrow().likes.sort_by;
+            let (current, arranged, size) = {
+                let state = self.state.borrow();
+                let (likes, cells) = (&state.likes, &state.cells);
+                (likes.sort_by, cells.is_arranged(), likes.desk_size)
+            };
             let orders = ["Name", "Changed", "Size", "Kind"].into_iter().enumerate();
             let orders = orders.map(|(i, name)| ui::SubItem {
                 text: name.into(),
-                tick: i as i32 == current,
+                tick: i as i32 == current && !arranged,
                 ..Default::default()
             });
             order.1.items = ModelRc::new(VecModel::from(orders.collect::<Vec<_>>()));
             items.push(order);
+            let mut sizes = item(Act::IconSize, "Icon size", "grid", "");
+            let names = ["Small", "Medium", "Large"].into_iter().enumerate();
+            let names = names.map(|(i, name)| ui::SubItem {
+                text: name.into(),
+                tick: i as i32 == size,
+                ..Default::default()
+            });
+            sizes.1.items = ModelRc::new(VecModel::from(names.collect::<Vec<_>>()));
+            items.push(sizes);
             items.push(line());
             items.push(item(Act::Wallpaper, "Change wallpaper", "image", ""));
             items.push(item(Act::Terminal, "Open in Terminal", "terminal", ""));
@@ -2316,7 +2641,13 @@ impl App {
                     let _ = self.window().hide();
                 }
             }
-            Act::Copy | Act::Cut | Act::Rename | Act::Trash | Act::Properties | Act::SortBy => {}
+            Act::Copy
+            | Act::Cut
+            | Act::Rename
+            | Act::Trash
+            | Act::Properties
+            | Act::SortBy
+            | Act::IconSize => {}
         }
     }
 
@@ -2428,6 +2759,11 @@ impl App {
                 }
                 match sudo::rename(&path, words.as_str().as_ref()) {
                     Ok(done) => {
+                        if app.is_desk() {
+                            let old = path.file_name().unwrap_or_default();
+                            let mut state = app.state.borrow_mut();
+                            state.cells.renamed(old, words.as_str().as_ref());
+                        }
                         app.read_helped_again();
                         app.did(done);
                         app.want(path.parent(), [words.as_str().into()]);

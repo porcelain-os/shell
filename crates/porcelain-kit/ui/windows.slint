@@ -154,7 +154,7 @@ export component PorcelainWindow inherits Window {
             width: 100%;
             height: 100%;
         }
-        if Carried.on: Rectangle {
+        if Carried.on && !Carried.by-system: Rectangle {
             x: Carried.x + Tokens.space-medium;
             y: Carried.y + Tokens.space-medium;
             width: ceil(carried.preferred-width / 1px) * 1px + 2 * Tokens.space-medium;

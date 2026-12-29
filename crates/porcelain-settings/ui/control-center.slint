@@ -1,0 +1,27 @@
+import { Sortable, AddApp, Line } from "@porcelain";
+import { Page, Group } from "page.slint";
+import { Settings } from "state.slint";
+
+export component ControlCenterPage inherits Page {
+    Group {
+        name: "In the Control Center";
+        Sortable {
+            removes: true;
+            items: Settings.controls;
+            moved(from, to) => {
+                Settings.move-control(from, to);
+            }
+            removed(index) => {
+                Settings.remove-control(index);
+            }
+        }
+        if Settings.controls.length > 0 && Settings.more-controls.length > 0: Line { }
+        if Settings.more-controls.length > 0: AddApp {
+            text: "Add a control";
+            names: Settings.more-controls;
+            picked(index) => {
+                Settings.add-control(index);
+            }
+        }
+    }
+}

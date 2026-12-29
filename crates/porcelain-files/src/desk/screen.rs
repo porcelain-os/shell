@@ -310,6 +310,10 @@ impl Screen {
         })
     }
 
+    pub fn connection(&self) -> Connection {
+        self.connection.clone()
+    }
+
     pub fn run(self, files: Files) -> anyhow::Result<()> {
         let (globals, queue) = registry_queue_init::<App>(&self.connection)?;
         let queue: EventQueue<App> = queue;

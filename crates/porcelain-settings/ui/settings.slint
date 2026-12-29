@@ -2,25 +2,29 @@
 //
 // A new page takes three things: its own file next to this one, a line in `pages` (src/pages.rs),
 // and a line under "The pages". What it shows and asks for goes into `Settings` (state.slint).
-import { PorcelainWindow, Art, Theme, Tokens, Picks, Choice, Scroller, UprightLine, Tips } from "@porcelain";
+import { PorcelainWindow, Art, Theme, Colors, Shades, Tokens, Picks, Choice, Scroller, UprightLine, Tips } from "@porcelain";
 import { Settings } from "state.slint";
 import { AppearancePage } from "appearance.slint";
 import { DisplaysPage } from "displays.slint";
 import { NightLightPage } from "night-light.slint";
 import { DockPage } from "dock.slint";
+import { ControlCenterPage } from "control-center.slint";
+import { StoragePage } from "storage.slint";
+import { UpdatePage } from "update.slint";
+import { UnfinishedPage } from "unfinished.slint";
 import { FilesPage } from "files.slint";
 import { MousePage, TouchpadPage } from "pointers.slint";
 import { KeyboardPage, AddLanguagePage } from "keyboard.slint";
 import { PowerPage } from "power.slint";
 import { AboutPage, CreditsPage } from "about.slint";
 
-export { Art, Theme, Settings }
+export { Art, Theme, Colors, Shades, Settings }
 
 export component SettingsWindow inherits PorcelainWindow {
     // Only those that do something on this computer.
     in property <[Choice]> pages;
     // The one chosen in the list, and one opened from it, like Credits from About.
-    in-out property <int> page;
+    in-out property <int> page: 1;
     private property <string> inner;
     out property <string> open: root.inner != "" ? root.inner : root.pages[root.page].text;
     // Something may have changed since the last page.
@@ -91,6 +95,12 @@ export component SettingsWindow inherits PorcelainWindow {
                 if root.open == "Displays": DisplaysPage { }
                 if root.open == "Night light": NightLightPage { }
                 if root.open == "Dock": DockPage { }
+                if root.open == "Control Center": ControlCenterPage { }
+                if root.open == "Storage": StoragePage { }
+                if root.open == "Update": UpdatePage { }
+                if root.inner == "" && root.pages[root.page].unfinished: UnfinishedPage {
+                    name: root.open;
+                }
                 if root.open == "Files": FilesPage { }
                 if root.open == "Mouse": MousePage { }
                 if root.open == "Touchpad": TouchpadPage { }

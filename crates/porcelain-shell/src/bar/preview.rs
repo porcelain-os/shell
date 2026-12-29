@@ -90,6 +90,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         reduce_motion: false,
     };
     let model = Model {
+        controls: porcelain_ui::config::ControlCenter::default().controls(),
         date: "Tue 8 Dec".into(),
         time: "13:41".into(),
         workspaces: vec![ws(1, true), ws(2, false), ws(3, false), ws(4, false)],

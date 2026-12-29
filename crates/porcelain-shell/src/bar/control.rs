@@ -1,25 +1,27 @@
-//! The control center: separate pieces of clear glass under the bar's toggle icon. Wi-Fi and
-//! Dark mode, the brightness (on a machine whose screen has a backlight), the volume, and the
-//! battery with a button for Settings.
+//! The control center: separate pieces of clear glass under the bar's toggle icon. What it has, and
+//! in which order, is chosen in Settings: Wi-Fi, Dark mode, Night light, the brightness (on a machine
+//! whose screen has a backlight), the volume, and the battery, next to a button for Settings.
 
 use std::time::{Duration, Instant};
 
 use crate::bar::menu::{Action, MenuKind, time_left};
 use crate::bar::popup::PopupView;
 use crate::bar::slider::{self, Slider};
-use crate::bar::system::Network;
+use crate::bar::system::{Battery, Network};
 use crate::bar::view::{Model, battery_icon, sound_icon};
 use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size, put};
+use porcelain_ui::config::Control;
 use porcelain_ui::motion::{GLIDE, LINEAR, REDUCED_MS, Tween};
 use porcelain_ui::paint::{Icon, TextStyle, px};
 use porcelain_ui::render::{Gpu, Rect, Target};
 use porcelain_ui::theme::*;
 
-/// The pieces, in the order they're laid out.
+/// The pieces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Network,
     DarkMode,
+    NightLight,
     Brightness,
     Sound,
     Footer,
@@ -29,6 +31,7 @@ enum Part {
 enum Spot {
     Wifi,
     DarkMode,
+    NightLight,
     Mute,
     Settings,
     Brightness,
@@ -122,9 +125,25 @@ fn network_tile(model: &Model, pending: Option<bool>) -> Tile {
     }
 }
 
+fn switch_tile(icon: Icon, name: &'static str, on: bool, target: Spot) -> Tile {
+    Tile {
+        icon,
+        name,
+        status: if on { "On" } else { "Off" }.into(),
+        on,
+        target: Some(target),
+    }
+}
+
+/// The battery, if it's to be shown.
+fn battery(model: &Model) -> Option<Battery> {
+    let shown = model.controls.contains(&Control::Battery);
+    model.battery.filter(|_| shown)
+}
+
 /// "42%, about 2 h 10 min left".
 fn battery_text(model: &Model) -> Option<String> {
-    let battery = model.battery?;
+    let battery = battery(model)?;
     let left = time_left(battery);
     let mut chars = left.chars();
     let first = chars.next()?.to_lowercase();
@@ -135,7 +154,8 @@ fn battery_text(model: &Model) -> Option<String> {
     ))
 }
 
-/// Each piece's place, in logical pixels.
+/// Each piece's place, in logical pixels. Two tiles that follow each other share a line, and one that
+/// is left over has its own.
 fn pieces(model: &Model) -> Vec<(Part, Rect)> {
     let half = (CONTROL_WIDTH - CONTROL_GAP) / 2.;
     let rect = |x: f64, y: f64, w: f64, h: f64| Rect {
@@ -144,26 +164,33 @@ fn pieces(model: &Model) -> Vec<(Part, Rect)> {
         w: w as i32,
         h: h as i32,
     };
-    let mut pieces = vec![
-        (Part::Network, rect(0., 0., half, CONTROL_TILE_HEIGHT)),
-        (
-            Part::DarkMode,
-            rect(half + CONTROL_GAP, 0., half, CONTROL_TILE_HEIGHT),
-        ),
-    ];
-    let mut y = CONTROL_TILE_HEIGHT;
-    let mut wide = |part, height: f64| {
-        y += CONTROL_GAP;
-        pieces.push((part, rect(0., y, CONTROL_WIDTH, height)));
-        y += height;
-    };
-    if model.brightness.is_some() {
-        wide(Part::Brightness, CONTROL_SLIDER_HEIGHT);
+    let parts = model.controls.iter().filter_map(|control| match control {
+        Control::Network => Some(Part::Network),
+        Control::DarkMode => Some(Part::DarkMode),
+        Control::NightLight => Some(Part::NightLight),
+        Control::Brightness => model.brightness.map(|_| Part::Brightness),
+        Control::Volume => model.sound.map(|_| Part::Sound),
+        Control::Battery => None,
+    });
+    let mut parts = parts.chain([Part::Footer]).peekable();
+    let is_tile = |part: &Part| matches!(part, Part::Network | Part::DarkMode | Part::NightLight);
+    let mut pieces = Vec::new();
+    let mut y = 0.;
+    while let Some(part) = parts.next() {
+        let height = match part {
+            Part::Network | Part::DarkMode | Part::NightLight => CONTROL_TILE_HEIGHT,
+            Part::Brightness | Part::Sound => CONTROL_SLIDER_HEIGHT,
+            Part::Footer => CONTROL_FOOTER_HEIGHT,
+        };
+        match parts.next_if(|next| is_tile(&part) && is_tile(next)) {
+            Some(second) => {
+                pieces.push((part, rect(0., y, half, height)));
+                pieces.push((second, rect(half + CONTROL_GAP, y, half, height)));
+            }
+            None => pieces.push((part, rect(0., y, CONTROL_WIDTH, height))),
+        }
+        y += height + CONTROL_GAP;
     }
-    if model.sound.is_some() {
-        wide(Part::Sound, CONTROL_SLIDER_HEIGHT);
-    }
-    wide(Part::Footer, CONTROL_FOOTER_HEIGHT);
     pieces
 }
 
@@ -175,6 +202,7 @@ pub struct ControlView {
     hits: Vec<Hit<Spot>>,
     wifi: Toggle,
     dark_mode: Toggle,
+    night_light: Toggle,
     brightness: Slider,
     volume: Slider,
     reduce_motion: bool,
@@ -192,6 +220,7 @@ struct Layout {
 struct Motion {
     wifi: f32,
     dark_mode: f32,
+    night_light: f32,
     brightness: f64,
     volume: f64,
 }
@@ -205,10 +234,12 @@ impl ControlView {
         let (_, dark_mode) = self
             .dark_mode
             .shown(model.appearance.dark_mode, reduce, now);
+        let (_, night_light) = self.night_light.shown(model.night_light, reduce, now);
         let volume = model.sound.map_or(0., |s| s.volume);
         Motion {
             wifi,
             dark_mode,
+            night_light,
             brightness: self
                 .brightness
                 .shown(model.brightness.unwrap_or(0.), reduce, now),
@@ -219,6 +250,7 @@ impl ControlView {
     fn moving(&self, now: Instant) -> bool {
         self.wifi.moving(now)
             || self.dark_mode.moving(now)
+            || self.night_light.moving(now)
             || self.brightness.moving(now)
             || self.volume.moving(now)
     }
@@ -267,23 +299,22 @@ impl ControlView {
             });
             let ends = (x + p(CONTROL_INSET), x + w - p(CONTROL_INSET));
             match part {
-                Part::Network | Part::DarkMode => {
-                    let (tile, on) = if part == Part::Network {
-                        let pending = self.wifi.pending.map(|(on, _)| on);
-                        (network_tile(model, pending), motion.wifi)
-                    } else {
-                        let on = self
-                            .dark_mode
-                            .pending
-                            .map_or(model.appearance.dark_mode, |(on, _)| on);
-                        let tile = Tile {
-                            icon: Icon::Moon,
-                            name: "Dark mode",
-                            status: if on { "On" } else { "Off" }.into(),
-                            on,
-                            target: Some(Spot::DarkMode),
-                        };
-                        (tile, motion.dark_mode)
+                Part::Network | Part::DarkMode | Part::NightLight => {
+                    let pending = |toggle: &Toggle| toggle.pending.map(|(on, _)| on);
+                    let (tile, on) = match part {
+                        Part::Network => (network_tile(model, pending(&self.wifi)), motion.wifi),
+                        Part::NightLight => {
+                            let on = pending(&self.night_light).unwrap_or(model.night_light);
+                            let tile =
+                                switch_tile(Icon::Sunset, "Night light", on, Spot::NightLight);
+                            (tile, motion.night_light)
+                        }
+                        _ => {
+                            let on = pending(&self.dark_mode);
+                            let on = on.unwrap_or(model.appearance.dark_mode);
+                            let tile = switch_tile(Icon::Moon, "Dark mode", on, Spot::DarkMode);
+                            (tile, motion.dark_mode)
+                        }
                     };
                     let strength = tile.target.map_or(0., &glow);
                     draw_tile(
@@ -343,8 +374,8 @@ impl ControlView {
                     let icon_px = p(ICON_SIZE);
                     let icon_y = y + (h - icon_px) / 2;
                     let mut left = ends.0;
-                    let battery = battery_text(model);
-                    if let Some(battery) = model.battery {
+                    let text = battery_text(model);
+                    if let Some(battery) = battery(model) {
                         let (icon, fill) = battery_icon(battery);
                         let piece = Piece::Icon {
                             icon,
@@ -356,7 +387,7 @@ impl ControlView {
                     }
                     // Without a battery the whole piece is the Settings button, so it says so.
                     let settings = glow(Spot::Settings);
-                    let (text, strength) = match battery {
+                    let (text, strength) = match text {
                         Some(text) => (text, 0.),
                         None => ("Settings".into(), settings),
                     };
@@ -386,7 +417,7 @@ impl ControlView {
                         settings,
                         scale,
                     );
-                    let rect = if model.battery.is_some() {
+                    let rect = if battery(model).is_some() {
                         let from = icon_x - p(CONTROL_ITEM_GAP);
                         Rect {
                             x: from,
@@ -581,6 +612,10 @@ impl PopupView for ControlView {
         match clicked {
             Some(Spot::Wifi) => (true, Some(Action::SetWifi(self.wifi.flip()))),
             Some(Spot::DarkMode) => (true, Some(Action::SetDarkMode(self.dark_mode.flip()))),
+            Some(Spot::NightLight) => {
+                let on = self.night_light.flip();
+                (true, Some(Action::SetNightLight(on)))
+            }
             Some(Spot::Mute) => (redraw, Some(Action::ToggleMute)),
             Some(Spot::Settings) => (redraw, Some(Action::OpenSettings)),
             Some(Spot::Volume | Spot::Brightness) | None => (redraw, None),
@@ -608,7 +643,8 @@ pub fn preview(
 mod tests {
     use super::*;
     use crate::bar::sound::Sound;
-    use crate::bar::system::{Battery, NetworkDetails, WifiNetwork};
+    use crate::bar::system::{NetworkDetails, WifiNetwork};
+    use porcelain_ui::config::ControlCenter;
 
     fn model() -> Model {
         Model {
@@ -637,6 +673,7 @@ mod tests {
                 full: false,
                 seconds_left: Some(7800),
             }),
+            controls: ControlCenter::default().controls(),
             ..Model::default()
         }
     }
@@ -674,6 +711,33 @@ mod tests {
         let (rects, radius) = view.glass(&model()).unwrap();
         assert_eq!((rects.len(), radius), (5, 16.));
         assert_eq!((rects[0].w, rects[1].x, rects[1].w), (138, 150, 138));
+    }
+
+    #[test]
+    fn it_has_what_was_chosen_in_that_order() {
+        let mut m = model();
+        m.controls = vec![
+            Control::Volume,
+            Control::NightLight,
+            Control::DarkMode,
+            Control::Network,
+        ];
+        let mut view = ControlView::default();
+        // Two tiles share a line, and the third has its own. 48 + 60 + 60 + 36, and 3 gaps.
+        assert_eq!(view.size(&m), (288, 240));
+        let (rects, _) = view.glass(&m).unwrap();
+        assert_eq!((rects[1].y, rects[2].y, rects[3].y), (60, 60, 132));
+        assert_eq!((rects[1].w, rects[3].w), (138, 288));
+        let laid = laid(&mut view, &m, 1.);
+        let battery =
+            |p: &Placed| matches!(&p.piece, Piece::Text { text, .. } if text.contains("left"));
+        assert!(!laid.placed.iter().any(battery));
+        assert_eq!(
+            click(&mut view, Spot::NightLight),
+            Some(Action::SetNightLight(true))
+        );
+        m.controls.clear();
+        assert_eq!(view.size(&m), (288, 36));
     }
 
     #[test]

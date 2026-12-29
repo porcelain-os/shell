@@ -8,7 +8,7 @@ use std::path::Path;
 use cairo::ImageSurface;
 use porcelain_ui::apps::{self, App, Picture};
 use porcelain_ui::paint;
-use porcelain_ui::theme::LIGHT;
+use porcelain_ui::theme::token::LIGHT;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;

@@ -7,6 +7,7 @@ use crate::bar::menu::MenuKind;
 use crate::bar::sound::{Output, Sound};
 use crate::bar::system::{Battery, Network, NetworkDetails};
 use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
+use porcelain_ui::config::Control;
 use porcelain_ui::liquid::{self, Liquid};
 use porcelain_ui::niri::Workspace;
 use porcelain_ui::paint::{self, Icon, px};
@@ -30,6 +31,9 @@ pub struct Model {
     /// The built-in screen's brightness, 0.0 to 1.0; read while the control center is open.
     pub brightness: Option<f64>,
     pub appearance: Appearance,
+    /// What the control center has.
+    pub controls: Vec<Control>,
+    pub night_light: bool,
     /// The colors drawn now (crossfading after an appearance change).
     pub look: Look,
 }
@@ -45,6 +49,8 @@ impl Model {
                 ..battery
             }),
             brightness: None,
+            controls: Vec::new(),
+            night_light: false,
             ..model.clone()
         };
         bar(self) == bar(other)

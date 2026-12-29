@@ -13,7 +13,7 @@ use porcelain_theme::{
     workspaces,
 };
 
-pub use porcelain_theme::{Color, Palette};
+pub use porcelain_theme::{Accent, Color, Palette};
 
 use crate::motion::{GLIDE, Tween};
 
@@ -58,6 +58,10 @@ pub const PRESSED_GLOW: f32 = icon::PRESSED_GLOW as f32;
 /// The status menus.
 pub const MENU_WIDTH: f64 = menu::WIDTH;
 pub const MENU_RADIUS: f64 = token::radius::MENU;
+/// The menus of the dock.
+pub const DOCK_MENU_WIDTH: f64 = token::dock::MENU_WIDTH;
+/// How strong something is that can't be chosen now.
+pub const OFF_STRENGTH: f32 = token::control::DISABLED as f32;
 /// Space between the bar and a menu.
 pub const MENU_GAP: f64 = menu::GAP;
 /// Space above the first row and below the last.
@@ -216,8 +220,9 @@ pub const SOLID_FADE_MS: u64 = motion::SOLID_FADE_MS as u64;
 
 /// The light and dark palettes of the bar, the dock and their menus. They keep colors of their own
 /// for quiet text, the accent, lines and the glow until they are made of the kit's parts.
-pub const LIGHT: Palette = bar_colors(token::LIGHT);
-pub const DARK: Palette = bar_colors(token::DARK);
+fn palette(dark: bool, accent: Option<Accent>) -> Palette {
+    bar_colors(Palette::of(dark, accent))
+}
 
 const fn bar_colors(palette: Palette) -> Palette {
     Palette {
@@ -249,11 +254,17 @@ pub struct Appearance {
     pub reduce_transparency: bool,
     /// Slides, settles and stretches become a plain fade.
     pub reduce_motion: bool,
+    /// The user's own accent color, instead of Porcelain's. In the file it is `"#RRGGBB"`.
+    #[serde(
+        with = "porcelain_theme::accent_text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub accent: Option<Accent>,
 }
 
 impl Appearance {
-    pub fn palette(self) -> &'static Palette {
-        if self.dark_mode { &DARK } else { &LIGHT }
+    pub fn palette(self) -> Palette {
+        palette(self.dark_mode, self.accent)
     }
 
     /// The bar's background: glass tint over niri's blur, or solid with Reduce transparency.
@@ -285,10 +296,13 @@ pub struct Look {
     pub background: Color,
     /// Clear glass, for the control center.
     pub clear: Color,
+    /// The glass of windows, for search and the dock's menus.
+    pub window: Color,
     /// How dark it is: 0 in light mode, 1 in dark mode, between them while it changes.
     dark: f32,
     /// How solid it is: 1 with Reduce transparency.
     solid: f32,
+    accent: Option<Accent>,
 }
 
 /// `top` laid over `under`, which is opaque.
@@ -329,11 +343,17 @@ impl Default for Look {
 impl Look {
     pub fn of(appearance: Appearance) -> Self {
         Self {
-            palette: *appearance.palette(),
+            palette: appearance.palette(),
             background: appearance.background(),
             clear: appearance.clear_background(),
+            window: if appearance.reduce_transparency {
+                appearance.palette().solid
+            } else {
+                appearance.palette().window_tint
+            },
             dark: f32::from(appearance.dark_mode),
             solid: f32::from(appearance.reduce_transparency),
+            accent: appearance.accent,
         }
     }
 
@@ -341,8 +361,8 @@ impl Look {
     /// Reduce transparency), and the light along its edge. `opposite` says in which modes, light
     /// and dark, it's the opposite tile.
     pub fn tile_glass(&self, opposite: [bool; 2]) -> ([Color; 2], [Color; 3]) {
-        let (light_face, light_rim) = tile_glass(&LIGHT, opposite[0]);
-        let (dark_face, dark_rim) = tile_glass(&DARK, opposite[1]);
+        let (light_face, light_rim) = tile_glass(&palette(false, self.accent), opposite[0]);
+        let (dark_face, dark_rim) = tile_glass(&palette(true, self.accent), opposite[1]);
         let face = std::array::from_fn(|end| {
             let tint = light_face[end].mix(dark_face[end], self.dark);
             tint.mix(over(tint, self.palette.solid), self.solid)
@@ -356,6 +376,7 @@ impl Look {
 pub struct LookMotion {
     dark: Tween,
     solid: Tween,
+    accent: Option<Accent>,
 }
 
 impl LookMotion {
@@ -364,10 +385,12 @@ impl LookMotion {
         Self {
             dark: v(appearance.dark_mode),
             solid: v(appearance.reduce_transparency),
+            accent: appearance.accent,
         }
     }
 
     pub fn set(&mut self, appearance: Appearance, now: Instant) {
+        self.accent = appearance.accent;
         let v = |on: bool| if on { 1. } else { 0. };
         if self.dark.target() != v(appearance.dark_mode) {
             self.dark
@@ -382,13 +405,16 @@ impl LookMotion {
     pub fn look(&self, now: Instant) -> Look {
         let dark = self.dark.value(now).clamp(0., 1.) as f32;
         let solid = self.solid.value(now).clamp(0., 1.) as f32;
-        let palette = LIGHT.mix(&DARK, dark);
+        let mode = |dark| palette(dark, self.accent);
+        let palette = mode(false).mix(&mode(true), dark);
         Look {
             background: palette.glass_tint.mix(palette.solid, solid),
             clear: palette.clear_tint.mix(palette.solid, solid),
+            window: palette.window_tint.mix(palette.solid, solid),
             palette,
             dark,
             solid,
+            accent: self.accent,
         }
     }
 

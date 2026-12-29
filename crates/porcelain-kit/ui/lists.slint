@@ -135,6 +135,8 @@ export struct Choice {
     action-name: string,
     // The button is at work: dots in its place.
     waits: bool,
+    // It doesn't work yet, and says so loudly.
+    unfinished: bool,
 }
 
 // One from a list, like a sidebar. The chosen row fades in, the last one fades out. Files can be
@@ -257,6 +259,10 @@ export component Picks inherits Rectangle {
                         duration: touch.chosen ? Tokens.motion-hover-in : Tokens.motion-hover-out;
                         easing: Tokens.motion-glide;
                     }
+                }
+                if item.unfinished: Rectangle {
+                    border-width: Tokens.unfinished-row-line;
+                    border-color: Tokens.unfinished-color;
                 }
                 private property <bool> ends: item.action != "" || item.waits;
                 HorizontalLayout {

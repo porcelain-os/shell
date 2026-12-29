@@ -1,5 +1,5 @@
 // What the pages show, and what they ask for. src/window.rs owns all of it.
-import { Segment, SortItem } from "@porcelain";
+import { Bar, Choice, Segment, SortItem } from "@porcelain";
 
 export struct Screen {
     // The name niri knows it by, and the one people see.
@@ -63,11 +63,38 @@ export struct Credits {
     rows: [Detail],
 }
 
+// A color to choose.
+export struct Swatch {
+    name: string,
+    value: color,
+}
+
+// The accent: which swatch it is, or their number for an own one, and how that is mixed. From 0 to 1.
+export struct Tint {
+    swatch: int,
+    hue: float,
+    saturation: float,
+    brightness: float,
+}
+
+export enum Updating {
+    rests,
+    works,
+    downloads,
+    ready,
+}
+
 export global Settings {
     // Appearance. What is on now is in the kit's Theme.
     callback set-dark(on: bool);
     callback set-solid(on: bool);
     callback set-reduce-motion(on: bool);
+    in property <[Swatch]> swatches;
+    in-out property <Tint> tint;
+    // As written on the web, like #A3485E.
+    in-out property <string> tint-code;
+    // Whether that is a color.
+    callback set-tint-code(code: string) -> bool;
     in property <image> light-wallpaper;
     in property <image> dark-wallpaper;
     // The user's own is shown. Choosing one opens the system's window for files.
@@ -92,6 +119,32 @@ export global Settings {
     callback move-app(from: int, to: int);
     callback remove-app(index: int);
     callback add-app(index: int);
+
+    // Control Center: what it has, and what it could have.
+    in property <[SortItem]> controls;
+    in property <[string]> more-controls;
+    callback move-control(from: int, to: int);
+    callback remove-control(index: int);
+    callback add-control(index: int);
+
+    // Storage. The parts are of a whole of 1.
+    in property <string> disk-name;
+    in property <[Bar]> disk-parts;
+    in property <float> disk-free;
+    in property <string> disk-free-text;
+    in property <[Choice]> folders;
+    callback open-folder(index: int);
+    callback open-disks();
+
+    // Update
+    in property <Updating> updating;
+    in property <string> update-title;
+    in property <string> update-under;
+    in property <string> update-problem;
+    in property <float> update-share;
+    in property <bool> updates-held;
+    callback update();
+    callback restart();
 
     // Files: whether it may turn on sudo mode, and whether it always does. While someone is asked for
     // the password, nothing can be switched.

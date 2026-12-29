@@ -122,6 +122,9 @@ impl Daemon {
         }
         // After niri, so its crossfade covers the apps switching.
         apps::set_dark_mode(self.settings.appearance.dark_mode);
+        if let Err(err) = apps::set_colors(&status::dir(), self.settings.appearance.accent) {
+            log::warn!("can't pass on the colors: {err:#}");
+        }
         self.set_input();
         apply::displays(&self.settings);
         if let Err(err) = login::save(&self.settings) {

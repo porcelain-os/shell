@@ -6,7 +6,7 @@
 //! library, so the same kit runs in the shell, in apps and in the gallery on a Mac.
 //!
 //! An app compiles its window with `porcelain-kit-build`, exports `Art` and `Theme` from it, and
-//! calls [`connect!`] once after creating it.
+//! calls [`connect!`] once after creating it. [`dress!`] gives it the user's colors.
 
 pub mod art;
 pub mod emoji;
@@ -15,6 +15,35 @@ pub mod keyboard;
 pub mod liquid;
 pub mod names;
 pub mod text;
+
+pub use porcelain_theme;
+
+/// One of the design's colors, for Slint.
+pub fn color(color: porcelain_theme::Color) -> slint::Color {
+    slint::Color::from_argb_f32(color.a, color.r, color.g, color.b)
+}
+
+/// Gives a window the user's colors. `$look` has the settings' `dark_mode`, `reduce_transparency`,
+/// `reduce_motion` and `accent`. The window's Slint file must also
+/// `export { Colors, Shades } from "@porcelain";`.
+#[macro_export]
+macro_rules! dress {
+    ($window:expr, $look:expr) => {{
+        use $crate::slint::Global as _;
+        let look = $look;
+        let shades = |dark| {
+            let palette = $crate::porcelain_theme::Palette::of(dark, look.accent);
+            $crate::porcelain_theme::shades!(Shades, palette, $crate::color)
+        };
+        let colors = Colors::get($window);
+        colors.set_light(shades(false));
+        colors.set_night(shades(true));
+        let theme = Theme::get($window);
+        theme.set_reduce_motion(look.reduce_motion);
+        theme.set_dark(look.dark_mode);
+        theme.set_solid(look.reduce_transparency);
+    }};
+}
 
 /// Gives a window everything the kit draws. Call it once, right after creating the window. The
 /// window's Slint file must `export { Art, Theme } from "@porcelain";`.

@@ -398,7 +398,7 @@ mod tests {
                 Look::of(Appearance {
                     dark_mode,
                     reduce_transparency,
-                    reduce_motion: false,
+                    ..Appearance::default()
                 })
             };
             for opposite in [[false; 2], [true; 2]] {

@@ -12,7 +12,7 @@ use pango::FontDescription;
 use crate::theme::token::app_tile;
 use crate::theme::{
     Color, EDGE_ANGLE, EDGE_MIDDLE, EDGE_WIDTH, FONT_FAMILY, GLOW_RADIUS, ICON_SIZE, ICON_STROKE,
-    KNOB_SHADOW_BLUR, KNOB_SHADOW_OFFSET, KNOB_SHADOW_REACH, LIGHT, RIM_MIDDLE,
+    KNOB_SHADOW_BLUR, KNOB_SHADOW_OFFSET, KNOB_SHADOW_REACH, RIM_MIDDLE,
 };
 
 /// Converts a logical length to whole physical pixels.
@@ -150,6 +150,7 @@ pub enum Icon {
     Lock,
     /// Dark mode.
     Moon,
+    Sunset,
     Speaker,
     /// Brightness, and Settings' Appearance page.
     Sun,
@@ -193,6 +194,13 @@ pub enum Icon {
     ChevronDown,
     ChevronLeft,
     ChevronRight,
+    /// The logo's menu, and the menus of the dock's apps.
+    Activity,
+    Power,
+    RefreshCw,
+    ExternalLink,
+    Pin,
+    PinOff,
 }
 
 /// Draws an icon into a square image `ICON_SIZE` logical pixels wide.
@@ -240,6 +248,36 @@ pub fn icon_sized(
         }
     }
 
+    drop(cr);
+    Ok(image)
+}
+
+/// Words in a solid pill with a thin line around it: the label of files being dragged.
+pub fn label(
+    width: f64,
+    height: f64,
+    scale: f64,
+    text: &Text,
+    look: &porcelain_theme::Palette,
+) -> anyhow::Result<ImageSurface> {
+    let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
+    let image = ImageSurface::create(Format::ARgb32, w, h)?;
+    let cr = Context::new(&image)?;
+    let line = px(1., scale).max(1);
+    for (inset, color) in [(0, look.line), (line, look.solid)] {
+        let (w, h) = (f64::from(w - 2 * inset), f64::from(h - 2 * inset));
+        rounded_rect(&cr, inset.into(), inset.into(), w, h, h / 2.);
+        // The line is see-through, but nothing behind the label shows.
+        if inset == 0 {
+            set_color(&cr, look.solid);
+            cr.fill_preserve()?;
+        }
+        set_color(&cr, color);
+        cr.fill()?;
+    }
+    let (x, y) = ((w - text.image.width()) / 2, (h - text.image.height()) / 2);
+    cr.set_source_surface(&text.image, x.into(), y.into())?;
+    cr.paint()?;
     drop(cr);
     Ok(image)
 }
@@ -312,7 +350,7 @@ pub fn shape(
         {
             let cr = Context::new(&image)?;
             rounded_rect(&cr, x, y + KNOB_SHADOW_OFFSET * scale, w, h, r);
-            set_color(&cr, LIGHT.knob_shadow);
+            set_color(&cr, porcelain_theme::LIGHT.knob_shadow);
             cr.fill()?;
         }
         blur(
@@ -808,6 +846,31 @@ fn draw_feather(p: &Pen, icon: Icon) {
     let battery_tip = || p.line(23., 13., 23., 11.);
 
     match icon {
+        Icon::Activity => p.path("M22 12L18 12 15 21 9 3 6 12 2 12"),
+        Icon::Power => {
+            p.path("M18.36 6.64a9 9 0 1 1-12.73 0");
+            p.line(12., 2., 12., 12.);
+        }
+        Icon::RefreshCw => {
+            p.polyline(&[(23., 4.), (23., 10.), (17., 10.)]);
+            p.polyline(&[(1., 20.), (1., 14.), (7., 14.)]);
+            p.path("M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15");
+        }
+        Icon::Pin => {
+            p.path("M12 17v5");
+            p.path("M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z");
+        }
+        Icon::PinOff => {
+            p.path("M12 17v5");
+            p.path("M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89");
+            p.path("m2 2 20 20");
+            p.path("M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11");
+        }
+        Icon::ExternalLink => {
+            p.path("M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6");
+            p.polyline(&[(15., 3.), (21., 3.), (21., 9.)]);
+            p.line(10., 14., 21., 3.);
+        }
         Icon::Terminal => {
             p.polyline(&[(4., 17.), (10., 11.), (4., 5.)]);
             p.line(12., 19., 20., 19.);
@@ -905,6 +968,16 @@ fn draw_feather(p: &Pen, icon: Icon) {
             p.line(21., 12., 23., 12.);
             p.line(4.22, 19.78, 5.64, 18.36);
             p.line(18.36, 5.64, 19.78, 4.22);
+        }
+        Icon::Sunset => {
+            p.path("M17 18a5 5 0 0 0-10 0");
+            p.line(12., 9., 12., 2.);
+            p.line(4.22, 10.22, 5.64, 11.64);
+            p.line(1., 18., 3., 18.);
+            p.line(21., 18., 23., 18.);
+            p.line(18.36, 11.64, 19.78, 10.22);
+            p.line(23., 22., 1., 22.);
+            p.polyline(&[(16., 5.), (12., 9.), (8., 5.)]);
         }
         // From Lucide: Feather has no keyboard.
         Icon::Keyboard => {
@@ -1246,7 +1319,8 @@ mod tests {
     fn the_sun_and_the_toggle_are_symmetric() {
         for scale in [1., 1.25, 1.5, 2.] {
             for icon in [Icon::Sun, Icon::ToggleRight] {
-                let mut image = super::icon(icon, scale, LIGHT.text, None).unwrap();
+                let mut image =
+                    super::icon(icon, scale, porcelain_theme::LIGHT.text, None).unwrap();
                 let (x0, y0, x1, y1) = ink(&mut image).unwrap();
                 let (w, h) = (image.width(), image.height());
                 assert!((x0 - (w - 1 - x1)).abs() <= 1, "{icon:?} {scale}");
@@ -1351,8 +1425,15 @@ mod tests {
     #[test]
     fn a_soft_shadow_is_around_the_glass_and_fades_out() {
         for scale in [1., 1.25, 2.] {
-            let mut image =
-                super::soft_shadow(216., 42., 99., (36., 12.), LIGHT.menu_shadow, scale).unwrap();
+            let mut image = super::soft_shadow(
+                216.,
+                42.,
+                99.,
+                (36., 12.),
+                porcelain_theme::LIGHT.menu_shadow,
+                scale,
+            )
+            .unwrap();
             let margin = super::soft_shadow_margin(36., 12., scale);
             let (w, h, stride) = (image.width(), image.height(), image.stride());
             assert_eq!(w, super::px(216., scale) + 2 * margin);

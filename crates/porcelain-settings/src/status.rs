@@ -30,7 +30,7 @@ pub struct Status {
     pub sleep: bool,
 }
 
-fn dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     env::var_os("XDG_RUNTIME_DIR")
         .filter(|dir| !dir.is_empty())
         .map_or_else(|| PathBuf::from("/nonexistent"), PathBuf::from)

@@ -27,6 +27,8 @@ chrono.workspace = true
 dbus.workspace = true
 env_logger.workspace = true
 glow.workspace = true
+# Slint itself has no way yet to say that files come from another window.
+i-slint-core.workspace = true
 image.workspace = true
 kamadak-exif.workspace = true
 libc.workspace = true

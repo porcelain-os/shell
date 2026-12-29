@@ -44,7 +44,8 @@ fn writable(folder: &Path) -> Result<bool> {
 /// Lifts a write protection from a mounted folder, only for this program: its service has mounts of its own.
 pub fn unprotect(folder: &Path) -> Result<()> {
     if statvfs(folder)?.f_flag.contains(StatVfsMountFlags::RDONLY) {
-        mount_remount(folder, MountFlags::BIND, "").context("it stays read-only")?;
+        // The file system itself, not only this view of it: an installed system mounts it read-only.
+        mount_remount(folder, MountFlags::empty(), "").context("it stays read-only")?;
     }
     Ok(())
 }

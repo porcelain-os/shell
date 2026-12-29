@@ -1,6 +1,8 @@
 //! The Wayland side: one layer-shell surface per output along the bottom, input, frame pacing,
 //! and sliding away from maximized windows.
 
+mod menu;
+
 use std::rc::Rc;
 
 use crate::shell::{Ignore, ScaleData, Shell, WmBase};
@@ -22,7 +24,7 @@ use porcelain_ui::{config, niri};
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData, Region};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use smithay_client_toolkit::seat::pointer::{
-    BTN_LEFT, CursorIcon, PointerEvent, PointerEventKind, ThemedPointer,
+    BTN_LEFT, BTN_RIGHT, CursorIcon, PointerEvent, PointerEventKind, ThemedPointer,
 };
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{
@@ -40,6 +42,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::shell::client::xdg_positioner;
 
+use crate::bar::menu::Key;
 use crate::dock::apps::{self, App as DesktopApp};
 use crate::dock::search::{self, PANEL_WIDTH, Search};
 use crate::dock::tile_files;
@@ -156,6 +159,9 @@ pub struct Panel {
     seat: Option<wl_seat::WlSeat>,
     xdg_shell: WmBase,
     search: Option<OpenSearch>,
+    menu: Option<menu::OpenMenu>,
+    /// All windows are spread out: the dock is there, too.
+    overview: bool,
     /// The dock has the keyboard (search is open and focused): the caret blinks.
     search_focused: bool,
     /// What people open, for the order in search.
@@ -230,6 +236,8 @@ impl Panel {
             seat: None,
             xdg_shell,
             search: None,
+            menu: None,
+            overview: false,
             search_focused: false,
             caret_timer: None,
             caret_blinks: 0,
@@ -307,6 +315,15 @@ impl Panel {
         self.rebuild();
 
         let now = Instant::now();
+        if self.overview != self.niri.overview {
+            self.overview = self.niri.overview;
+            let open = self.search.is_some() || self.menu.is_some();
+            for dock in &mut self.docks {
+                dock.autohide.set_held(self.overview || open, now);
+                dock.dirty = true;
+            }
+            self.redraw_all();
+        }
         for i in 0..self.docks.len() {
             let maximized = self.niri.maximized_on(self.docks[i].output_name.as_deref());
             if self.docks[i].autohide.set_maximized(maximized, now) {
@@ -387,6 +404,7 @@ impl Panel {
             .as_ref()
             .and_then(|o| o.popup.as_ref())
             .is_some_and(|p| p.wl_surface() == surface)
+            || self.menu.as_ref().is_some_and(|menu| menu.is(surface))
             || self
                 .label
                 .as_ref()
@@ -777,6 +795,7 @@ impl Panel {
     /// without one (the shortcut), the panel opens when the keyboard arrives, with its serial.
     fn open_search(&mut self, index: usize, serial: Option<u32>) {
         self.close_search();
+        self.close_menu();
         self.hide_label();
         let dock = &mut self.docks[index];
         dock.layer
@@ -866,7 +885,7 @@ impl Panel {
             dock.layer
                 .set_keyboard_interactivity(KeyboardInteractivity::None);
             dock.layer.commit();
-            dock.autohide.set_held(false, Instant::now());
+            dock.autohide.set_held(self.overview, Instant::now());
             dock.dirty = true;
             self.draw(i);
             self.schedule_hide();
@@ -1052,6 +1071,9 @@ impl Panel {
             }
             return;
         }
+        if (self.menu.as_ref()).is_some_and(|menu| menu.is(&event.surface)) {
+            return self.menu_pointer(event);
+        }
         if let Some(open) = &mut self.search
             && open
                 .popup
@@ -1128,18 +1150,23 @@ impl Panel {
                 serial,
                 ..
             } => match self.docks[index].view.target_at(x, y) {
-                // Search opens on the press, like a menu (the press's serial grabs the popup).
-                Some(DockTarget::Launcher) if self.search.is_some() => {
-                    self.close_search();
+                // Menus open on the press (its serial grabs the popup).
+                Some(of @ DockTarget::Launcher) => {
+                    if self.menu.as_ref().is_some_and(|menu| menu.of == of) {
+                        self.close_menu();
+                    } else {
+                        self.open_menu(index, of, serial);
+                    }
                     false
                 }
-                Some(DockTarget::Launcher | DockTarget::Search) => {
+                Some(DockTarget::Search) => {
                     if self.search.is_none() {
                         self.open_search(index, Some(serial));
                     }
                     false
                 }
                 target => {
+                    self.close_menu();
                     let view = &mut self.docks[index].view;
                     if let Some(target) = target {
                         view.hold(target, event.position.0, Instant::now());
@@ -1147,6 +1174,19 @@ impl Panel {
                     view.press()
                 }
             },
+            PointerEventKind::Press {
+                button: BTN_RIGHT,
+                serial,
+                ..
+            } => {
+                match self.docks[index].view.target_at(x, y) {
+                    Some(of @ (DockTarget::Launcher | DockTarget::Tile(_))) => {
+                        self.open_menu(index, of, serial);
+                    }
+                    _ => self.close_menu(),
+                }
+                false
+            }
             PointerEventKind::Release {
                 button: BTN_LEFT, ..
             } => {
@@ -1216,7 +1256,8 @@ impl Panel {
     /// The pointer moved on a dock: show the name of the icon it rests on, after
     /// `LABEL_DELAY_MS` (at once when moving from one icon to the next).
     fn update_label(&mut self, index: usize) {
-        let under = if self.search.is_some() || self.docks[index].view.is_dragging() {
+        let open = self.search.is_some() || self.menu.is_some();
+        let under = if open || self.docks[index].view.is_dragging() {
             None
         } else {
             self.docks[index].view.tile_under().map(|(id, _)| id)
@@ -1263,7 +1304,7 @@ impl Panel {
         let Some((under, rect)) = dock.view.tile_under() else {
             return;
         };
-        if under != id || self.search.is_some() {
+        if under != id || self.search.is_some() || self.menu.is_some() {
             return;
         }
         let Some(name) = self
@@ -1421,6 +1462,9 @@ impl Panel {
     /// A frame was asked for because something was moving when the last one was drawn, so this one
     /// is always drawn, even if the motion has ended since: it shows where it ended.
     pub fn frame(&mut self, surface: &wl_surface::WlSurface) {
+        if self.menu.as_ref().is_some_and(|menu| menu.is(surface)) {
+            return self.menu_frame();
+        }
         if let Some(open) = &mut self.search
             && open
                 .popup
@@ -1550,6 +1594,9 @@ impl Panel {
     }
 
     pub fn press_key(&mut self, event: KeyEvent) {
+        if event.keysym == Keysym::Escape {
+            self.menu_key(Key::Escape);
+        }
         self.search_key(&event);
     }
 }
@@ -1561,6 +1608,9 @@ impl Panel {
         {
             label.configured = true;
             self.draw_label();
+            return;
+        }
+        if self.menu_configure(popup, &config) {
             return;
         }
         let Some(open) = &mut self.search else {
@@ -1582,6 +1632,9 @@ impl Panel {
     pub fn popup_done(&mut self, popup: &Popup) {
         if self.label.as_ref().is_some_and(|l| &l.popup == popup) {
             self.hide_label();
+            return;
+        }
+        if self.menu_done(popup) {
             return;
         }
         // A click elsewhere: search closes.

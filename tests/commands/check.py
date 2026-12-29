@@ -154,11 +154,19 @@ def help_():
 
     said, wrong, code = terminal("help")
     plain = terminal("builtin help")[0]
-    check("help starts with bash's own, as ever", "GNU bash" in plain and said.startswith(plain + "\n"), said[:900])
-    ours = said[len(plain) + 1:].splitlines()
-    check("  and ends with our commands", [line.split()[0] for line in ours[1:]] == OURS and code == 0 and not wrong, said[-900:])
-    # A new Terminal shows about 20 lines. What came before them has scrolled away.
-    check("  which all fit in a new Terminal", len(ours) < 18, ours)
+    intro = plain[:plain.rindex("\n\n") + 2]
+    check("help is bash's own list, as ever", "GNU bash" in intro and said.startswith(intro) and code == 0 and not wrong, said[:900])
+    def cells(text):
+        """Its two columns, one after the other, without the ends, which bash cuts differently in each."""
+        lines = text[len(intro):].splitlines()
+        return [cell for cell in [line[:35].rstrip() for line in lines] + [line[40:75].rstrip() for line in lines] if cell]
+    listed, bashs = cells(said), cells(plain)
+    ours = [cell for cell in listed if cell not in bashs]
+    check("  with our commands in it", [cell.split()[0] for cell in ours] == OURS, ours)
+    check("  and nothing else changed", [cell for cell in listed if cell not in ours] == bashs, said)
+    # bash has this one before the letters.
+    letters = [cell.split()[0] for cell in listed if cell.lstrip(" *")[0].islower() and not cell.startswith(" job_spec")]
+    check("  in the order of the alphabet", letters == sorted(letters), letters)
     for name in OURS:
         page = terminal(f"help {name}")
         check(f"help {name}", page[0].startswith(f"{name}: ") and page[1:] == ("", 0), page)
@@ -175,7 +183,7 @@ def help_():
     check("help takes several words", said.startswith("stimulant: ") and said.endswith(terminal("builtin help cd")[0]) and code == 0, said)
     check("no styles in a pipe", "\x1b" not in terminal("help | cat")[0] + terminal("help stimulant")[0])
     shown, code = typed("bash -ic 'help stimulant'", [])
-    check("  but in a Terminal", "\x1b[1mstimulant\x1b[m" in shown and code == 0, shown)
+    check("  and nothing bold in a Terminal", "stimulant: " in shown and "\x1b[1m" not in shown and code == 0, shown)
     result = user("bash -lc 'type -t help; help stimulant'")
     check("scripts have bash's own", result.stdout == "builtin\n" and result.returncode == 1, result)
 
@@ -603,8 +611,10 @@ def packets():
 
     # In a Terminal: a table, and the screen as it was after.
     admin = [("Password: ", f"{PASSWORD}\n")] * bool(PASSWORD)
-    shown, code = typed(f"stty cols 90 rows 20; (sleep 3; curl -s -m 5 -o /dev/null https://{WEB}/) & packets",
-                        [*admin, (WEB, "\x03")], timeout=20)
+    # Several times: on a busy computer one can be over before anyone sees whose it was.
+    shown, code = typed("stty cols 90 rows 20; "
+                        f"(sleep 3; for i in 1 2 3 4 5; do curl -s -m 5 -o /dev/null https://{WEB}/; sleep 1; done) & packets",
+                        [*admin, ("curl  ", "\x03")], timeout=30)
     check("packets draws a table in a Terminal", re.search(rf"curl +{WEB} +[\d.]+ [KM]?B +[\d.]+ [KM]?B", shown), shown[-800:])
     check("  and gives the screen back", shown.rindex("\x1b[?1049l") > shown.rindex("\x1b[?1049h") and "\x1b[?25h" in shown)
 

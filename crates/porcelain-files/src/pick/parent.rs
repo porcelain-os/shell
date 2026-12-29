@@ -1,10 +1,13 @@
 //! Puts our window in front of the one that asked, and lets it go with that one. The program gave
 //! its window a name for this (xdg-foreign), and only the compositor knows whose it is.
 
+use std::time::Duration;
+
 use anyhow::Context as _;
 use raw_window_handle::{
     HasDisplayHandle as _, HasWindowHandle as _, RawDisplayHandle, RawWindowHandle,
 };
+use slint::{ComponentHandle, Timer, Weak};
 use wayland_client::backend::{Backend, ObjectId};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
@@ -56,6 +59,33 @@ delegate_noop!(Heard: ZxdgImporterV2);
 delegate_noop!(Heard: ignore ZxdgImportedV2);
 
 delegate_noop!(Heard: ZxdgExporterV2);
+
+/// Runs this with the window's connection. The window gets it a moment after it was told to show
+/// itself, on a busy computer a longer one.
+pub fn when_open<W: ComponentHandle + 'static>(
+    window: &W,
+    then: impl FnOnce(W, Connection) + 'static,
+) {
+    try_open(window.as_weak(), then, 20); // not a design value
+}
+
+fn try_open<W: ComponentHandle + 'static>(
+    window: Weak<W>,
+    then: impl FnOnce(W, Connection) + 'static,
+    more: u32,
+) {
+    const SOON: Duration = Duration::from_millis(300); // not a design value
+    Timer::single_shot(SOON, move || {
+        let Some(shown) = window.upgrade() else {
+            return;
+        };
+        match connection(shown.window()) {
+            Ok(connection) => then(shown, connection),
+            Err(_) if more > 0 => try_open(window, then, more - 1),
+            Err(err) => log::warn!("the window has no connection: {err:#}"),
+        }
+    });
+}
 
 /// The connection that a window has.
 pub fn connection(window: &slint::Window) -> anyhow::Result<Connection> {

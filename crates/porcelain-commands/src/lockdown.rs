@@ -122,7 +122,7 @@ fn status() -> anyhow::Result<ExitCode> {
     println!("Lockdown is on");
     let gaps = state.gaps();
     for gap in &gaps {
-        println!("{} is still on", ui::bold(gap));
+        println!("{} is still on", gap);
     }
     Ok(if gaps.is_empty() {
         ExitCode::SUCCESS

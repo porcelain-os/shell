@@ -11,6 +11,9 @@ export component Slider inherits Rectangle {
     // 0 to 1.
     in-out property <float> value;
     in property <int> stops;
+    // Colors to choose from, along the whole line.
+    in property <brush> strip;
+    in property <bool> strips;
     callback changed-to(value: float);
     min-width: Tokens.line-shortest;
     height: Tokens.line-height;
@@ -83,8 +86,14 @@ export component Slider inherits Rectangle {
             return reject;
         }
     }
+    if root.strips: Rectangle {
+        height: Tokens.swatch-strip;
+        border-radius: self.height / 2;
+        background: root.strip;
+        opacity: root.strength;
+    }
     // The line stops at the thumb, so the glass stays clear.
-    Rectangle {
+    if !root.strips: Rectangle {
         x: 0px;
         width: root.shown * root.room;
         height: Tokens.line-thickness;
@@ -93,7 +102,7 @@ export component Slider inherits Rectangle {
         background: Colors.ink;
         opacity: root.strength;
     }
-    Rectangle {
+    if !root.strips: Rectangle {
         x: root.shown * root.room + root.knob;
         width: root.width - self.x;
         height: Tokens.line-thickness;

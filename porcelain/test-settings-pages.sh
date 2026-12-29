@@ -73,7 +73,18 @@ pid=
 windows() { niri msg --json windows | jq length; }
 none() { [ "$(windows)" = 0 ]; }
 some() { [ "$(windows)" != 0 ]; }
-page() { # which one, counted from 0
+# The pages from the top, as far as the daemon can do them. The names of the groups can't be chosen.
+pages() {
+  jq -r '(.night_light | any) as $night
+    | ["Appearance", "Dock", "Control Center", "Notifications", "Wi-Fi", "Bluetooth", "VPN", "Displays",
+      (select($night) | "Night light"), "Sound", (select(.input) | "Keyboard", "Mouse"),
+      (select(.input and .touchpad) | "Touchpad"), "Shortcuts", "Printers", "Files", "Default apps",
+      "Startup apps", "Users", "Lock screen", "Privacy", "Accessibility", "Storage", "Power", "Update",
+      "Date and time", "Language", "About"][]' "$status"
+}
+page() { # which one
+  local before
+  before=$(pages | grep -nx "$1") || fail "no page called $1"
   if [ -n "$pid" ]; then
     kill "$pid"
     wait "$pid" 2>/dev/null || true
@@ -86,7 +97,7 @@ page() { # which one, counted from 0
   # wtype brings a keymap of its own for each key. A new window only learns of it when it changes,
   # and would take the same key as the last one for another.
   press Shift_L
-  for _ in $(seq "$1"); do press Down; done
+  for _ in $(seq $((${before%%:*} - 1))); do press Down; done
 }
 press() { # keys
   local key
@@ -104,7 +115,7 @@ say() { # name, jq expression, what it must be
 same() { cmp -s "$pictures/$1.png" "$pictures/$2.png"; }
 picture() { sleep 0.4; WAYLAND_DISPLAY=wayland-1 grim -g '400,200 720x480' "$pictures/$1.png"; }
 
-page 2
+page "Night light"
 press Tab space
 say "night light on" .night_light.enabled true
 press Tab; wtype 21; sleep 0.3; wtype 30
@@ -133,13 +144,13 @@ pointer() { # mouse or touchpad, whether usual scrolling is "natural"
   press Left
   say "$1: scrolls the usual way" ".input.$1.natural_scroll" "$2"
 }
-page 5
+page "Mouse"
 pointer mouse false
 press Tab space
 say "mouse: left-handed" .input.mouse.left_handed true
 picture mouse
 
-page 6
+page "Touchpad"
 pointer touchpad true
 press Tab space
 say "touchpad: no tapping" .input.touchpad.tap_to_click false
@@ -156,11 +167,11 @@ say "two fingers: nothing is left-handed" .input.touchpad.left_handed false
 # Unless another touchpad has real buttons.
 can "$all | .touchpad_buttons = true"
 sleep 0.6
-page 6
+page "Touchpad"
 press Tab Tab Tab Tab Tab Tab Tab space
 say "touchpad: left-handed" .input.touchpad.left_handed true
 can "$all"
-page 6
+page "Touchpad"
 press Tab Tab Tab Tab Tab Left
 say "touchpad: right click in the corner" .input.touchpad.right_click '"corner"'
 say "the mouse stays as it was" .input.mouse.speed "$(jq -n -- -1.0)"
@@ -173,7 +184,7 @@ follows() { # what niri must say, if it can
   for _ in $(seq 30); do [ "$(names)" = "$1" ] && return; sleep 0.1; done
   fail "niri has $(names), not $1"
 }
-page 7
+page "Keyboard"
 say "the installer's language stays" .input.keyboard.layouts null
 press Tab Return
 wtype "czech qw"
@@ -192,7 +203,7 @@ explained() { # how many times
   echo "explained $1 of 3 times: ok"
 }
 explained 1
-page 7
+page "Keyboard"
 explained 2
 press Tab Tab Tab Tab
 picture engine-key-icon
@@ -200,9 +211,9 @@ press Return
 picture engine-key
 cmp -s "$pictures/engine-key-icon.png" "$pictures/engine-key.png" && fail "nothing explains the Engine key"
 press Escape
-page 7
+page "Keyboard"
 explained 3
-page 7
+page "Keyboard"
 explained 3
 press Tab Tab Tab Tab Return Down Return
 say "Alt + Shift" .input.keyboard.switch_shortcut '"alt_shift"'
@@ -220,14 +231,14 @@ press Tab End
 say "fastest repeat" .input.keyboard.repeat_rate 45
 press Home
 say "slowest repeat" .input.keyboard.repeat_rate 5
-page 7
+page "Keyboard"
 press Tab Delete
 # (Moving one needs a held key or button, which no virtual device here can do.)
 say "removed a language" .input.keyboard.layouts '[{"layout":"cz","variant":"qwerty"}]'
 follows '["Czech (QWERTY)"]'
 picture keyboard-one
 
-page 8
+page "Power"
 press Tab Return Down Down Down Return
 say "screen on battery" .power.battery.screen_off 30
 say "sleep moves along" .power.battery.sleep 30
@@ -243,11 +254,11 @@ picture power
 # The credits come from a file of the system. Without one there is nothing to open.
 credits=/usr/share/porcelain/credits
 if [ ! -e "$credits" ] && [ "$(id -u)" = 0 ]; then
-  page 9
+  page "About"
   picture about-without-credits
   mkdir -p "${credits%/*}"
   printf '// A note\n# Built on\nniri: The window system\n\n# People\nAnna: Logo\nBen\n' > "$credits"
-  page 9
+  page "About"
   picture about
   cmp -s "$pictures/about.png" "$pictures/about-without-credits.png" && fail "About: no Credits"
   press Tab Return
@@ -259,23 +270,23 @@ fi
 
 # Pages that would do nothing aren't there. The open one goes when its touchpad does, and the
 # mouse's opens.
-page 6
+page "Touchpad"
 can "$all | .right_click = false"
 sleep 0.6
 press Tab Tab Tab Tab Tab space
 say "real buttons: no right click to choose" .input.touchpad.ignore_while_typing true
-page 6
+page "Touchpad"
 can "$all | .touchpad = false"
 sleep 0.6
 press Tab Tab Tab Tab space
 say "unplugged: the mouse's page opened" .input.mouse.left_handed false
 say "unplugged: the touchpad's settings stay" .input.touchpad.left_handed true
 can '.input = false'
-page 4
+page "Power"
 press Tab Return Up Return
-say "older niri: Power comes after Files" '.power.battery.screen_off' 15
+say "older niri: Power is still there" '.power.battery.screen_off' 15
 
-page 3
+page "Files"
 press Tab space
 say "Text Editor: tabs" .text_editor.tabs true
 press space
@@ -287,8 +298,26 @@ say "Text Editor: never saves by itself" .text_editor.save_after '"never"'
 press Return Up Up Up Return
 say "Text Editor: saves after half a minute" .text_editor.save_after 0.5
 
+# A color, and one of the user's own.
+page "Appearance"
+press Tab Tab Tab Tab space
+say "a color" .appearance.accent '"#A3485E"'
+press Tab Tab Tab Tab Tab space
+say "an own color" .appearance.accent '"#A3485E"'
+press Tab Tab Home
+say "as gray as it goes" .appearance.accent '"#A3A3A3"'
+
+page "Appearance"
+press Tab Tab Tab space
+say "Porcelain's color again" .appearance.accent null
+
+# The control center: what it has, and in which order.
+page "Control Center"
+press Tab Delete
+say "a control less" .control_center.items '["dark_mode","brightness","volume","battery"]'
+
 # The wallpaper: Porcelain's own, one of the user's, and back.
-page 0
+page "Appearance"
 picture wallpaper-ours
 own=$dir/.local/share/porcelain/wallpaper-1.png
 mkdir -p "${own%/*}"
@@ -298,7 +327,8 @@ mv "$file.new" "$file"
 sleep 1.5
 picture wallpaper-own
 same wallpaper-ours wallpaper-own && fail "the own wallpaper doesn't show"
-press Tab Tab Tab Return
+# Past the picture of the mode and the seven colors.
+press Tab Tab Tab Tab Tab Tab Tab Tab Tab Tab Return
 say "the wallpaper is ours again" .wallpaper null
 [ ! -e "$own" ] || fail "the old wallpaper stays forever"
 picture wallpaper-back
@@ -316,7 +346,7 @@ A
 chmod +x "$dir/administrator"
 settings=$dir/administrator
 can '.input = false'
-page 3
+page "Files"
 sleep 0.5
 picture files
 # Nothing can always be on before it is allowed: Tab goes past that one.

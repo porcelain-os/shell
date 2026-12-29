@@ -1,6 +1,6 @@
 //! What the Displays page offers for a display, and what a choice means for the settings file.
 
-use porcelain_settings::displays::{Mode, Output, SCALE_RANGE};
+use porcelain_settings::displays::{Mode, Output, SCALE_RANGE, built_in};
 use porcelain_ui::config::Display;
 use porcelain_ui::theme::token::{settings, title_bar};
 
@@ -20,11 +20,6 @@ pub struct Screen {
     pub rate: Option<usize>,
     pub scales: Vec<f64>,
     pub scale: Option<usize>,
-}
-
-/// Whether a display is part of the computer, from its connector's name.
-fn built_in(id: &str) -> bool {
-    ["eDP", "LVDS", "DSI"].iter().any(|c| id.starts_with(c))
 }
 
 /// The connected displays in the page's order: the built-in one first, then by connector.
@@ -187,6 +182,7 @@ mod tests {
             height,
             refresh_rate,
             is_preferred,
+            fitted: false,
         };
         Output {
             model: "U2720Q".to_owned(),
