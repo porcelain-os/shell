@@ -230,9 +230,18 @@ impl Shell {
 
     /// A held key repeats.
     fn repeat_key(&mut self, event: KeyEvent) {
-        // Only the search field types repeated keys (the bar's password field doesn't need to).
-        if self.keyboard_focus == Some(Focus::Dock) {
-            self.dock.search_key(&event);
+        match self.keyboard_focus {
+            // Only what is typed: Esc and Enter would act twice.
+            Some(Focus::Bar)
+                if !matches!(
+                    event.keysym,
+                    Keysym::Escape | Keysym::Return | Keysym::KP_Enter
+                ) =>
+            {
+                self.bar.press_key(event);
+            }
+            Some(Focus::Dock) => self.dock.search_key(&event),
+            _ => {}
         }
     }
 }
@@ -395,7 +404,7 @@ impl SeatHandler for Shell {
     ) {
         self.seat.get_or_insert(seat.clone());
         if capability == Capability::Keyboard && self.keyboard.is_none() {
-            // Held keys repeat in the search field.
+            // Held keys repeat in the search field and the Wi-Fi password.
             match self.seat_state.get_keyboard_with_repeat(
                 qh,
                 &seat,

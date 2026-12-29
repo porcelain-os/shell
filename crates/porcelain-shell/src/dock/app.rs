@@ -797,6 +797,14 @@ impl Panel {
         self.close_search();
         self.close_menu();
         self.hide_label();
+        // Apps come and go while the shell runs, and a new one is looked for here first.
+        let apps = apps::load_all();
+        if apps != self.apps {
+            self.apps = apps;
+            self.model.fits.clear();
+            self.unknown.clear();
+            self.rebuild();
+        }
         let dock = &mut self.docks[index];
         dock.layer
             .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
