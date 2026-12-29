@@ -45,6 +45,16 @@ pub fn read() -> About {
     }
 }
 
+/// The version that runs, with the day it was made: "Porcelain OS 0.1 (24 December 2026)".
+pub fn now() -> String {
+    let release = fs::read_to_string("/usr/share/porcelain/release").unwrap_or_default();
+    let name = release.lines().next().unwrap_or("Porcelain OS");
+    match built(&release) {
+        Some(day) => format!("{name} ({day})"),
+        None => name.to_owned(),
+    }
+}
+
 /// Porcelain's own version. `VERSION_ID` is not it: that one stays what the system's tools need.
 fn version(os_release: &str) -> String {
     os_release
@@ -157,17 +167,21 @@ fn storage() -> Option<String> {
     space(disk.f_blocks * disk.f_frsize, disk.f_bavail * disk.f_frsize)
 }
 
+/// In the units disks are sold in: "4.3 GB". Less than a gigabyte in megabytes.
+pub fn size(bytes: u64) -> String {
+    let gb = bytes as f64 / 1e9;
+    if gb.round() >= 1000. {
+        format!("{} TB", (gb / 100.).round() / 10.)
+    } else if gb >= 10. {
+        format!("{} GB", gb.round())
+    } else if gb >= 0.95 {
+        format!("{} GB", (gb * 10.).round() / 10.)
+    } else {
+        format!("{} MB", (gb * 1000.).round())
+    }
+}
+
 fn space(total: u64, free: u64) -> Option<String> {
-    let size = |bytes: u64| {
-        let gb = bytes as f64 / 1e9;
-        if gb.round() >= 1000. {
-            format!("{} TB", (gb / 100.).round() / 10.)
-        } else if gb >= 10. {
-            format!("{} GB", gb.round())
-        } else {
-            format!("{} GB", (gb * 10.).round() / 10.)
-        }
-    };
     (total > 0).then(|| format!("{} free of {}", size(free), size(total)))
 }
 

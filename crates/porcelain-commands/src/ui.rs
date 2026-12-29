@@ -18,18 +18,10 @@ pub fn styled() -> bool {
         && env::var_os("TERM").is_none_or(|term| term != "dumb")
 }
 
-pub fn bold(text: impl Display) -> String {
-    style("1", text)
-}
-
-/// For what matters less, as Porcelain's secondary text.
+/// For what matters less, as Porcelain's secondary text. Nothing is ever bold.
 pub fn dim(text: impl Display) -> String {
-    style("2", text)
-}
-
-fn style(code: &str, text: impl Display) -> String {
     if styled() {
-        format!("\x1b[{code}m{text}\x1b[m")
+        format!("\x1b[2m{text}\x1b[m")
     } else {
         text.to_string()
     }
@@ -113,7 +105,7 @@ impl Line {
 
 pub fn bar(share: f64) -> String {
     let full = (share.clamp(0., 1.) * BAR as f64).round() as usize;
-    format!("{}{}", bold("━".repeat(full)), dim("━".repeat(BAR - full)))
+    format!("{}{}", "━".repeat(full), dim("━".repeat(BAR - full)))
 }
 
 /// In the units people know from downloads and disks.

@@ -46,12 +46,26 @@ component Name inherits Rectangle {
 export component DeskFiles inherits Rectangle {
     in property <[File]> files;
     in property <int> chosen;
+    // The number of the cell that each is in, counted down the columns, and which is in each cell,
+    // or -1.
+    in property <[int]> cells;
+    in property <[int]> in-cell;
+    // How large the icons are: 0, 1 or 2.
+    in property <int> icon-size: 1;
     in-out property <int> current: -1;
     // Turning these gives it the keyboard. `enters` also goes on from the current one.
     in property <int> enters;
     in property <int> holds;
     callback clicked(index: int, more: bool, range: bool);
     callback opened(index: int);
+    // The grid has another size.
+    callback grid-changed(down: int, across: int);
+    // Which one is next to this one.
+    callback beside(index: int, right: int, down: int) -> int;
+    // Whether those that are dragged are from the desktop, and only need another cell.
+    callback arranges() -> bool;
+    // They were dropped onto this cell.
+    callback landed(cell: int);
     // Boxes count along the columns, which are `down` long.
     callback boxed(from-column: int, to-column: int, from-row: int, to-row: int, more: bool);
     callback nothing;
@@ -61,26 +75,49 @@ export component DeskFiles inherits Rectangle {
     callback dropped(folder: int, copy: bool);
     callback menu(index: int, x: length, y: length);
 
-    private property <length> step-x: Tokens.desk-item-width + Tokens.desk-gap;
-    private property <length> step-y: Tokens.desk-item-height + Tokens.desk-gap;
+    private property <length> icon: root.icon-size == 0 ? Tokens.desk-icon-small : root.icon-size == 2 ? Tokens.desk-icon-large : Tokens.desk-icon;
+    // Names need their room next to small icons, too.
+    private property <length> item-width: Tokens.desk-item-width + max(0px, root.icon - Tokens.desk-icon);
+    private property <length> item-height: Tokens.desk-item-height + root.icon - Tokens.desk-icon;
+    private property <length> step-x: root.item-width + Tokens.desk-gap;
+    private property <length> step-y: root.item-height + Tokens.desk-gap;
     out property <int> down: max(1, floor((root.height - Tokens.desk-top - Tokens.desk-bottom + Tokens.desk-gap) / root.step-y));
+    out property <int> across: max(1, floor((root.width - 2 * Tokens.desk-left + Tokens.desk-gap) / root.step-x));
     private property <int> total: root.files.length;
     accessible-role: AccessibleRole.list;
     accessible-label: "Desktop";
     forward-focus: keys;
 
+    pure function cell-x(cell: int) -> length {
+        return Tokens.desk-left + floor(cell / root.down) * root.step-x;
+    }
+    pure function cell-y(cell: int) -> length {
+        return Tokens.desk-top + Math.mod(cell, root.down) * root.step-y;
+    }
     pure function place-x(index: int) -> length {
-        return Tokens.desk-left + floor(index / root.down) * root.step-x;
+        return root.cell-x(root.cells[index]);
     }
     pure function place-y(index: int) -> length {
-        return Tokens.desk-top + Math.mod(index, root.down) * root.step-y;
+        return root.cell-y(root.cells[index]);
+    }
+    // The nearest cell.
+    pure function cell(x: length, y: length) -> int {
+        return clamp(floor((x - Tokens.desk-left) / root.step-x), 0, root.across - 1) * root.down
+            + clamp(floor((y - Tokens.desk-top) / root.step-y), 0, root.down - 1);
     }
     // The file there, or -1: between two of them is the desktop.
     pure function under(x: length, y: length) -> int {
         return x < Tokens.desk-left || y < Tokens.desk-top || y >= Tokens.desk-top + root.down * root.step-y ? -1
-            : Math.mod((x - Tokens.desk-left) / 1px, root.step-x / 1px) >= Tokens.desk-item-width / 1px ? -1
-            : Math.mod((y - Tokens.desk-top) / 1px, root.step-y / 1px) >= Tokens.desk-item-height / 1px ? -1
-            : floor((x - Tokens.desk-left) / root.step-x) * root.down + floor((y - Tokens.desk-top) / root.step-y);
+            : Math.mod((x - Tokens.desk-left) / 1px, root.step-x / 1px) >= root.item-width / 1px ? -1
+            : Math.mod((y - Tokens.desk-top) / 1px, root.step-y / 1px) >= root.item-height / 1px ? -1
+            : root.cell(x, y) >= root.in-cell.length ? -1
+            : root.in-cell[root.cell(x, y)];
+    }
+    changed down => {
+        root.grid-changed(root.down, root.across);
+    }
+    changed across => {
+        root.grid-changed(root.down, root.across);
     }
     function go(to: int, range: bool) {
         if root.total > 0 {
@@ -90,12 +127,13 @@ export component DeskFiles inherits Rectangle {
     }
     function show-menu() {
         if root.current >= 0 && root.current < root.total && root.files[root.current].chosen {
-            root.menu(root.current, root.place-x(root.current) + Tokens.desk-item-width / 2, root.place-y(root.current) + Tokens.desk-item-height / 2);
+            root.menu(root.current, root.place-x(root.current) + root.item-width / 2, root.place-y(root.current) + root.item-height / 2);
         } else {
             root.menu(-1, Tokens.desk-left, Tokens.desk-top);
         }
     }
     init => {
+        root.grid-changed(root.down, root.across);
         keys.focus();
     }
     changed enters => {
@@ -108,6 +146,8 @@ export component DeskFiles inherits Rectangle {
 
     // While some are dragged over: the folder under the mouse, or -1 for the desktop.
     private property <int> target: -1;
+    // The cell they would come to.
+    private property <int> aim: -1;
 
     keys := FocusScope {
         focus-on-click: false;
@@ -123,13 +163,13 @@ export component DeskFiles inherits Rectangle {
             } else if event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
                 return reject;
             } else if event.text == Key.UpArrow {
-                root.go(root.current - 1, event.modifiers.shift);
+                root.go(root.beside(root.current, 0, -1), event.modifiers.shift);
             } else if event.text == Key.DownArrow {
-                root.go(root.current + 1, event.modifiers.shift);
+                root.go(root.beside(root.current, 0, 1), event.modifiers.shift);
             } else if event.text == Key.LeftArrow {
-                root.go(root.current < root.down ? root.current : root.current - root.down, event.modifiers.shift);
+                root.go(root.beside(root.current, -1, 0), event.modifiers.shift);
             } else if event.text == Key.RightArrow {
-                root.go(root.current < 0 ? 0 : root.current + root.down, event.modifiers.shift);
+                root.go(root.beside(root.current, 1, 0), event.modifiers.shift);
             } else if event.text == Key.Home {
                 root.go(0, event.modifiers.shift);
             } else if event.text == Key.End {
@@ -191,11 +231,23 @@ export component DeskFiles inherits Rectangle {
             if root.target >= root.total || root.target < 0 || !root.files[root.target].folder {
                 root.target = -1;
             }
-            // They are from the desktop already, and none goes into itself.
-            if Carried.stopped || root.target < 0 || root.files[root.target].chosen {
+            root.aim = -1;
+            if Carried.stopped {
                 return DragAction.none;
             }
-            return root.takes(root.target) ? event.proposed-action : DragAction.none;
+            // None goes into itself.
+            if root.target >= 0 && root.files[root.target].chosen && root.arranges() {
+                root.target = -1;
+            }
+            if root.target >= 0 && root.takes(root.target) {
+                return event.proposed-action;
+            }
+            root.target = -1;
+            if root.arranges() || root.takes(-1) {
+                root.aim = root.cell(event.position.x, event.position.y);
+                return event.proposed-action;
+            }
+            return DragAction.none;
         }
         dropped(event) => {
             // Said here as well: the files they were dragged from can be gone after this.
@@ -203,9 +255,24 @@ export component DeskFiles inherits Rectangle {
             if Carried.stopped {
                 return DragAction.none;
             }
-            root.dropped(root.target, event.proposed-action == DragAction.copy);
+            if root.target < 0 {
+                root.landed(root.aim);
+            }
+            if root.target >= 0 || !root.arranges() {
+                root.dropped(root.target, event.proposed-action == DragAction.copy);
+            }
             return event.proposed-action;
         }
+    }
+    if landing.has-drag && Carried.on && root.target < 0 && root.aim >= 0: Rectangle {
+        x: root.cell-x(root.aim);
+        y: root.cell-y(root.aim);
+        width: root.item-width;
+        height: root.item-height;
+        border-radius: Tokens.radius-card;
+        background: Colors.selection.with-alpha(Colors.selection.to-hsv().alpha * Tokens.desk-box-strength);
+        border-width: 1px;
+        border-color: Colors.accent.with-alpha(Tokens.desk-box-line-strength);
     }
     // Counted, not one for each file: those are new ones after every click, and a double click needs
     // the same one twice.
@@ -213,8 +280,8 @@ export component DeskFiles inherits Rectangle {
         private property <File> file: root.files[i];
         x: root.place-x(i);
         y: root.place-y(i);
-        width: Tokens.desk-item-width;
-        height: Tokens.desk-item-height;
+        width: root.item-width;
+        height: root.item-height;
         data: Art.carry();
         allow-copy: true;
         allow-move: true;
@@ -275,12 +342,12 @@ export component DeskFiles inherits Rectangle {
             }
             if !drag.file.has-picture: Rectangle {
                 y: Tokens.desk-padding;
-                height: Tokens.desk-icon;
+                height: root.icon;
                 Image {
                     private property <string> icon: drag.file.icon != "" ? drag.file.icon : drag.file.folder ? "folder" : "file";
                     width: self.source.width * 1phx;
                     height: self.source.height * 1phx;
-                    source: Art.icon-glow(self.icon, Tokens.desk-icon, 1px / 1phx);
+                    source: Art.icon-glow(self.icon, root.icon, 1px / 1phx);
                     colorize: Colors.desktop-bottom;
                     opacity: Tokens.desk-halo-strength;
                 }
@@ -288,7 +355,7 @@ export component DeskFiles inherits Rectangle {
                     width: 100%;
                     height: 100%;
                     name: drag.file.icon != "" ? drag.file.icon : drag.file.folder ? "folder" : "file";
-                    size: Tokens.desk-icon;
+                    size: root.icon;
                     lit: touch.has-hover;
                     pressed: touch.pressed;
                 }
@@ -296,8 +363,8 @@ export component DeskFiles inherits Rectangle {
             if drag.file.has-picture: Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: Tokens.desk-padding;
-                width: Tokens.file-thumb-width;
-                height: Tokens.file-thumb-height;
+                width: round(Tokens.file-thumb-width * (root.icon / Tokens.desk-icon) / 1px) * 1px;
+                height: round(Tokens.file-thumb-height * (root.icon / Tokens.desk-icon) / 1px) * 1px;
                 border-radius: Tokens.radius-tile;
                 clip: true;
                 Image {
@@ -309,7 +376,7 @@ export component DeskFiles inherits Rectangle {
             }
             Name {
                 x: Tokens.space-small;
-                y: Tokens.desk-padding + Tokens.desk-icon + Tokens.desk-icon-gap;
+                y: Tokens.desk-padding + root.icon + Tokens.desk-icon-gap;
                 width: parent.width - 2 * self.x;
                 height: 2 * Tokens.desk-line;
                 name: drag.file.name;

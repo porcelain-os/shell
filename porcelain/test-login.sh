@@ -27,12 +27,12 @@ wait_for() { # what, command...
   fail "no $1 after 10 s"
 }
 
-# ---- Two people, one of them in dark mode
+# ---- Two people, one of them in dark mode with a color
 id anna >/dev/null 2>&1 || useradd -u 1000 -c Anna -s /bin/bash anna
 id jan >/dev/null 2>&1 || useradd -u 1001 -c Jan -s /bin/bash jan
 mkdir -p /var/lib/porcelain-login/looks /run/porcelain-login
 rm -f /var/lib/porcelain-login/last /run/porcelain-login/shown
-echo '{"appearance": {"dark_mode": true}}' > /var/lib/porcelain-login/looks/1001.json
+echo '{"appearance": {"dark_mode": true, "accent": "#A3485E"}}' > /var/lib/porcelain-login/looks/1001.json
 chown jan /var/lib/porcelain-login/looks/1001.json
 papers=/usr/share/backgrounds/porcelain
 if ! [ -e $papers ]; then

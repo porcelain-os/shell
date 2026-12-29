@@ -1,7 +1,7 @@
 // The Files window: places on the left, the open folder on the right. The desktop is one, too, with
 // nothing of a window around it.
 import {
-    PorcelainWindow, Art, Theme, Tokens, Picks, Choice, Joined, IconButton, Menus, MenuItem, UprightLine, Line,
+    PorcelainWindow, Carried, Art, Theme, Tokens, Picks, Choice, Joined, IconButton, Menus, MenuItem, UprightLine, Line,
     File, Files, FileList, FileColumn, FileColumns, Shelf, FileColumn, Preview, Fact, PathBar, Toolbar, StatusBar, Transfer, State, Scroller, Dialogs, Toasts,
     Popover, Over, Toggle, Slider, Segments, Small, Words, Middle, Field, Button, Dialog, Check,
 } from "@porcelain";
@@ -36,6 +36,26 @@ export component FilesWindow inherits PorcelainWindow {
     in property <string> name: "Files";
     // It is the desktop: only its files, on the wallpaper.
     in property <bool> desk;
+    in property <[int]> cells;
+    in property <[int]> in-cell;
+    in property <int> desk-size: 1;
+    callback grid-changed(down: int, across: int);
+    callback beside(index: int, right: int, down: int) -> int;
+    callback arranges() -> bool;
+    callback landed(cell: int);
+    // Files are dragged in this window, with this label, or not anymore.
+    callback carried(text: string);
+    callback let-go();
+    private property <bool> carries: Carried.on && !Carried.by-system;
+    changed carries => {
+        if root.carries {
+            root.carried(Carried.text);
+        } else {
+            root.let-go();
+        }
+    }
+    // What the system says about files that are dragged between windows.
+    callback drag-news();
     in property <[Choice]> places;
     in-out property <int> place;
     in property <[string]> path;
@@ -329,9 +349,24 @@ export component FilesWindow inherits PorcelainWindow {
             height: 100%;
             files: root.files;
             chosen: root.chosen;
+            cells: root.cells;
+            in-cell: root.in-cell;
+            icon-size: root.desk-size;
             current <=> root.current;
             enters: root.enters;
             holds: root.holds;
+            grid-changed(down, across) => {
+                root.grid-changed(down, across);
+            }
+            beside(i, right, down) => {
+                return root.beside(i, right, down);
+            }
+            arranges => {
+                return root.arranges();
+            }
+            landed(cell) => {
+                root.landed(cell);
+            }
             clicked(i, more, range) => {
                 root.clicked(0, i, more, range);
             }

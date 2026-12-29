@@ -12,6 +12,7 @@
 //!       "available": ["1920x1080@60", "1280x800@60"]
 //!     }
 //!   },
+//!   "control_center": { "items": ["network", "dark_mode", "brightness", "volume", "battery"] },
 //!   "dock": { "pinned": ["foot", "porcelain-settings"] },
 //!   "files": { "always_sudo": false },
 //!   "text_editor": { "tabs": false, "save_after": 0.5 },
@@ -65,7 +66,8 @@ pub const LOGO: &str = "/usr/share/porcelain-shell/logo.png";
 /// What the file says at the top, for whoever opens it.
 pub const ABOUT: &str = "Porcelain settings. Change a value and save: it applies at once. \
     appearance: dark_mode, reduce_transparency (solid instead of glass) and reduce_motion \
-    (fades instead of slides), true or false. displays: resolution (\"WIDTHxHEIGHT\", one of \
+    (fades instead of slides), true or false, and accent (optional, like \"#A3485E\"). \
+    control_center: items, any of network, dark_mode, night_light, brightness, volume and battery. displays: resolution (\"WIDTHxHEIGHT\", one of \
     \"available\"), refresh_rate (optional) and scale (1.0 = 100%, 1.25, 1.5, 2.0...) for each \
     display. dock: pinned apps, by the name of their .desktop file. files: always_sudo \
     (starts in sudo mode, once that was allowed). text_editor: tabs (files open in tabs, not \
@@ -83,6 +85,8 @@ pub struct Settings {
     pub about: String,
     #[serde(default)]
     pub appearance: Appearance,
+    #[serde(default)]
+    pub control_center: ControlCenter,
     #[serde(default)]
     pub displays: BTreeMap<String, Display>,
     #[serde(default)]
@@ -111,6 +115,7 @@ impl Default for Settings {
         Self {
             about: about(),
             appearance: Appearance::default(),
+            control_center: ControlCenter::default(),
             displays: BTreeMap::new(),
             dock: Dock::default(),
             files: Files::default(),
@@ -167,6 +172,65 @@ impl Default for Dock {
 
 fn default_pinned() -> Vec<String> {
     vec!["foot".to_owned(), "porcelain-settings".to_owned()]
+}
+
+/// What the control center has, in this order. Settings is always there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ControlCenter {
+    /// The names of [`Control`]s.
+    pub items: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    Network,
+    DarkMode,
+    NightLight,
+    Brightness,
+    Volume,
+    Battery,
+}
+
+impl Control {
+    pub const ALL: [(Self, &str); 6] = [
+        (Self::Network, "network"),
+        (Self::DarkMode, "dark_mode"),
+        (Self::NightLight, "night_light"),
+        (Self::Brightness, "brightness"),
+        (Self::Volume, "volume"),
+        (Self::Battery, "battery"),
+    ];
+
+    pub fn key(self) -> &'static str {
+        Self::ALL[self as usize].1
+    }
+}
+
+impl Default for ControlCenter {
+    fn default() -> Self {
+        let usual = Control::ALL.iter();
+        let usual = usual.filter(|(control, _)| *control != Control::NightLight);
+        Self {
+            items: usual.map(|(_, key)| (*key).to_owned()).collect(),
+        }
+    }
+}
+
+impl ControlCenter {
+    /// Each once. Names from a newer version are left alone, and not shown.
+    pub fn controls(&self) -> Vec<Control> {
+        let mut controls = Vec::new();
+        for item in &self.items {
+            let known = Control::ALL.iter().find(|(_, key)| key == item);
+            if let Some((control, _)) = known
+                && !controls.contains(control)
+            {
+                controls.push(*control);
+            }
+        }
+        controls
+    }
 }
 
 /// The Files app.
@@ -626,6 +690,13 @@ pub fn set_dark_mode(on: bool) -> anyhow::Result<()> {
     save(&settings)
 }
 
+/// Turns night light on or off, the same way.
+pub fn set_night_light(on: bool) -> anyhow::Result<()> {
+    let mut settings = load()?;
+    settings.night_light.enabled = on;
+    save(&settings)
+}
+
 /// Writes the settings, replacing the file at once (so a reader never sees half of it).
 pub fn save(settings: &Settings) -> anyhow::Result<()> {
     let dir = dir();
@@ -773,11 +844,49 @@ mod tests {
             settings.appearance,
             Appearance {
                 dark_mode: true,
-                reduce_transparency: false,
-                reduce_motion: false,
+                ..Appearance::default()
             }
         );
         assert_eq!(parse("{}").unwrap().appearance, Appearance::default());
+    }
+
+    #[test]
+    fn the_control_center_shows_what_it_knows_once() {
+        let of = |items: &str| {
+            let text = format!(r#"{{"control_center":{{"items":{items}}}}}"#);
+            parse(&text).unwrap().control_center
+        };
+        let odd = of(r#"["volume", "teleport", "network", "volume"]"#);
+        assert_eq!(odd.controls(), [Control::Volume, Control::Network]);
+        assert_eq!(odd.items.len(), 4);
+        assert!(of("[]").controls().is_empty());
+        assert_eq!(parse("{}").unwrap().control_center.controls().len(), 5);
+        assert!(
+            Control::ALL
+                .iter()
+                .all(|(control, key)| control.key() == *key)
+        );
+    }
+
+    #[test]
+    fn the_accent_is_written_like_on_the_web() {
+        let own = |accent: &str| {
+            let settings = parse(&format!(r#"{{"appearance":{{"accent":{accent}}}}}"#));
+            settings.unwrap().appearance
+        };
+        let green = own(r##""#2E7D32""##);
+        assert_eq!(green.accent.unwrap().to_string(), "#2E7D32");
+        assert_ne!(
+            green.palette().accent,
+            Appearance::default().palette().accent
+        );
+        let text = serde_json::to_value(green).unwrap();
+        assert_eq!(text["accent"], "#2E7D32");
+        // Not a color, or none: Porcelain's own.
+        assert_eq!(own(r#""blueish""#), Appearance::default());
+        assert_eq!(own("null"), Appearance::default());
+        let text = serde_json::to_value(Appearance::default()).unwrap();
+        assert!(text.get("accent").is_none());
     }
 
     #[test]

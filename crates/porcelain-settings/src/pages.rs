@@ -6,43 +6,84 @@ use porcelain_ui::config::{
     After, Idle, Layout, NightLight, POINTER_SPEED, SwitchShortcut, TimeOfDay,
 };
 
-/// The pages that do something on this computer, as icon and name. Without a daemon (`None`)
-/// nothing would follow the ones that depend on it.
-pub fn list(status: Option<&Status>) -> Vec<(&'static str, &'static str)> {
+/// A line in the list of pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Page {
+    pub name: &'static str,
+    /// None for the name over a group.
+    pub icon: &'static str,
+    /// It does nothing yet. Only until anyone else uses Porcelain: these are there to be seen, so
+    /// that they get finished.
+    pub unfinished: bool,
+}
+
+impl Page {
+    pub fn is_heading(&self) -> bool {
+        self.icon.is_empty()
+    }
+}
+
+/// The pages that do something on this computer, in groups, and those that will. Without a daemon
+/// (`None`) nothing would follow the ones that depend on it.
+pub fn list(status: Option<&Status>) -> Vec<Page> {
     let input = status.is_some_and(|s| s.input);
+    let touchpad = input && status.is_some_and(|s| s.touchpad);
+    let night = status.is_some_and(|s| s.night_light.values().any(|can| *can));
+    let power = match status.is_some_and(|s| s.battery) {
+        true => "battery",
+        false => "power",
+    };
+    let page = |icon, name| Page {
+        name,
+        icon,
+        unfinished: false,
+    };
+    let works = |icon, name, works: bool| works.then(|| page(icon, name));
+    let later = |icon, name| {
+        Some(Page {
+            unfinished: true,
+            ..page(icon, name)
+        })
+    };
+    let heading = |name| Some(page("", name));
     let pages = [
-        ("sun", "Appearance", true),
-        ("monitor", "Displays", true),
-        (
-            "sunset",
-            "Night light",
-            status.is_some_and(|s| s.night_light.values().any(|can| *can)),
-        ),
-        ("sidebar", "Dock", true),
-        ("folder", "Files", true),
-        ("mouse", "Mouse", input),
-        (
-            "touchpad",
-            "Touchpad",
-            input && status.is_some_and(|s| s.touchpad),
-        ),
-        ("keyboard", "Keyboard", input),
-        (
-            if status.is_some_and(|s| s.battery) {
-                "battery"
-            } else {
-                "power"
-            },
-            "Power",
-            status.is_some(),
-        ),
-        ("info", "About", true),
+        heading("Look"),
+        works("sun", "Appearance", true),
+        works("sidebar", "Dock", true),
+        works("toggle-right", "Control Center", true),
+        later("bell", "Notifications"),
+        heading("Network"),
+        later("wifi", "Wi-Fi"),
+        later("bluetooth", "Bluetooth"),
+        later("key", "VPN"),
+        heading("Screen and sound"),
+        works("monitor", "Displays", true),
+        works("sunset", "Night light", night),
+        later("volume-2", "Sound"),
+        heading("Devices"),
+        works("keyboard", "Keyboard", input),
+        works("mouse", "Mouse", input),
+        works("touchpad", "Touchpad", touchpad),
+        later("zap", "Shortcuts"),
+        later("printer", "Printers"),
+        heading("Apps"),
+        works("folder", "Files", true),
+        later("package", "Default apps"),
+        later("play", "Startup apps"),
+        heading("People"),
+        later("users", "Users"),
+        later("lock", "Lock screen"),
+        later("eye-off", "Privacy"),
+        later("eye", "Accessibility"),
+        heading("System"),
+        works("hard-drive", "Storage", true),
+        works(power, "Power", status.is_some()),
+        works("download", "Update", true),
+        later("clock", "Date and time"),
+        later("globe", "Language"),
+        works("info", "About", true),
     ];
-    pages
-        .into_iter()
-        .filter(|(_, _, works)| *works)
-        .map(|(icon, name, _)| (icon, name))
-        .collect()
+    pages.into_iter().flatten().collect()
 }
 
 /// A slider goes from 0 to 1; what it sets has two decimals at most, to read well in the file.
@@ -264,8 +305,11 @@ pub fn without(languages: &[Layout], index: usize) -> Option<Vec<Layout>> {
 mod tests {
     use super::*;
 
+    /// Those that work.
     fn names(status: Option<&Status>) -> Vec<&'static str> {
-        list(status).into_iter().map(|(_, name)| name).collect()
+        let pages = list(status).into_iter();
+        let work = pages.filter(|page| !page.is_heading() && !page.unfinished);
+        work.map(|page| page.name).collect()
     }
 
     #[test]
@@ -283,14 +327,17 @@ mod tests {
             names(Some(&laptop)),
             [
                 "Appearance",
+                "Dock",
+                "Control Center",
                 "Displays",
                 "Night light",
-                "Dock",
-                "Files",
+                "Keyboard",
                 "Mouse",
                 "Touchpad",
-                "Keyboard",
+                "Files",
+                "Storage",
                 "Power",
+                "Update",
                 "About"
             ]
         );
@@ -306,12 +353,14 @@ mod tests {
             input: false,
             ..laptop
         };
-        assert_eq!(
-            names(Some(&vm)),
-            ["Appearance", "Displays", "Dock", "Files", "Power", "About"]
-        );
-        let none = ["Appearance", "Displays", "Dock", "Files", "About"];
-        assert_eq!(names(None), none);
+        let vm = names(Some(&vm));
+        assert!(!vm.contains(&"Night light") && !vm.contains(&"Mouse"));
+        assert!(vm.contains(&"Power") && !names(None).contains(&"Power"));
+        // Every group has something in it, always.
+        let pages = list(None);
+        assert!(pages[0].is_heading() && !pages.last().unwrap().is_heading());
+        let two = |two: &[Page]| two[0].is_heading() && two[1].is_heading();
+        assert!(!pages.windows(2).any(two));
     }
 
     #[test]

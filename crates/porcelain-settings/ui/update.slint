@@ -1,0 +1,45 @@
+import { ListRow, Line, Button, Dots, Words, Progress, Tokens } from "@porcelain";
+import { Page, Group } from "page.slint";
+import { Settings, Updating } from "state.slint";
+
+export component UpdatePage inherits Page {
+    Group {
+        note: Settings.update-problem;
+        ListRow {
+            text: Settings.update-title;
+            under: Settings.update-under;
+            if Settings.updating == Updating.rests: Button {
+                text: "Check for updates";
+                clicked => {
+                    Settings.update();
+                }
+            }
+            if Settings.updating == Updating.ready: Button {
+                text: "Restart";
+                main: true;
+                clicked => {
+                    Settings.restart();
+                }
+            }
+            if Settings.updating == Updating.works: Dots { }
+        }
+        if Settings.updating == Updating.downloads: VerticalLayout {
+            padding-left: Tokens.settings-card-inset;
+            padding-right: Tokens.settings-card-inset;
+            padding-bottom: Tokens.settings-card-inset;
+            Progress {
+                value: Settings.update-share;
+            }
+        }
+    }
+    Group {
+        ListRow {
+            height: Tokens.settings-fact-row-height;
+            text: "Automatic updates";
+            Words {
+                text: Settings.updates-held ? "Off until the next update" : "On";
+                quiet: true;
+            }
+        }
+    }
+}

@@ -205,6 +205,7 @@ fn menus(desk: &Desk) {
     let all = [
         "New folder",
         "Sort by",
+        "Icon size",
         "Change wallpaper",
         "Open in Terminal",
     ];

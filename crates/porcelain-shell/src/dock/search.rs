@@ -224,7 +224,7 @@ pub fn layout(
             width: PANEL_WIDTH,
             height: f64::from(height) / scale,
             radius: MENU_RADIUS,
-            color: look.background,
+            color: look.window,
             shadow: false,
         },
         x: 0,

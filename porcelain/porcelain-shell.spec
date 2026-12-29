@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.21.0
+Version:        0.22.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -259,6 +259,17 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Tue Dec 29 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.22.0-1
+- An accent color of the user's own, for every app and the browser
+- Settings in groups, with pages for the Control Center, Storage and Update, and those that don't
+  work yet in a red box
+- Smaller resolutions for a laptop's display, and night light and an order of one's own in the
+  Control Center
+- The logo in the dock opens a menu to shut down, and a right click on an app in it one too
+- Files go from Files to the desktop and back, lie where they were put, and have three sizes
+- `help` lists our commands among the others
+- The boot menu stays away on computers whose /boot can't be written to
+
 * Mon Dec 28 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.21.0-1
 - A login screen of our own
 - Three dots while the computer starts, and no boot menu unless the last start went wrong

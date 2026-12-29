@@ -5,9 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use porcelain_theme::LIGHT;
 use porcelain_ui::apps::{self, Picture};
 use porcelain_ui::paint;
-use porcelain_ui::theme::LIGHT;
 
 use crate::places;
 

@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
 use porcelain_ui::config::Watcher;
+use porcelain_ui::update::{HELD, SERVICE, STATE, State, load};
 use porcelain_ui::{about, lockdown};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::FdFlags;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::help::Help;
@@ -40,35 +40,9 @@ pub const HELP_BACK: Help = Help {
     options: &[],
     examples: &[],
 };
-const SERVICE: &str = "porcelain-update.service";
 const DIR: &str = lockdown::DIR;
-const STATE: &str = "/run/porcelain/update.json";
-/// While this is there, the system doesn't fetch updates by itself: it would undo going back.
-/// Not in /etc, which goes back with the system.
-const HELD: &str = "/var/lib/porcelain/updates-held";
 /// Between two reports of the download.
 const REPORT: Duration = Duration::from_millis(100); // not a design value
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-enum State {
-    Looking,
-    Downloading {
-        bytes: u64,
-        total: u64,
-    },
-    Installing,
-    /// Used after the next restart.
-    Ready {
-        name: String,
-    },
-    UpToDate {
-        name: String,
-    },
-    Failed {
-        problem: String,
-    },
-}
 
 pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
     match args {
@@ -128,10 +102,6 @@ fn follow() -> anyhow::Result<ExitCode> {
         _ => bail!("{}", String::from_utf8_lossy(&service.stderr).trim()),
     }
     Ok(ExitCode::SUCCESS)
-}
-
-fn load() -> Option<State> {
-    serde_json::from_str(&fs::read_to_string(STATE).ok()?).ok()
 }
 
 fn save(state: &State) -> anyhow::Result<()> {

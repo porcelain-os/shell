@@ -6,6 +6,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
+use porcelain_theme::Accent;
 use serde::{Deserialize, Serialize};
 
 use crate::people::me;
@@ -27,12 +28,11 @@ pub struct Question {
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
-    #[serde(rename = "dark_mode")]
-    pub dark: bool,
-    #[serde(rename = "reduce_transparency")]
-    pub solid: bool,
-    #[serde(rename = "reduce_motion")]
-    pub calm: bool,
+    pub dark_mode: bool,
+    pub reduce_transparency: bool,
+    pub reduce_motion: bool,
+    #[serde(with = "porcelain_theme::accent_text")]
+    pub accent: Option<Accent>,
 }
 
 impl Look {
@@ -151,7 +151,8 @@ mod tests {
             cookie: "1-2-3".into(),
             people: vec![1000, 1001],
             look: Look {
-                dark: true,
+                dark_mode: true,
+                accent: Accent::parse("#2E7D32"),
                 ..Look::default()
             },
         };

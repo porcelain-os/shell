@@ -15,3 +15,4 @@ pub mod niri;
 pub mod paint;
 pub mod render;
 pub mod theme;
+pub mod update;

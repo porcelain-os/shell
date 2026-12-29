@@ -26,6 +26,17 @@ pub enum MenuKind {
     Notifications,
     /// The control center, which has its own view (`control`).
     Control,
+    /// A list to choose from: the menus of the dock.
+    Choices,
+}
+
+/// One of a list to choose from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub icon: Icon,
+    pub label: String,
+    /// It can be seen, but not chosen.
+    pub off: bool,
 }
 
 /// What a menu asks the bar to do.
@@ -41,7 +52,10 @@ pub enum Action {
     SetOutput(String),
     SetBrightness(f64),
     SetDarkMode(bool),
+    SetNightLight(bool),
     OpenSettings,
+    /// The one at this place of [`MenuView::choices`].
+    Choose(usize),
     Close,
 }
 
@@ -57,6 +71,7 @@ enum RowAction {
         connected: bool,
     },
     Output(String),
+    Choose(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +95,8 @@ enum Row {
         check: bool,
         trailing: Option<Icon>,
         action: Option<RowAction>,
+        /// It can't be chosen now.
+        off: bool,
     },
     Label(String),
     Separator,
@@ -177,6 +194,9 @@ struct Motion {
 /// One open menu: its rows, hover state, slider drag and password field.
 pub struct MenuView {
     kind: MenuKind,
+    /// `None` is a line between two groups.
+    choices: Vec<Option<Choice>>,
+    width: f64,
     canvas: Canvas,
     hover: Hover<MenuHit>,
     hits: Vec<Hit<MenuHit>>,
@@ -198,6 +218,8 @@ impl MenuView {
     pub fn new(kind: MenuKind) -> Self {
         Self {
             kind,
+            choices: Vec::new(),
+            width: MENU_WIDTH,
             canvas: Canvas::default(),
             hover: Hover::default(),
             hits: Vec::new(),
@@ -211,6 +233,15 @@ impl MenuView {
             row_fades: HashMap::new(),
             height: None,
             reduce_motion: false,
+        }
+    }
+
+    /// A menu of the dock. `None` is a line between two groups.
+    pub fn choices(choices: Vec<Option<Choice>>) -> Self {
+        Self {
+            choices,
+            width: DOCK_MENU_WIDTH,
+            ..Self::new(MenuKind::Choices)
         }
     }
 
@@ -309,6 +340,22 @@ impl MenuView {
             MenuKind::Sound => self.sound_rows(model),
             MenuKind::Battery => battery_rows(model.battery),
             MenuKind::Control => Vec::new(),
+            MenuKind::Choices => {
+                let rows = self.choices.iter().enumerate();
+                rows.map(|(i, choice)| match choice {
+                    None => Row::Separator,
+                    Some(choice) => Row::Item {
+                        icon: choice.icon,
+                        label: choice.label.clone(),
+                        sub: None,
+                        check: false,
+                        trailing: None,
+                        action: (!choice.off).then_some(RowAction::Choose(i)),
+                        off: choice.off,
+                    },
+                })
+                .collect()
+            }
             MenuKind::Notifications => vec![
                 head("Notifications", HeadRight::Nothing, None),
                 Row::Empty("No notifications".into()),
@@ -365,6 +412,7 @@ impl MenuView {
                             known: network.known,
                             connected: network.connected,
                         }),
+                        off: false,
                     });
                     if let Some(password) = typing {
                         rows.push(Row::Password {
@@ -390,6 +438,7 @@ impl MenuView {
                 check: false,
                 trailing: None,
                 action: None,
+                off: false,
             });
         }
         if rows.is_empty() {
@@ -420,6 +469,7 @@ impl MenuView {
                     check: output.active,
                     trailing: None,
                     action: Some(RowAction::Output(output.name.clone())),
+                    off: false,
                 });
             }
         }
@@ -459,7 +509,7 @@ impl PopupView for MenuView {
     fn size(&self, model: &Model) -> (u32, u32) {
         let rows = self.rows(model);
         let height = 2. * MENU_PADDING + rows.iter().map(Row::height).sum::<f64>();
-        (MENU_WIDTH as u32, height.round() as u32)
+        (self.width as u32, height.round() as u32)
     }
 
     /// Draws and presents a frame.
@@ -484,7 +534,7 @@ impl PopupView for MenuView {
             &motion,
             &model.look,
             scale,
-            target.height,
+            (self.width, target.height),
             |piece| canvas.size_of(gpu, piece),
             |hit| hover.strength(hit, now),
         );
@@ -578,6 +628,7 @@ impl PopupView for MenuView {
                 (true, Some(Action::SetWifi(!on)))
             }
             RowAction::Output(name) => (true, Some(Action::SetOutput(name))),
+            RowAction::Choose(i) => (redraw, Some(Action::Choose(i))),
             RowAction::Network {
                 ssid,
                 secured,
@@ -764,7 +815,7 @@ pub fn preview(
         &motion,
         &model.look,
         scale,
-        height,
+        (MENU_WIDTH, height),
         size_of,
         |hit| {
             if Some(hit) == hovered_row.map(MenuHit::Row) {
@@ -789,26 +840,31 @@ fn layout(
     motion: &Motion,
     look: &Look,
     scale: f64,
-    height: i32,
+    // Its width in logical pixels, and its height in physical ones.
+    (menu_width, height): (f64, i32),
     mut size_of: impl FnMut(&Piece) -> Size,
     glow: impl Fn(MenuHit) -> f32,
 ) -> MenuLayout {
     let palette = &look.palette;
+    let glass = if menu_width == DOCK_MENU_WIDTH {
+        look.window
+    } else {
+        look.background
+    };
     let p = |v: f64| px(v, scale);
     let mut placed = Vec::new();
     let mut hits = Vec::new();
     let mut slider = None;
-    let width = p(MENU_WIDTH);
-    let (x0, x1) = (p(MENU_INSET), p(MENU_WIDTH - MENU_INSET));
+    let width = p(menu_width);
+    let (x0, x1) = (p(MENU_INSET), p(menu_width - MENU_INSET));
     let margin = paint::glow_margin(scale);
 
-    let background = look.background;
     placed.push(Placed {
         piece: Piece::Shape {
-            width: MENU_WIDTH,
+            width: menu_width,
             height: f64::from(height) / scale,
             radius: MENU_RADIUS,
-            color: background,
+            color: glass,
             shadow: false,
         },
         x: 0,
@@ -942,17 +998,16 @@ fn layout(
                 sub,
                 check,
                 trailing,
+                off,
                 ..
             } => {
                 let iy = top + (h - icon_px) / 2;
-                put(
-                    &mut placed,
-                    icon(*row_icon, palette.text),
-                    x0,
-                    iy,
-                    strength,
-                    1.,
-                );
+                let words = if *off {
+                    palette.text.fade(OFF_STRENGTH)
+                } else {
+                    palette.text
+                };
+                put(&mut placed, icon(*row_icon, words), x0, iy, strength, 1.);
                 let mut right = x1;
                 let end_icon = if *check { Some(Icon::Check) } else { *trailing };
                 if let Some(end) = end_icon {
@@ -969,7 +1024,7 @@ fn layout(
                 }
                 let lx = x0 + icon_px + p(ROW_ICON_GAP);
                 let max = f64::from((right - lx).max(1)) / scale;
-                let piece = text(label, MENU_FONT_SIZE, palette.text, false, Some(max));
+                let piece = text(label, MENU_FONT_SIZE, words, false, Some(max));
                 let s = size_of(&piece);
                 put(&mut placed, piece, lx, text_y(s, top, h), strength, 1.);
             }
@@ -989,7 +1044,7 @@ fn layout(
             Row::Separator => {
                 placed.push(Placed {
                     piece: Piece::Shape {
-                        width: MENU_WIDTH - 2. * SEPARATOR_INSET,
+                        width: menu_width - 2. * SEPARATOR_INSET,
                         height: 1.,
                         radius: 0.,
                         color: palette.line,
@@ -1173,7 +1228,7 @@ mod tests {
             &motion,
             &model.look,
             1.,
-            h as i32,
+            (MENU_WIDTH, h as i32),
             measure(1.),
             |_| 0.,
         );
@@ -1338,7 +1393,7 @@ mod tests {
         // Linear 120 ms, no stretch.
         assert!((motion.switch_position - 0.5).abs() < 0.1);
         assert_eq!(motion.switch_stretch, 0.);
-        let knobs = layout(&view.rows, &motion, &m.look, 1., 300, measure(1.), |_| 0.)
+        let knobs = layout(&view.rows, &motion, &m.look, 1., (MENU_WIDTH, 300), measure(1.), |_| 0.)
             .placed
             .iter()
             .filter(|p| matches!(p.piece, Piece::Shape { width, height, .. } if width == 14. && height == 14.))

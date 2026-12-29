@@ -1,0 +1,60 @@
+import { ListRow, Line, Parts, Bar, Card, Words, Icon, Dots, Tokens } from "@porcelain";
+import { Page, Group } from "page.slint";
+import { Settings } from "state.slint";
+
+export component StoragePage inherits Page {
+    Group {
+        name: Settings.disk-name;
+        VerticalLayout {
+            padding: Tokens.settings-card-inset;
+            Parts {
+                parts: Settings.disk-parts;
+                whole: 1;
+                free: Settings.disk-free;
+                free-text: Settings.disk-free-text;
+            }
+        }
+    }
+    Group {
+        for folder[i] in Settings.folders: VerticalLayout {
+            if i > 0: Line { }
+            ListRow {
+                height: Tokens.settings-fact-row-height;
+                icon: folder.icon;
+                text: folder.text;
+                presses: true;
+                clicked => {
+                    Settings.open-folder(i);
+                }
+                HorizontalLayout {
+                    spacing: Tokens.settings-item-gap;
+                    alignment: end;
+                    if folder.waits: Dots { }
+                    if !folder.waits: Words {
+                        text: folder.note;
+                        quiet: true;
+                    }
+                    Icon {
+                        name: "chevron-right";
+                        size: Tokens.settings-small-icon;
+                    }
+                }
+            }
+        }
+    }
+    Group {
+        ListRow {
+            height: Tokens.settings-fact-row-height;
+            icon: "hard-drive";
+            text: "Disks";
+            presses: true;
+            clicked => {
+                Settings.open-disks();
+            }
+            Icon {
+                name: "chevron-right";
+                size: Tokens.settings-small-icon;
+            }
+        }
+    }
+}

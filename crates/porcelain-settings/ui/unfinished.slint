@@ -1,0 +1,24 @@
+import { Large, Words, Tokens } from "@porcelain";
+import { Page } from "page.slint";
+
+// A page that does nothing yet, ugly on purpose. All of these must be gone before anyone else uses Porcelain.
+export component UnfinishedPage inherits Page {
+    in property <string> name;
+    Rectangle {
+        height: Tokens.unfinished-height;
+        border-width: Tokens.unfinished-line;
+        border-color: Tokens.unfinished-color;
+        VerticalLayout {
+            alignment: center;
+            Large {
+                text: root.name;
+                horizontal-alignment: center;
+            }
+            Words {
+                text: "DOESN'T WORK YET";
+                strong: true;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

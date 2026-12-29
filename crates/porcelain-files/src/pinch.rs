@@ -7,11 +7,10 @@ use std::os::fd::{AsFd as _, OwnedFd};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use anyhow::Context as _;
 use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
-use slint::{ComponentHandle, Timer};
+use slint::ComponentHandle;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_pointer::WlPointer;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
@@ -110,16 +109,11 @@ pub fn when_open<W: ComponentHandle + 'static>(
     window: &W,
     pinched: impl Fn(W, f32) + Copy + Send + 'static,
 ) -> Rc<RefCell<Option<Pinches>>> {
-    let window = window.as_weak();
     let pinches = Rc::new(RefCell::new(None));
     let later = pinches.clone();
-    // The window gets its connection a moment after it was told to show itself.
-    const SOON: Duration = Duration::from_millis(300); // not a design value
-    Timer::single_shot(SOON, move || {
-        let Some(shown) = window.upgrade() else {
-            return;
-        };
-        let followed = follow(shown.window(), move |by| {
+    parent::when_open(window, move |shown, connection| {
+        let window = shown.as_weak();
+        let followed = follow(&connection, move |by| {
             let _ = window.upgrade_in_event_loop(move |window| pinched(window, by));
         });
         match followed {
@@ -132,11 +126,10 @@ pub fn when_open<W: ComponentHandle + 'static>(
 
 /// `pinched` gets how much larger to make it each time, like 1.02. It runs on another thread.
 fn follow(
-    window: &slint::Window,
+    connection: &Connection,
     pinched: impl Fn(f32) + Send + 'static,
 ) -> anyhow::Result<Pinches> {
-    let connection = parent::connection(window)?;
-    let (globals, mut queue) = registry_queue_init::<Listener>(&connection)?;
+    let (globals, mut queue) = registry_queue_init::<Listener>(connection)?;
     let handle = queue.handle();
     let gestures = globals.bind(&handle, 1..=1, ())?;
     let _seat: WlSeat = globals.bind(&handle, 1..=1, ())?;

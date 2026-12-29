@@ -24,10 +24,7 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
         return ui::wrong(&HELP);
     }
     let about = about::read();
-    println!(
-        "{}\n",
-        ui::bold(format!("Porcelain OS {}", about.version).trim_end())
-    );
+    println!("{}\n", format!("Porcelain OS {}", about.version).trim_end());
     let width = about.details.iter().map(|(name, _)| name.len()).max();
     let width = width.unwrap_or(0);
     for (name, values) in &about.details {

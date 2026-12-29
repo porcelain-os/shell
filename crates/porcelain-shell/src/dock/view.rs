@@ -512,7 +512,7 @@ pub fn label_layout(
                 height: f64::from(height) / scale,
                 // The deck's menu corners: niri blurs the dock's popups with them.
                 radius: MENU_RADIUS,
-                color: look.background,
+                color: look.window,
                 shadow: false,
             },
             x: 0,
@@ -872,6 +872,12 @@ impl DockView {
     }
 
     /// The tile under the pointer and its box (physical pixels), for its name label.
+    /// Where something is, in physical pixels.
+    pub fn place_of(&self, target: Target) -> Option<Rect> {
+        let mut hits = self.hits.iter();
+        hits.find(|hit| hit.target == target).map(|hit| hit.rect)
+    }
+
     pub fn tile_under(&self) -> Option<(u64, Rect)> {
         let Some(target @ Target::Tile(id)) = self.under else {
             return None;

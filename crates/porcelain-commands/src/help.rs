@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 use std::process::ExitCode;
 
-use crate::{COMMANDS, ui};
+use crate::COMMANDS;
 
 pub struct Help {
     pub name: &'static str,
@@ -20,12 +20,7 @@ pub struct Help {
 
 impl Help {
     pub fn page(&self) -> String {
-        let mut page = format!(
-            "{}: {}\n\n    {}\n",
-            ui::bold(self.name),
-            self.short,
-            self.usage
-        );
+        let mut page = format!("{}: {}\n\n    {}\n", self.name, self.short, self.usage);
         let mut part = |text: &str| write!(page, "\n{text}").expect("a string takes everything");
         if !self.more.is_empty() {
             part(&format!("{}\n", self.more));
@@ -45,23 +40,68 @@ fn columns(rows: &[(&str, &str)], indent: &str) -> String {
     let width = width.unwrap_or_default();
     let mut text = String::new();
     for (left, right) in rows {
-        // Spaces outside of the style, which a column can't count.
-        let gap = " ".repeat(width - left.chars().count() + 2);
-        writeln!(text, "{indent}{}{gap}{right}", ui::bold(left))
-            .expect("a string takes everything");
+        writeln!(text, "{indent}{left:width$}  {right}").expect("a string takes everything");
     }
     text
 }
 
-/// The part of bash's `help` that is ours. Fails without a word when there is something left for
-/// bash's own.
+/// bash's whole list with our commands in it, drawn exactly as bash draws it. `said` is what its own
+/// `help` says, `usages` what `help -s '*'` does, `off` what `enable -n` does.
+fn list(ours: &[&Help], columns: usize, said: &str, usages: &str, off: &str) -> Option<String> {
+    let intro = &said[..said.rfind("\n\n")? + 2];
+    let mut all: Vec<(&str, &str)> = usages
+        .lines()
+        .filter_map(|line| line.split_once(": "))
+        .collect();
+    for help in ours {
+        let after = |(name, _): &(&str, &str)| *name > help.name;
+        let at = all.iter().position(after).unwrap_or(all.len());
+        all.insert(at, (help.name, help.usage));
+    }
+    // As in bash's `help.def`, with its limits.
+    let width = match (columns / 2).min(128) {
+        0..=3 => 40,
+        width => width,
+    };
+    let cell = |(name, usage): &(&str, &str), room: usize| {
+        let is_off = off
+            .lines()
+            .any(|line| line.strip_prefix("enable -n ") == Some(name));
+        let mut cell = String::from(if is_off { "*" } else { " " });
+        let length = usage.chars().count();
+        // bash has this quirk where a text just about fits.
+        let room = if length == width - 3 { room - 1 } else { room };
+        cell.extend(usage.chars().take(room));
+        if length > room {
+            cell.push('>');
+        }
+        cell
+    };
+    let height = all.len().div_ceil(2);
+    let mut text = String::from(intro);
+    for row in 0..height {
+        let left = cell(&all[row], width - 3);
+        // bash cuts the right column a letter earlier.
+        match all.get(row + height) {
+            Some(right) => writeln!(text, "{left:width$}{}", cell(right, width - 4)),
+            None => writeln!(text, "{left}"),
+        }
+        .expect("a string takes everything");
+    }
+    Some(text)
+}
+
+/// bash's `help` with our commands. Fails without a word when there is something left for bash's own.
 pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
-    if args.is_empty() {
-        let list: Vec<_> = COMMANDS
-            .iter()
-            .map(|(help, _)| (help.name, help.short))
-            .collect();
-        print!("{}\n{}", ui::bold("Porcelain OS"), columns(&list, " "));
+    if let [list_, columns, said, usages, off] = args
+        && list_ == "--list"
+    {
+        let columns = columns.parse().unwrap_or(80); // not a design value
+        let ours = COMMANDS.each_ref().map(|(help, _)| help);
+        let Some(list) = list(&ours, columns, said, usages, off) else {
+            return Ok(ExitCode::FAILURE);
+        };
+        print!("{list}");
         return Ok(ExitCode::SUCCESS);
     }
     let Some((form, words)) = parse(args) else {
@@ -124,6 +164,8 @@ fn parse(args: &[String]) -> Option<(Form, &[String])> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     #[test]
@@ -140,6 +182,50 @@ mod tests {
             }
         }
         assert!(COMMANDS.is_sorted_by_key(|(help, _)| help.name));
+    }
+
+    #[test]
+    fn ours_are_in_bashs_list() {
+        let said = "GNU bash\nA star (*) next to a name\n\n (( expression ))\n";
+        let usages = "Shell commands matching keyword `*'\n\n((: (( expression ))\n.: . filename\n\
+            alias: alias [-p] [name[=value] ... ]\ncd: cd [dir]\n{ ... }: { COMMANDS ; }";
+        let ours = COMMANDS.each_ref().map(|(help, _)| help);
+        let text = list(&ours, 50, said, usages, "enable -n cd\n").unwrap();
+        assert!(text.starts_with("GNU bash\nA star (*) next to a name\n\n (( expression ))"));
+        assert!(!text.contains("Porcelain") && !text.contains("matching"));
+        let shown = &text[said.rfind("\n\n").unwrap() + 2..];
+        let left = shown
+            .lines()
+            .map(|line| line.chars().take(25).collect::<String>());
+        let right = shown
+            .lines()
+            .map(|line| line.chars().skip(25).collect::<String>());
+        let all: Vec<_> = left.chain(right).collect();
+        let at = |start: &str| all.iter().position(|cell| cell.starts_with(start)).unwrap();
+        assert!(at(" . filename") < at(" about") && at(" about") < at(" alias"));
+        assert!(at(" alias [-p]") < at(" brew") && at(" brew") < at("*cd"));
+        assert!(at("*cd") < at(" ereset") && at(" update") < at(" { COMM"));
+        assert!(all.iter().all(|cell| cell.chars().count() <= 25));
+    }
+
+    #[test]
+    fn without_ours_it_is_bashs_own() {
+        for columns in 16..=300 {
+            let bash = |line: &str| {
+                let line = format!("COLUMNS={columns}; enable -n cd ulimit; {line}");
+                let bash = Command::new("bash")
+                    .args(["--norc", "--noprofile", "-c", &line])
+                    .env("LC_ALL", "C.UTF-8")
+                    .output()
+                    .unwrap();
+                String::from_utf8(bash.stdout).unwrap()
+            };
+            // `$(...)` takes the last line's end away, as in porcelain-help.sh.
+            let said = bash("help");
+            let (usages, off) = (bash("help -s '*'"), bash("enable -n"));
+            let ours = list(&[], columns, said.trim_end(), usages.trim_end(), &off);
+            assert_eq!(ours.unwrap(), said, "{columns} columns");
+        }
     }
 
     #[test]

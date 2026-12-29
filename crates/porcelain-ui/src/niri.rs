@@ -57,6 +57,8 @@ pub struct State {
     /// In the order niri reported them.
     pub windows: Vec<Window>,
     pub layouts: Layouts,
+    /// All windows are spread out (three fingers up).
+    pub overview: bool,
 }
 
 impl State {
@@ -168,6 +170,8 @@ impl State {
                 self.layouts.current = index as usize;
                 self.layouts.switches += 1;
             }
+        } else if let Some(overview) = event.get("OverviewOpenedOrClosed") {
+            self.overview = overview["is_open"] == true;
         } else {
             return false;
         }
@@ -315,6 +319,11 @@ pub fn focus_window(id: u64) {
     action(serde_json::json!({ "FocusWindow": { "id": id } }));
 }
 
+/// Asks a window to close.
+pub fn close_window(id: u64) {
+    action(serde_json::json!({ "CloseWindow": { "id": id } }));
+}
+
 /// Asks niri to start a program, so it doesn't belong to the shell.
 pub fn spawn_command(command: Vec<String>) {
     action(serde_json::json!({ "Spawn": { "command": command } }));
@@ -360,9 +369,16 @@ mod tests {
     #[test]
     fn ignores_other_events() {
         let mut state = State::default();
-        assert!(!state.apply(r#"{"OverviewOpenedOrClosed":{"is_open":true}}"#));
+        assert!(!state.apply(r#"{"ConfigLoaded":{"failed":false}}"#));
         assert!(!state.apply(r#"{"KeyboardLayoutsChanged":{}}"#));
         assert!(!state.apply("not json"));
+    }
+
+    #[test]
+    fn knows_when_the_windows_are_spread_out() {
+        let mut state = State::default();
+        assert!(state.apply(r#"{"OverviewOpenedOrClosed":{"is_open":true}}"#) && state.overview);
+        assert!(state.apply(r#"{"OverviewOpenedOrClosed":{"is_open":false}}"#) && !state.overview);
     }
 
     #[test]

@@ -1,4 +1,6 @@
-import { Tokens, Theme, Picture, ListRow, Line, Toggle, Button } from "@porcelain";
+import {
+    Tokens, Theme, Picture, ListRow, Line, Toggle, Button, ColorDot, Slider, Field, Middle,
+} from "@porcelain";
 import { Page, Group } from "page.slint";
 import { Settings } from "state.slint";
 
@@ -40,6 +42,110 @@ component Desktop inherits Picture {
     }
 }
 
+// One part of a color, along a strip that shows what it would become.
+component MixRow inherits ListRow {
+    in-out property <float> value;
+    in property <brush> strip;
+    callback moved();
+    height: Tokens.settings-fact-row-height;
+    Middle {
+        Slider {
+            name: root.text;
+            width: Tokens.settings-dropdown-width;
+            strips: true;
+            strip: root.strip;
+            value <=> root.value;
+            changed-to => {
+                root.moved();
+            }
+        }
+    }
+}
+
+component ColorGroup inherits Group {
+    private property <bool> own: Settings.tint.swatch >= Settings.swatches.length;
+    pure function mixed(hue: float, saturation: float, brightness: float) -> color {
+        return hsv(hue * 360, saturation, brightness);
+    }
+    private property <color> now: root.mixed(Settings.tint.hue, Settings.tint.saturation, Settings.tint.brightness);
+    ListRow {
+        text: "Color";
+        Middle {
+            HorizontalLayout {
+                spacing: Tokens.space-medium;
+                for swatch[i] in Settings.swatches: ColorDot {
+                    name: swatch.name;
+                    value: swatch.value;
+                    on: Settings.tint.swatch == i;
+                    clicked => {
+                        Settings.tint.swatch = i;
+                        Settings.changed();
+                    }
+                }
+                Rectangle {
+                    width: Tokens.choice-color;
+                    height: Tokens.choice-color;
+                    // Every color there is, until one is mixed.
+                    if !root.own: Rectangle {
+                        border-radius: self.width / 2;
+                        background: @conic-gradient(Tokens.swatch-rose 0deg, Tokens.swatch-amber 90deg, Tokens.swatch-sage 180deg, Tokens.swatch-violet 270deg, Tokens.swatch-rose 360deg);
+                    }
+                    ColorDot {
+                        name: "Your own";
+                        value: root.own ? root.now : transparent;
+                        on: root.own;
+                        clicked => {
+                            if !root.own {
+                                Settings.tint.swatch = Settings.swatches.length;
+                                Settings.changed();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.own: VerticalLayout {
+        Line { }
+        MixRow {
+            text: "Hue";
+            strip: @linear-gradient(90deg, hsv(0, 1, 1) 0%, hsv(60, 1, 1) 16.7%, hsv(120, 1, 1) 33.3%, hsv(180, 1, 1) 50%, hsv(240, 1, 1) 66.7%, hsv(300, 1, 1) 83.3%, hsv(360, 1, 1) 100%); // not a design value: every hue
+            value <=> Settings.tint.hue;
+            moved => {
+                Settings.changed();
+            }
+        }
+        MixRow {
+            text: "Saturation";
+            strip: @linear-gradient(90deg, root.mixed(Settings.tint.hue, 0, Settings.tint.brightness) 0%, root.mixed(Settings.tint.hue, 1, Settings.tint.brightness) 100%);
+            value <=> Settings.tint.saturation;
+            moved => {
+                Settings.changed();
+            }
+        }
+        MixRow {
+            text: "Brightness";
+            strip: @linear-gradient(90deg, black 0%, root.mixed(Settings.tint.hue, Settings.tint.saturation, 1) 100%);
+            value <=> Settings.tint.brightness;
+            moved => {
+                Settings.changed();
+            }
+        }
+        ListRow {
+            text: "Hex";
+            Middle {
+                code := Field {
+                    width: Tokens.settings-dropdown-width / 2;
+                    text <=> Settings.tint-code;
+                    edited(text) => {
+                        self.wrong = !Settings.set-tint-code(text);
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AppearancePage inherits Page {
     pictures := HorizontalLayout {
         private property <length> half: (self.width - Tokens.settings-preview-gap) / 2;
@@ -64,6 +170,7 @@ export component AppearancePage inherits Page {
             }
         }
     }
+    ColorGroup { }
     Group {
         note: Settings.wallpaper-failed ? "This picture didn't open" : "";
         ListRow {

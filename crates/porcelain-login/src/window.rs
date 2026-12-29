@@ -28,7 +28,7 @@ mod ui {
     slint::include_modules!();
 }
 
-use ui::{Art, LoginWindow, Theme};
+use ui::{Art, Colors, LoginWindow, Shades, Theme};
 
 /// Who logged in last. The login screen's own user may write here.
 const LAST: &str = "/var/lib/porcelain-login/last";
@@ -154,11 +154,7 @@ impl Login {
         let settings = person
             .as_ref()
             .map_or_else(Settings::default, |person| login::look(person.uid));
-        let theme = self.window.global::<Theme>();
-        let look = settings.appearance;
-        theme.set_dark(look.dark_mode);
-        theme.set_solid(look.reduce_transparency);
-        theme.set_reduce_motion(look.reduce_motion);
+        porcelain_kit::dress!(&self.window, settings.appearance);
         if let Err(err) = apply::input(settings.input.clamped()) {
             log::warn!("can't set the keyboard and the mouse: {err:#}");
         }

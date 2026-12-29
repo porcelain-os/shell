@@ -463,6 +463,8 @@ export global Carried {
     in-out property <length> y;
     // Escape was pressed: they can't land anywhere anymore.
     in-out property <bool> stopped;
+    // The system has them, between windows: it shows the label itself.
+    in-out property <bool> by-system;
 }
 
 // Where dragged files can be dropped: a row, a tab, a part of the path. `takes` is asked while they

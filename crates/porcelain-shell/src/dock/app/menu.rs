@@ -1,0 +1,451 @@
+//! The dock's menus: the logo's, and the one of an app (a right click). They look and work like the
+//! bar's (`bar::menu`).
+
+use std::time::Instant;
+
+use porcelain_ui::niri;
+use porcelain_ui::paint::Icon;
+use porcelain_ui::render::{Rect, Target};
+use porcelain_ui::theme::MENU_GAP;
+use smithay_client_toolkit::compositor::FrameCallbackData;
+use smithay_client_toolkit::seat::pointer::{BTN_LEFT, CursorIcon, PointerEvent, PointerEventKind};
+use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
+use smithay_client_toolkit::shell::xdg::XdgPositioner;
+use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure};
+use wayland_client::protocol::{wl_output, wl_surface};
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::xdg::shell::client::xdg_positioner;
+
+use super::{DockTarget, Panel};
+use crate::bar::menu::{Action, Choice, Key, MenuView};
+use crate::bar::popup::PopupView;
+use crate::bar::view::Model as BarModel;
+use crate::dock::view::{Tile, tile_id};
+use crate::shell::Ignore;
+
+/// What choosing a row does.
+#[derive(Debug, Clone, PartialEq)]
+enum Do {
+    Run(Vec<String>),
+    /// The pinned apps from now on.
+    Pin(Vec<String>),
+    CloseWindows(Vec<u64>),
+    Nothing,
+}
+
+type Rows = Vec<Option<(Choice, Do)>>;
+
+pub(super) struct OpenMenu {
+    output: wl_output::WlOutput,
+    /// What it belongs to.
+    pub(super) of: DockTarget,
+    popup: Popup,
+    viewport: Option<WpViewport>,
+    target: Option<Target>,
+    view: MenuView,
+    does: Vec<Do>,
+    size: (u32, u32),
+    scale120: u32,
+    configured: bool,
+    frame_pending: bool,
+    dirty: bool,
+}
+
+impl OpenMenu {
+    pub(super) fn is(&self, surface: &wl_surface::WlSurface) -> bool {
+        self.popup.wl_surface() == surface
+    }
+}
+
+fn row(icon: Icon, label: &str, does: Do) -> Option<(Choice, Do)> {
+    let choice = Choice {
+        icon,
+        label: label.into(),
+        off: does == Do::Nothing,
+    };
+    Some((choice, does))
+}
+
+fn logo_rows() -> Rows {
+    let run = |command: &[&str]| Do::Run(command.iter().map(|&part| part.into()).collect());
+    vec![
+        // Our own app for this comes later.
+        row(Icon::Activity, "Usage", Do::Nothing),
+        row(Icon::Terminal, "Terminal", run(&["foot"])),
+        None,
+        row(Icon::Moon, "Sleep", run(&["systemctl", "suspend"])),
+        row(Icon::RefreshCw, "Restart", run(&["systemctl", "reboot"])),
+        row(Icon::Power, "Shut down", run(&["systemctl", "poweroff"])),
+    ]
+}
+
+fn app_rows(tile: &Tile, pinned: &[String]) -> Rows {
+    let mut rows = Vec::new();
+    let open = !tile.windows.is_empty();
+    if !tile.exec.is_empty() {
+        let (icon, label) = if open {
+            (Icon::Plus, "New window")
+        } else {
+            (Icon::ExternalLink, "Open")
+        };
+        rows.push(row(icon, label, Do::Run(tile.exec.clone())));
+    }
+    if let Some(id) = &tile.id {
+        let mut pinned = pinned.to_vec();
+        let was = pinned.len();
+        pinned.retain(|pin| pin != id);
+        rows.push(if pinned.len() < was {
+            row(Icon::PinOff, "Remove from dock", Do::Pin(pinned))
+        } else {
+            pinned.push(id.clone());
+            row(Icon::Pin, "Keep in dock", Do::Pin(pinned))
+        });
+    }
+    if open {
+        if !rows.is_empty() {
+            rows.push(None);
+        }
+        let label = match tile.windows.len() {
+            1 => "Close",
+            _ => "Close all windows",
+        };
+        rows.push(row(Icon::X, label, Do::CloseWindows(tile.windows.clone())));
+    }
+    rows
+}
+
+impl Panel {
+    pub(super) fn open_menu(&mut self, index: usize, of: DockTarget, serial: u32) {
+        self.close_menu();
+        self.close_search();
+        self.hide_label();
+        let rows = match of {
+            DockTarget::Launcher => logo_rows(),
+            DockTarget::Search => return,
+            DockTarget::Tile(id) => {
+                let mut tiles = self.model.tiles.iter();
+                match tiles.find(|tile| tile_id(&tile.key) == id) {
+                    Some(tile) => app_rows(tile, &self.pinned),
+                    None => return,
+                }
+            }
+        };
+        let (Some(seat), Some(rect)) = (self.seat.clone(), self.docks[index].view.place_of(of))
+        else {
+            return;
+        };
+        if rows.is_empty() {
+            return;
+        }
+        let does = rows.iter().map(|row| match row {
+            Some((_, does)) => does.clone(),
+            None => Do::Nothing,
+        });
+        let does = does.collect();
+        let choices = rows.into_iter().map(|row| row.map(|(choice, _)| choice));
+        let view = MenuView::choices(choices.collect());
+        let size = view.size(&BarModel::default());
+
+        let dock = &mut self.docks[index];
+        let positioner = match positioner(&self.xdg_shell, size, rect, dock.scale(), of) {
+            Ok(positioner) => positioner,
+            Err(err) => {
+                log::error!("can't open the menu: {err:#}");
+                return;
+            }
+        };
+        // Esc closes it.
+        dock.layer
+            .set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        dock.layer.commit();
+        let surface = self.compositor.create_surface(&self.qh);
+        let popup = match Popup::from_surface(None, &positioner, &self.qh, surface, &self.xdg_shell)
+        {
+            Ok(popup) => popup,
+            Err(err) => {
+                log::error!("can't open the menu: {err}");
+                return;
+            }
+        };
+        dock.layer.get_popup(popup.xdg_popup());
+        popup.xdg_popup().grab(&seat, serial);
+        let viewport = self
+            .viewporter
+            .as_ref()
+            .map(|v| v.get_viewport(popup.wl_surface(), &self.qh, Ignore));
+        popup.wl_surface().commit();
+        dock.autohide.set_held(true, Instant::now());
+        self.menu = Some(OpenMenu {
+            output: dock.output.clone(),
+            of,
+            popup,
+            viewport,
+            target: None,
+            view,
+            does,
+            size,
+            scale120: dock.scale120,
+            configured: false,
+            frame_pending: false,
+            dirty: true,
+        });
+        self.slide_soon();
+    }
+
+    pub fn close_menu(&mut self) {
+        let Some(mut menu) = self.menu.take() else {
+            return;
+        };
+        menu.view.release_textures(&self.gpu);
+        if let Some(target) = menu.target.take() {
+            self.gpu.destroy_target(target);
+        }
+        if let Some(viewport) = menu.viewport.take() {
+            viewport.destroy();
+        }
+        if let Some(i) = self.docks.iter().position(|d| d.output == menu.output) {
+            let dock = &mut self.docks[i];
+            dock.layer
+                .set_keyboard_interactivity(KeyboardInteractivity::None);
+            dock.layer.commit();
+            dock.autohide.set_held(self.overview, Instant::now());
+            self.schedule_hide();
+            self.slide_soon();
+        }
+    }
+
+    pub(super) fn draw_menu(&mut self) {
+        let Some(menu) = &mut self.menu else {
+            return;
+        };
+        if !menu.configured || menu.frame_pending || !menu.dirty {
+            return;
+        }
+        let scale = f64::from(menu.scale120) / 120.;
+        let physical = |v: u32| (f64::from(v) * scale).round() as i32;
+        let (width, height) = (physical(menu.size.0), physical(menu.size.1));
+        let surface = menu.popup.wl_surface().clone();
+        match &mut menu.target {
+            Some(target) => self.gpu.resize(target, width, height),
+            None => match self.gpu.create_target(&surface, width, height) {
+                Ok(target) => menu.target = Some(target),
+                Err(err) => {
+                    log::error!("can't draw the menu: {err:#}");
+                    return;
+                }
+            },
+        }
+        menu.dirty = false;
+        let now = Instant::now();
+        let look_moving = self.look.animating(now);
+        let model = BarModel {
+            look: self.look.look(now),
+            appearance: self.appearance,
+            ..BarModel::default()
+        };
+        let logical = (menu.size.0 as i32, menu.size.1 as i32);
+        let viewport = menu.viewport.clone();
+        let xdg_surface = menu.popup.xdg_surface().clone();
+        let qh = &self.qh;
+        let mut wants_frame = false;
+        let target = menu.target.as_ref().expect("created above");
+        let result = menu
+            .view
+            .render(&self.gpu, target, &model, scale, &mut |animating| {
+                match &viewport {
+                    Some(viewport) => viewport.set_destination(logical.0, logical.1),
+                    None => surface.set_buffer_scale((scale.round() as i32).max(1)),
+                }
+                xdg_surface.set_window_geometry(0, 0, logical.0, logical.1);
+                if animating || look_moving {
+                    surface.frame(qh, FrameCallbackData(surface.clone()));
+                    wants_frame = true;
+                }
+            });
+        menu.frame_pending = wants_frame;
+        if let Err(err) = result {
+            log::error!("can't draw the menu: {err:#}");
+        }
+    }
+
+    /// The menu's next frame.
+    pub(super) fn menu_frame(&mut self) {
+        if let Some(menu) = &mut self.menu {
+            menu.frame_pending = false;
+            menu.dirty = true;
+            self.draw_menu();
+        }
+    }
+
+    pub(super) fn menu_configure(&mut self, popup: &Popup, config: &PopupConfigure) -> bool {
+        let Some(menu) = self.menu.as_mut().filter(|menu| &menu.popup == popup) else {
+            return false;
+        };
+        if config.width > 0 && config.height > 0 {
+            menu.size = (config.width as u32, config.height as u32);
+        }
+        menu.configured = true;
+        self.menu_frame();
+        true
+    }
+
+    /// A click elsewhere closes it.
+    pub(super) fn menu_done(&mut self, popup: &Popup) -> bool {
+        let ours = self.menu.as_ref().is_some_and(|menu| &menu.popup == popup);
+        if ours {
+            self.close_menu();
+        }
+        ours
+    }
+
+    pub(super) fn menu_key(&mut self, key: Key) {
+        let Some(menu) = &mut self.menu else {
+            return;
+        };
+        let (redraw, action) = menu.view.key(key);
+        self.menu_answer(redraw, action);
+    }
+
+    pub(super) fn menu_pointer(&mut self, event: &PointerEvent) {
+        let Some(menu) = &mut self.menu else {
+            return;
+        };
+        let scale = f64::from(menu.scale120) / 120.;
+        let (x, y) = (event.position.0 * scale, event.position.1 * scale);
+        let (redraw, action) = match event.kind {
+            PointerEventKind::Enter { .. } => {
+                if let Some(pointer) = &self.pointer {
+                    let _ = pointer.set_cursor(&self.conn, CursorIcon::Default);
+                }
+                menu.view.pointer_at(x, y)
+            }
+            PointerEventKind::Motion { .. } => menu.view.pointer_at(x, y),
+            PointerEventKind::Leave { .. } => (menu.view.pointer_left(), None),
+            PointerEventKind::Press {
+                button: BTN_LEFT, ..
+            } => menu.view.press(x, y),
+            PointerEventKind::Release {
+                button: BTN_LEFT, ..
+            } => menu.view.release(),
+            _ => return,
+        };
+        self.menu_answer(redraw, action);
+    }
+
+    fn menu_answer(&mut self, redraw: bool, action: Option<Action>) {
+        let Some(menu) = &mut self.menu else {
+            return;
+        };
+        if redraw {
+            menu.dirty = true;
+        }
+        let does = match action {
+            Some(Action::Choose(i)) => menu.does.get(i).cloned(),
+            Some(_) => Some(Do::Nothing),
+            None => None,
+        };
+        let Some(does) = does else {
+            return self.draw_menu();
+        };
+        self.close_menu();
+        match does {
+            Do::Run(command) => niri::spawn_command(command),
+            Do::Pin(pinned) => self.pin(pinned),
+            Do::CloseWindows(windows) => windows.into_iter().for_each(niri::close_window),
+            Do::Nothing => {}
+        }
+    }
+}
+
+/// Above what it belongs to, `MENU_GAP` above the dock: an app's in the middle over it, the logo's
+/// from its left edge.
+fn positioner(
+    xdg_shell: &crate::shell::WmBase,
+    size: (u32, u32),
+    of: Rect,
+    scale: f64,
+    target: DockTarget,
+) -> anyhow::Result<XdgPositioner> {
+    use xdg_positioner::{Anchor, ConstraintAdjustment, Gravity};
+
+    let logical = |v: i32| (f64::from(v) / scale).round() as i32;
+    let positioner = XdgPositioner::new(xdg_shell)?;
+    positioner.set_size(size.0 as i32, size.1 as i32);
+    if target == DockTarget::Launcher {
+        positioner.set_anchor_rect(0, 0, 1, 1);
+        positioner.set_anchor(Anchor::TopLeft);
+        positioner.set_gravity(Gravity::TopRight);
+    } else {
+        positioner.set_anchor_rect(logical(of.x), 0, logical(of.w).max(1), 1);
+        positioner.set_anchor(Anchor::Top);
+        positioner.set_gravity(Gravity::Top);
+    }
+    positioner.set_offset(0, -(MENU_GAP as i32));
+    positioner
+        .set_constraint_adjustment(ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY);
+    Ok(positioner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dock::apps;
+
+    fn tile(id: &str, windows: &[u64]) -> Tile {
+        Tile {
+            key: id.into(),
+            name: id.into(),
+            picture: apps::picture(None),
+            windows: windows.to_vec(),
+            exec: vec![id.into()],
+            id: Some(id.into()),
+        }
+    }
+
+    fn labels(rows: &Rows) -> Vec<&str> {
+        let label = |row: &Option<(Choice, Do)>| row.as_ref().map(|(choice, _)| choice.label.len());
+        assert!(rows.iter().all(|row| label(row) != Some(0)));
+        rows.iter()
+            .map(|row| {
+                row.as_ref()
+                    .map_or("-", |(choice, _)| choice.label.as_str())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_apps_menu_fits_what_it_does_now() {
+        let pinned = ["files".to_owned(), "foot".to_owned()];
+        let rows = app_rows(&tile("foot", &[]), &pinned);
+        assert_eq!(labels(&rows), ["Open", "Remove from dock"]);
+        assert_eq!(rows[1].as_ref().unwrap().1, Do::Pin(vec!["files".into()]));
+
+        let rows = app_rows(&tile("mpv", &[4, 7]), &pinned);
+        let expected = ["New window", "Keep in dock", "-", "Close all windows"];
+        assert_eq!(labels(&rows), expected);
+        let all = ["files", "foot", "mpv"].map(str::to_owned).to_vec();
+        assert_eq!(rows[1].as_ref().unwrap().1, Do::Pin(all));
+        assert_eq!(rows[3].as_ref().unwrap().1, Do::CloseWindows(vec![4, 7]));
+
+        // Only a window that nobody knows: there is nothing to start or keep.
+        let unknown = Tile {
+            exec: Vec::new(),
+            id: None,
+            ..tile("window:x", &[1])
+        };
+        assert_eq!(labels(&app_rows(&unknown, &pinned)), ["Close"]);
+    }
+
+    #[test]
+    fn what_comes_later_cant_be_chosen() {
+        let rows = logo_rows();
+        let off: Vec<_> = rows
+            .iter()
+            .flatten()
+            .filter(|(choice, _)| choice.off)
+            .collect();
+        assert_eq!(off.len(), 1);
+        assert_eq!(off[0].0.label, "Usage");
+    }
+}

@@ -51,13 +51,7 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
     for (name, way) in [("Download", Way::Down), ("Upload", Way::Up)] {
         let mut line = ui::Line::new();
-        let show = |speed| {
-            format!(
-                "{}  {}",
-                ui::dim(format!("{name:8}")),
-                ui::bold(words(speed))
-            )
-        };
+        let show = |speed| format!("{}  {}", ui::dim(format!("{name:8}")), words(speed));
         let speed = measure(way, |speed| line.show(show(speed)))?;
         line.show(show(speed));
         line.done();

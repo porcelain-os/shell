@@ -25,6 +25,9 @@ pub struct Mode {
     pub refresh_rate: u32,
     #[serde(default)]
     pub is_preferred: bool,
+    /// The display doesn't offer it itself: the graphics chip fits it to the display.
+    #[serde(skip)]
+    pub fitted: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -71,6 +74,54 @@ impl Output {
     }
 }
 
+/// Whether a display is part of the computer, from its connector's name.
+pub fn built_in(id: &str) -> bool {
+    ["eDP", "LVDS", "DSI"].iter().any(|c| id.starts_with(c))
+}
+
+/// Usual sizes, as wide and as high.
+const USUAL: [(u16, u16); 14] = [
+    (2560, 1600),
+    (2560, 1440),
+    (1920, 1200),
+    (1920, 1080),
+    (1680, 1050),
+    (1600, 900),
+    (1440, 900),
+    (1366, 768),
+    (1280, 800),
+    (1280, 720),
+    (2256, 1504),
+    (1920, 1280),
+    (1504, 1003),
+    (1280, 853),
+];
+
+/// A laptop's display only names the one size it has, but its graphics chip fits smaller ones to
+/// it. This adds those of the same shape.
+fn fit(output: &mut Output) {
+    let Some(own) = output.modes.iter().copied().find(|mode| mode.is_preferred) else {
+        return;
+    };
+    let shape = |(width, height): (u16, u16)| f64::from(width) / f64::from(height);
+    for (width, height) in USUAL {
+        let same = (shape((width, height)) / shape((own.width, own.height)) - 1.).abs() < 0.01;
+        let known = output
+            .modes
+            .iter()
+            .any(|m| (m.width, m.height) == (width, height));
+        if same && !known && width < own.width {
+            output.modes.push(Mode {
+                width,
+                height,
+                is_preferred: false,
+                fitted: true,
+                ..own
+            });
+        }
+    }
+}
+
 /// The connected displays, by name.
 pub fn outputs() -> anyhow::Result<HashMap<String, Output>> {
     let reply = porcelain_ui::niri::request(&json!("Outputs"))?;
@@ -78,7 +129,11 @@ pub fn outputs() -> anyhow::Result<HashMap<String, Output>> {
         .get("Outputs")
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("niri didn't list the outputs"))?;
-    Ok(serde_json::from_value(outputs)?)
+    let mut outputs: HashMap<String, Output> = serde_json::from_value(outputs)?;
+    for (_, output) in outputs.iter_mut().filter(|(id, _)| built_in(id)) {
+        fit(output);
+    }
+    Ok(outputs)
 }
 
 /// Adds the connected displays to the settings, with their current resolution and scale, and
@@ -107,7 +162,12 @@ pub fn fill_in(settings: &mut Settings, outputs: &HashMap<String, Output>) {
 /// One change to send to niri.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
-    Mode { width: u16, height: u16, hz: f64 },
+    Mode {
+        width: u16,
+        height: u16,
+        hz: f64,
+        fitted: bool,
+    },
     Scale(f64),
 }
 
@@ -115,11 +175,18 @@ impl Change {
     /// niri's `OutputAction`, as JSON.
     pub fn action(&self) -> Value {
         match self {
-            Change::Mode { width, height, hz } => json!({
-                "Mode": { "mode": { "Specific": {
-                    "width": width, "height": height, "refresh": hz
-                } } }
-            }),
+            Change::Mode {
+                width,
+                height,
+                hz,
+                fitted,
+            } => {
+                let mode = json!({ "width": width, "height": height, "refresh": hz });
+                match fitted {
+                    true => json!({ "CustomMode": { "mode": mode } }),
+                    false => json!({ "Mode": { "mode": { "Specific": mode } } }),
+                }
+            }
             Change::Scale(scale) => json!({ "Scale": { "scale": { "Specific": scale } } }),
         }
     }
@@ -139,6 +206,7 @@ pub fn changes(output: &Output, display: &Display) -> Vec<Change> {
                     width: mode.width,
                     height: mode.height,
                     hz: mode.hz(),
+                    fitted: mode.fitted,
                 }),
                 Some(_) => {}
                 None => log::warn!(
@@ -172,6 +240,7 @@ mod tests {
             height,
             refresh_rate,
             is_preferred,
+            fitted: false,
         };
         Output {
             model: String::new(),
@@ -208,7 +277,8 @@ mod tests {
             [Change::Mode {
                 width: 1920,
                 height: 1080,
-                hz: 144.
+                hz: 144.,
+                fitted: false
             }]
         );
         assert_eq!(
@@ -220,7 +290,8 @@ mod tests {
                 Change::Mode {
                     width: 1920,
                     height: 1080,
-                    hz: 60.
+                    hz: 60.,
+                    fitted: false
                 },
                 Change::Scale(1.0)
             ]
@@ -231,6 +302,36 @@ mod tests {
     fn skips_what_the_display_cant_do() {
         assert!(changes(&output(), &display(Some("1024x768"), None, Some(9.))).is_empty());
         assert!(changes(&output(), &display(Some("big"), None, None)).is_empty());
+    }
+
+    #[test]
+    fn a_laptops_display_gets_smaller_sizes() {
+        let mode = |width, height, is_preferred| Mode {
+            width,
+            height,
+            refresh_rate: 60010,
+            is_preferred,
+            fitted: false,
+        };
+        let mut laptop = output();
+        laptop.modes = vec![mode(1920, 1080, true)];
+        fit(&mut laptop);
+        let sizes: Vec<_> = laptop.modes.iter().map(|m| (m.width, m.height)).collect();
+        let expected = [(1920, 1080), (1600, 900), (1366, 768), (1280, 720)];
+        assert_eq!(sizes, expected);
+        let changes = changes(&laptop, &display(Some("1600x900"), None, None));
+        assert_eq!(
+            changes[0].action(),
+            json!({"CustomMode": {"mode": {"width": 1600, "height": 900, "refresh": 60.01}}})
+        );
+        // One that is in use is in niri's list, and stays there once.
+        laptop.modes = vec![mode(1920, 1080, true), mode(1600, 900, false)];
+        fit(&mut laptop);
+        assert_eq!(laptop.modes.len(), 4);
+        laptop.modes = vec![mode(1920, 1200, true)];
+        fit(&mut laptop);
+        let last = laptop.modes.last().unwrap();
+        assert_eq!((last.width, last.height), (1280, 800));
     }
 
     #[test]
@@ -262,7 +363,8 @@ mod tests {
             Change::Mode {
                 width: 1920,
                 height: 1080,
-                hz: 60.
+                hz: 60.,
+                fitted: false
             }
             .action(),
             json!({"Mode": {"mode": {"Specific": {"width": 1920, "height": 1080, "refresh": 60.0}}}})

@@ -71,7 +71,7 @@ use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_wm_base};
 use crate::check::Check;
 use crate::keys::{Edit, Typed};
 use crate::watch::{self, Watch};
-use crate::{Art, Colors, PasswordWindow, Theme};
+use crate::{Art, Colors, PasswordWindow, Shades, Theme};
 
 /// The layer-shell namespace. niri's layer-rule matches it for the glass; it gives no rights.
 const NAMESPACE: &str = "porcelain-password";
@@ -210,12 +210,11 @@ pub fn run(question: Question, listener: UnixStream) -> anyhow::Result<()> {
     let ui = PasswordWindow::new()?;
     porcelain_kit::connect!(&ui);
     let theme = ui.global::<Theme>();
-    theme.set_dark(question.look.dark);
-    theme.set_solid(question.look.solid);
-    theme.set_reduce_motion(question.look.calm);
-    theme.set_solid_amount(question.look.solid.into());
+    porcelain_kit::dress!(&ui, question.look);
+    theme.set_solid_amount(question.look.reduce_transparency.into());
     // It stays as it opened: the kit's own window would fade over.
-    ui.global::<Colors>().set_dark(question.look.dark.into());
+    ui.global::<Colors>()
+        .set_dark(question.look.dark_mode.into());
     ui.set_asks(question.words.title.as_str().into());
     ui.set_asker(question.words.asker.as_str().into());
     ui.set_text(question.words.text.as_str().into());

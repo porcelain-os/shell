@@ -237,13 +237,9 @@ fn teller(weak: Weak<ui::PickWindow>) -> impl Fn() + Send + Clone + 'static {
 
 fn show_settings(window: &ui::PickWindow) {
     // A broken file is probably halfway through an edit; the next save brings a new try.
-    let Some(appearance) = config::appearance() else {
-        return;
-    };
-    let theme = window.global::<ui::Theme>();
-    theme.set_reduce_motion(appearance.reduce_motion);
-    theme.set_dark(appearance.dark_mode);
-    theme.set_solid(appearance.reduce_transparency);
+    if let Some(appearance) = config::appearance() {
+        crate::dress(window, appearance);
+    }
 }
 
 /// Follows the settings, and which disks are in. The thread sleeps until the system says that

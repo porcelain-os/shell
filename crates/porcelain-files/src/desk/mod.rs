@@ -1,6 +1,7 @@
 //! The desktop: the files in the folder "Desktop", on the wallpaper and under the windows.
 //! What they do is the Files window's code; `screen` puts it on the screen.
 
+pub(crate) mod cells;
 mod screen;
 
 use std::cell::RefCell;
@@ -24,6 +25,7 @@ pub fn run() -> anyhow::Result<()> {
     let files = open_desktop(folder)?;
     watch(&files.window)?;
     connect_glass(&files);
+    files.drags(screen.connection());
     screen.run(files)
 }
 

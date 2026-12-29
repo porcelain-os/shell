@@ -2,6 +2,7 @@
 
 pub mod desk;
 pub mod disks;
+mod drags;
 pub mod film;
 mod held;
 mod looks;
@@ -21,6 +22,8 @@ mod window;
 mod words;
 mod work;
 
+use porcelain_ui::theme::Appearance;
+
 pub use pane::Place;
 pub use window::{Files, open, open_desktop, run};
 
@@ -28,4 +31,14 @@ pub use window::{Files, open, open_desktop, run};
 #[allow(clippy::all, clippy::pedantic)]
 pub mod ui {
     slint::include_modules!();
+}
+
+/// Gives a window the user's colors.
+fn dress<'a, W>(window: &'a W, appearance: Appearance)
+where
+    ui::Colors<'a>: slint::Global<'a, W>,
+    ui::Theme<'a>: slint::Global<'a, W>,
+{
+    use ui::{Colors, Shades, Theme};
+    porcelain_kit::dress!(window, appearance);
 }

@@ -14,7 +14,7 @@ const SIDE: usize = 24 * UNIT;
 const NEAR: usize = 3;
 
 /// Every icon, and its original.
-const ALL: [(Icon, &str); 38] = [
+const ALL: [(Icon, &str); 45] = [
     (Icon::Check, "feather/check"),
     (Icon::Ethernet, "lucide/ethernet-port"),
     (Icon::Headphones, "feather/headphones"),
@@ -23,6 +23,7 @@ const ALL: [(Icon, &str); 38] = [
     (Icon::Mic, "feather/mic"),
     (Icon::MicOff, "feather/mic-off"),
     (Icon::Moon, "feather/moon"),
+    (Icon::Sunset, "feather/sunset"),
     (Icon::Speaker, "feather/speaker"),
     (Icon::Sun, "feather/sun"),
     (Icon::ToggleRight, "feather/toggle-right"),
@@ -53,6 +54,12 @@ const ALL: [(Icon, &str); 38] = [
     (Icon::ChevronDown, "feather/chevron-down"),
     (Icon::ChevronLeft, "feather/chevron-left"),
     (Icon::ChevronRight, "feather/chevron-right"),
+    (Icon::Activity, "feather/activity"),
+    (Icon::Power, "feather/power"),
+    (Icon::RefreshCw, "feather/refresh-cw"),
+    (Icon::ExternalLink, "feather/external-link"),
+    (Icon::Pin, "lucide/pin"),
+    (Icon::PinOff, "lucide/pin-off"),
 ];
 
 fn root() -> &'static Path {

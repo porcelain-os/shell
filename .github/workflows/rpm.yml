@@ -241,6 +241,11 @@ jobs:
           cargo build --locked -p porcelain-disks --example sticks
           sudo THROWAWAY=1 porcelain/test-sticks.sh target/debug/examples/sticks
 
+      - name: Take the start menu away on a /boot that can't be written
+        run: |
+          cargo build --locked -p porcelain-splash
+          sudo porcelain/test-splash.sh target/debug/porcelain-splash
+
   # Formatting and partitions, with the UDisks2 that the image has, on disks that are only files.
   partitions:
     name: Formatting and partitions

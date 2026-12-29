@@ -194,7 +194,8 @@ impl Panel {
         let viewporter = globals.bind(qh, 1..=1, Ignore).ok();
         let background_effect = globals.bind(qh, 1..=1, Ignore).ok();
         let (date, time) = clock::now();
-        let appearance = config::appearance().unwrap_or_default();
+        let settings = config::load().unwrap_or_default();
+        let appearance = settings.appearance;
         Ok(Self {
             compositor,
             layer_shell,
@@ -223,6 +224,8 @@ impl Panel {
                 time,
                 appearance,
                 look: Look::of(appearance),
+                controls: settings.control_center.controls(),
+                night_light: settings.night_light.enabled,
                 ..Model::default()
             },
             look: LookMotion::new(appearance),
@@ -300,9 +303,18 @@ impl Panel {
 
     /// The settings file may have changed.
     pub fn reload_appearance(&mut self) {
-        let Some(appearance) = config::appearance() else {
-            return;
+        let settings = match config::load() {
+            Ok(settings) => settings,
+            Err(err) => return log::warn!("{err:#}"),
         };
+        let appearance = settings.appearance;
+        let controls = settings.control_center.controls();
+        let night_light = settings.night_light.enabled;
+        if (&controls, night_light) != (&self.model.controls, self.model.night_light) {
+            self.model.controls = controls;
+            self.model.night_light = night_light;
+            self.update_menu();
+        }
         if appearance != self.model.appearance {
             log::info!("appearance: {appearance:?}");
             self.model.appearance = appearance;
@@ -321,8 +333,17 @@ impl Panel {
 
     /// niri's layout changed: bars slide away from maximized windows, or come back.
     fn set_niri(&mut self, state: niri::State) {
+        let overview = state.overview != self.niri.overview;
         self.niri = state;
         let now = Instant::now();
+        if overview {
+            for bar in &mut self.bars {
+                let open = bar.view.open.is_some();
+                bar.autohide.set_held(self.niri.overview || open, now);
+                bar.dirty = true;
+            }
+            self.redraw_all();
+        }
         for i in 0..self.bars.len() {
             let maximized = self.niri.maximized_on(self.bars[i].output_name.as_deref());
             if self.bars[i].autohide.set_maximized(maximized, now) {
@@ -788,7 +809,7 @@ impl Panel {
             bar.layer.commit();
             bar.view.open = None;
             bar.dirty = true;
-            bar.autohide.set_held(false, Instant::now());
+            bar.autohide.set_held(self.niri.overview, Instant::now());
             self.draw(i);
             self.schedule_hide();
         }
@@ -907,6 +928,11 @@ impl Panel {
                     log::error!("can't change dark mode: {err:#}");
                 }
             }
+            Action::SetNightLight(on) => {
+                if let Err(err) = config::set_night_light(on) {
+                    log::error!("can't change night light: {err:#}");
+                }
+            }
             Action::OpenSettings => {
                 self.close_menu();
                 match apps::load_all().remove(SETTINGS_APP) {
@@ -914,6 +940,8 @@ impl Panel {
                     _ => log::error!("{SETTINGS_APP} isn't installed"),
                 }
             }
+            // The bar's menus have no such list.
+            Action::Choose(_) => {}
             Action::Close => self.close_menu(),
         }
     }

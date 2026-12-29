@@ -107,11 +107,7 @@ fn layout(
     mut size_of: impl FnMut(&Piece) -> porcelain_ui::canvas::Size,
 ) -> Vec<Placed> {
     // The design's own colors: the bar and the dock still have some of their own.
-    let palette = if appearance.dark_mode {
-        &token::DARK
-    } else {
-        &token::LIGHT
-    };
+    let palette = &token::Palette::of(appearance.dark_mode, appearance.accent);
     let solid = appearance.reduce_transparency;
     let p = |v: f64| px(v, scale);
     let (width, height) = size(content, scale);

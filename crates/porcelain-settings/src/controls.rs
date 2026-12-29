@@ -1,6 +1,7 @@
 //! What the sliders, switches and times of the pages are set to, and what that means in the
 //! settings file.
 
+use porcelain_kit::porcelain_theme::{Accent, swatch};
 use porcelain_ui::config::{RightClick, Settings, TimeOfDay};
 
 use crate::pages::{POINTER, REPEAT_SPEED, REPEAT_WAIT, STRENGTH, scroll_slider, scroll_value};
@@ -21,8 +22,70 @@ pub struct Pointer {
     pub ignore_while_typing: bool,
 }
 
+/// The colors that are offered for the accent. The first is Porcelain's own.
+pub fn swatches() -> [(&'static str, Accent); 6] {
+    [
+        ("Porcelain", swatch::PORCELAIN),
+        ("Rose", swatch::ROSE),
+        ("Amber", swatch::AMBER),
+        ("Sage", swatch::SAGE),
+        ("Violet", swatch::VIOLET),
+        ("Graphite", swatch::GRAPHITE),
+    ]
+    .map(|(name, color)| {
+        let byte = |v: f32| (v * 255.).round() as u8;
+        let (r, g, b) = (byte(color.r), byte(color.g), byte(color.b));
+        (name, Accent { r, g, b })
+    })
+}
+
+/// A color as it's mixed: the hue from 0 to 1, like the others.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Mix {
+    pub hue: f32,
+    pub saturation: f32,
+    pub brightness: f32,
+}
+
+impl Mix {
+    pub fn of(color: Accent) -> Self {
+        let [r, g, b] = [color.r, color.g, color.b].map(f32::from);
+        let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+        let range = most - least;
+        let sixth = if range == 0. {
+            0.
+        } else if most == r {
+            ((g - b) / range).rem_euclid(6.)
+        } else if most == g {
+            (b - r) / range + 2.
+        } else {
+            (r - g) / range + 4.
+        };
+        Self {
+            hue: sixth / 6.,
+            saturation: if most == 0. { 0. } else { range / most },
+            brightness: most / 255.,
+        }
+    }
+
+    pub fn color(self) -> Accent {
+        let part = |n: f32| {
+            let k = (n + self.hue * 6.).rem_euclid(6.);
+            let down = self.saturation * k.min(4. - k).clamp(0., 1.);
+            (self.brightness * (1. - down) * 255.).round() as u8
+        };
+        Accent {
+            r: part(5.),
+            g: part(3.),
+            b: part(1.),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Controls {
+    /// `None` is Porcelain's own.
+    pub accent: Option<Accent>,
     pub mouse: Pointer,
     pub touchpad: Pointer,
     pub repeat_wait: f32,
@@ -46,6 +109,7 @@ impl Controls {
         let keyboard = &settings.input.keyboard;
         let night = &settings.night_light;
         Self {
+            accent: settings.appearance.accent,
             mouse: Pointer {
                 speed: POINTER.slider(mouse.speed),
                 scroll_speed: scroll_slider(mouse.scroll_speed),
@@ -81,6 +145,12 @@ impl Controls {
                 *to = value;
             }
         }
+        put(
+            &self.accent,
+            &before.accent,
+            &mut settings.appearance.accent,
+            self.accent,
+        );
         let input = &mut settings.input;
         let (now, was, to) = (&self.mouse, &before.mouse, &mut input.mouse);
         put(
@@ -189,6 +259,25 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_color_can_be_mixed() {
+        let odd = [
+            "#000000", "#FFFFFF", "#808080", "#FF0000", "#00FF7F", "#12AB9F", "#FE01FD",
+        ];
+        let odd = odd.map(|text| Accent::parse(text).unwrap());
+        for color in odd.into_iter().chain(swatches().map(|(_, color)| color)) {
+            assert_eq!(Mix::of(color).color(), color, "{color}");
+        }
+        assert_eq!(swatches()[0].1.to_string(), "#30525F");
+        // Both ends of the line are red.
+        let red = |hue| Mix {
+            hue,
+            saturation: 1.,
+            brightness: 1.,
+        };
+        assert_eq!(red(0.).color(), red(1.).color());
+    }
 
     /// What changes in the settings when one control does.
     fn changed(edit: impl FnOnce(&mut Controls)) -> Settings {

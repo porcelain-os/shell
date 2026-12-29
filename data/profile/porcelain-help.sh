@@ -2,9 +2,8 @@
 if [ -n "${BASH_VERSION-}" ] && [ "${-#*i}" != "$-" ]; then
     help() {
         if [ $# = 0 ]; then
-            # Ours last: bash's list is longer than the window, and what comes first scrolls away.
-            builtin help && echo
-            /usr/libexec/porcelain-commands help
+            /usr/libexec/porcelain-commands help --list "${COLUMNS:-80}" \
+                "$(builtin help)" "$(builtin help -s '*')" "$(enable -n)" || builtin help
         else
             /usr/libexec/porcelain-commands help "$@" || builtin help "$@"
         fi

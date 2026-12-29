@@ -10,22 +10,25 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use porcelain_files_helper::{self as helper, Control, Refusal, State as Sudo, Trouble};
+use porcelain_files_helper::{self as helper, Refusal, State as Sudo, Trouble};
+use porcelain_kit::porcelain_theme::Accent;
 use porcelain_settings::displays::{self, Output};
 use porcelain_settings::layouts::{self, Choice};
 use porcelain_settings::status::{self, Status};
 use porcelain_ui::apps::{self, App, Picture};
-use porcelain_ui::config::{self, Layout, Settings, SwitchShortcut, TimeOfDay};
+use porcelain_ui::config::{self, Control, Layout, Settings, SwitchShortcut, TimeOfDay};
 use porcelain_ui::theme::token::settings as token;
+use porcelain_ui::{about, niri, update as updates};
 use rustix::event::{PollFd, PollFlags, poll};
 use slint::{ComponentHandle, Model as _, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 
-use crate::controls::{Controls, Pointer};
+use crate::controls::{Controls, Mix, Pointer, swatches};
 use crate::credits;
 use crate::hints;
-use crate::pages::{self, Times};
+use crate::pages::{self, Page, Times};
 use crate::pictures::{self, Pictures};
 use crate::screens::{self, Screen};
+use crate::storage::{self, Folder};
 use crate::wallpaper;
 
 /// What Slint makes of ui/settings.slint.
@@ -54,7 +57,11 @@ struct State {
     more: Vec<String>,
     /// What the computer can do; `None` without the daemon.
     status: Option<Status>,
-    pages: Vec<(&'static str, &'static str)>,
+    pages: Vec<Page>,
+    /// What the control center has.
+    controls_shown: Option<Vec<Control>>,
+    /// The folders of the Storage page.
+    folders: Vec<Folder>,
     /// Whether the person may allow the sudo mode of Files, and whether it is allowed.
     may_sudo: bool,
     sudo: bool,
@@ -80,6 +87,7 @@ struct State {
     language_rows: Rc<VecModel<ui::SortItem>>,
     screen_rows: Rc<VecModel<ui::Screen>>,
     dock_rows: Rc<VecModel<ui::SortItem>>,
+    control_rows: Rc<VecModel<ui::SortItem>>,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -115,6 +123,8 @@ pub fn run() -> anyhow::Result<()> {
         more: Vec::new(),
         status: status::load(),
         pages: Vec::new(),
+        controls_shown: None,
+        folders: Vec::new(),
         may_sudo: helper::may_offer(),
         sudo: false,
         controls: None,
@@ -131,10 +141,17 @@ pub fn run() -> anyhow::Result<()> {
         language_rows: Rc::default(),
         screen_rows: Rc::default(),
         dock_rows: Rc::default(),
+        control_rows: Rc::default(),
     }));
     let page = window.global::<ui::Settings>();
     page.set_screens(state.borrow().screen_rows.clone().into());
     page.set_dock(state.borrow().dock_rows.clone().into());
+    page.set_controls(state.borrow().control_rows.clone().into());
+    let colors = swatches().map(|(name, color)| ui::Swatch {
+        name: name.into(),
+        value: porcelain_kit::color(color.color()),
+    });
+    page.set_swatches(list(colors));
     page.set_languages(state.borrow().language_rows.clone().into());
     page.set_most_languages(config::MAX_LAYOUTS as i32);
     window.set_pages(state.borrow().page_rows.clone().into());
@@ -144,6 +161,7 @@ pub fn run() -> anyhow::Result<()> {
     connect_languages(&window, &state);
     connect_sudo(&window, &state);
     connect_wallpaper(&window, &state);
+    connect_system(&window, &state);
     show(&window, &state);
 
     // Keeps the file's list of displays complete, for whoever edits it by hand.
@@ -252,6 +270,28 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
             settings.dock.pinned.push(id.clone());
         }
     });
+    on!(on_move_control, |settings, state, from, to| {
+        let mut controls = state.controls.clone();
+        let (from, to) = (from as usize, to as usize);
+        if from < controls.len() && to < controls.len() {
+            let control = controls.remove(from);
+            controls.insert(to, control);
+            settings.control_center.items = keys(&controls);
+        }
+    });
+    on!(on_remove_control, |settings, state, index| {
+        let mut controls = state.controls.clone();
+        if (index as usize) < controls.len() {
+            controls.remove(index as usize);
+            settings.control_center.items = keys(&controls);
+        }
+    });
+    on!(on_add_control, |settings, state, index| {
+        if let Some(control) = without(&state.controls).get(index as usize) {
+            let controls = state.controls.iter().chain([control]);
+            settings.control_center.items = controls.map(|c| c.key().to_owned()).collect();
+        }
+    });
 
     on!(on_set_screen_off, |settings, state, battery, index| {
         let [screen, _] = &state.power[usize::from(!battery)];
@@ -301,10 +341,38 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
         if window.get_open() == "About" {
             read_about(&window);
         }
+        if window.get_open() == "Storage" {
+            read_storage(&window, &shared);
+        }
+        if window.get_open() == "Update" {
+            show_update(&window);
+        }
         if window.get_open() == "Files" {
             ask_helper(&window, &shared, false, helper::state);
         }
     });
+}
+
+fn keys(controls: &[Control]) -> Vec<String> {
+    controls.iter().map(|c| c.key().to_owned()).collect()
+}
+
+/// The controls that aren't among these.
+fn without(controls: &[Control]) -> Vec<Control> {
+    let all = Control::ALL.into_iter().map(|(control, _)| control);
+    all.filter(|control| !controls.contains(control)).collect()
+}
+
+/// What people see of a control: its icon and name.
+fn control(control: Control) -> (&'static str, &'static str) {
+    match control {
+        Control::Network => ("wifi", "Wi-Fi"),
+        Control::DarkMode => ("moon", "Dark mode"),
+        Control::NightLight => ("sunset", "Night light"),
+        Control::Brightness => ("sun", "Brightness"),
+        Control::Volume => ("volume-2", "Volume"),
+        Control::Battery => ("battery", "Battery"),
+    }
 }
 
 /// The times of a computer on battery, or on the charger.
@@ -337,6 +405,44 @@ fn connect_controls(window: &ui::SettingsWindow, state: &Shared) {
     };
     page.on_changed(save_in(MOVING, false));
     page.on_typed(save_in(TYPING, true));
+    let weak = window.as_weak();
+    page.on_set_tint_code(move |code| {
+        let code = code.trim().trim_start_matches('#');
+        let color = Accent::parse(&format!("#{code}"));
+        if let (Some(color), Some(window)) = (color, weak.upgrade()) {
+            let page = window.global::<ui::Settings>();
+            page.set_tint(tint(page.get_tint(), color, true));
+            page.invoke_typed();
+        }
+        color.is_some()
+    });
+}
+
+/// The accent as the page shows it. An own color stays an own one, also where it looks like one of
+/// the others, and a grey keeps the hue it was mixed from.
+fn tint(before: ui::Tint, color: Accent, own: bool) -> ui::Tint {
+    let swatches = swatches();
+    let same = swatches.iter().position(|(_, swatch)| *swatch == color);
+    let swatch = same.filter(|_| !own).unwrap_or(swatches.len()) as i32;
+    if mix(&before).color() == color {
+        return ui::Tint { swatch, ..before };
+    }
+    let mix = Mix::of(color);
+    let grey = mix.saturation == 0.;
+    ui::Tint {
+        swatch,
+        hue: if grey { before.hue } else { mix.hue },
+        saturation: mix.saturation,
+        brightness: mix.brightness,
+    }
+}
+
+fn mix(tint: &ui::Tint) -> Mix {
+    Mix {
+        hue: tint.hue,
+        saturation: tint.saturation,
+        brightness: tint.brightness,
+    }
 }
 
 /// Writes what was changed in the window since it last showed the file.
@@ -361,7 +467,13 @@ fn read_controls(window: &ui::SettingsWindow) -> Controls {
     let time = |hours: i32, minutes: i32| TimeOfDay::new(hours as u16, minutes as u16);
     let night = page.get_night();
     let repeat = page.get_repeat();
+    let tint = page.get_tint();
+    let accent = match swatches().get(tint.swatch as usize) {
+        Some((_, color)) => *color,
+        None => mix(&tint).color(),
+    };
     Controls {
+        accent: Some(accent).filter(|_| tint.swatch != 0),
         mouse: pointer(page.get_mouse()),
         touchpad: pointer(page.get_touchpad()),
         repeat_wait: repeat.wait,
@@ -384,6 +496,14 @@ fn show_controls(window: &ui::SettingsWindow, controls: &Controls) {
         right_click: p.two_fingers.into(),
         ignore_while_typing: p.ignore_while_typing,
     };
+    let (before, porcelain) = (page.get_tint(), swatches()[0].1);
+    let own = before.swatch as usize == swatches().len()
+        && controls
+            .accent
+            .is_some_and(|accent| accent == mix(&before).color());
+    let accent = controls.accent.unwrap_or(porcelain);
+    page.set_tint(tint(before, accent, own));
+    page.set_tint_code(accent.to_string().into());
     page.set_mouse(pointer(&controls.mouse));
     page.set_touchpad(pointer(&controls.touchpad));
     page.set_repeat(ui::Repeat {
@@ -419,6 +539,7 @@ fn connect_languages(window: &ui::SettingsWindow, state: &Shared) {
 
 /// What the pages showed when something was clicked, so an index means what was seen.
 struct Shown {
+    controls: Vec<Control>,
     screens: Vec<Screen>,
     dock: Vec<(usize, String)>,
     more: Vec<String>,
@@ -430,6 +551,7 @@ struct Shown {
 impl State {
     fn shown(&self) -> Shown {
         Shown {
+            controls: self.controls_shown.clone().unwrap_or_default(),
             screens: self.screens.clone().unwrap_or_default(),
             dock: self.dock.clone().unwrap_or_default(),
             more: self.more.clone(),
@@ -592,10 +714,10 @@ fn show(window: &ui::SettingsWindow, state: &Shared) {
 
 fn show_settings(window: &ui::SettingsWindow, state: &mut State) {
     let appearance = state.settings.appearance;
-    let theme = window.global::<ui::Theme>();
-    theme.set_reduce_motion(appearance.reduce_motion);
-    theme.set_dark(appearance.dark_mode);
-    theme.set_solid(appearance.reduce_transparency);
+    {
+        use ui::{Colors, Shades, Theme};
+        porcelain_kit::dress!(window, appearance);
+    }
 
     let page = window.global::<ui::Settings>();
     let own = &state.settings.wallpaper;
@@ -658,6 +780,19 @@ fn show_settings(window: &ui::SettingsWindow, state: &mut State) {
         page.set_more_apps(words(&more));
         state.dock = Some(dock);
         state.more = more;
+    }
+
+    let controls = state.settings.control_center.controls();
+    if state.controls_shown.as_ref() != Some(&controls) {
+        let rows = controls.iter().map(|&c| ui::SortItem {
+            icon: control(c).0.into(),
+            text: control(c).1.into(),
+            ..Default::default()
+        });
+        update(&state.control_rows, rows.collect());
+        let more = without(&controls).into_iter().map(|c| control(c).1.into());
+        page.set_more_controls(list(more));
+        state.controls_shown = Some(controls);
     }
 
     // What was just changed in the window is newer than the file.
@@ -749,22 +884,25 @@ fn show_pages(window: &ui::SettingsWindow, state: &Shared) {
         if state.pages == new {
             return;
         }
-        let rows = new.iter().map(|(icon, name)| ui::Choice {
-            icon: (*icon).into(),
-            text: (*name).into(),
+        let rows = new.iter().map(|page| ui::Choice {
+            icon: page.icon.into(),
+            text: page.name.into(),
+            heading: page.is_heading(),
+            unfinished: page.unfinished,
             ..Default::default()
         });
         update(&state.page_rows, rows.collect());
         (std::mem::replace(&mut state.pages, new.clone()), new)
     };
     let at = window.get_page() as usize;
-    let Some((_, open)) = old.get(at) else { return };
-    match new.iter().position(|(_, name)| name == open) {
+    let Some(open) = old.get(at) else { return };
+    let place = |page: &Page| new.iter().position(|new| new.name == page.name);
+    match place(open) {
         Some(at) => window.set_page(at as i32),
         None => {
-            let before = old[..at].iter().rev();
-            let mut left = before.filter_map(|(_, o)| new.iter().position(|(_, name)| name == o));
-            window.invoke_leave(left.next().unwrap_or(0) as i32);
+            let before = old[..at].iter().rev().filter(|page| !page.is_heading());
+            let mut left = before.filter_map(place);
+            window.invoke_leave(left.next().unwrap_or(1) as i32);
         }
     }
 }
@@ -847,6 +985,186 @@ fn read_about(window: &ui::SettingsWindow) {
     }
 }
 
+/// Storage and Update.
+fn connect_system(window: &ui::SettingsWindow, state: &Shared) {
+    let page = window.global::<ui::Settings>();
+    let files = |args: &[&str]| {
+        let command = std::iter::once("porcelain-files").chain(args.iter().copied());
+        niri::spawn_command(command.map(str::to_owned).collect());
+    };
+    let shared = state.clone();
+    page.on_open_folder(move |index| {
+        if let Some(folder) = shared.borrow().folders.get(index as usize) {
+            files(&[&folder.path.to_string_lossy()]);
+        }
+    });
+    page.on_open_disks(move || files(&["--disks"]));
+
+    let weak = window.as_weak();
+    page.on_update(move || {
+        let Some(window) = weak.upgrade() else { return };
+        let page = window.global::<ui::Settings>();
+        page.set_updating(ui::Updating::Works);
+        page.set_update_title("Looking for updates".into());
+        page.set_update_under(SharedString::new());
+        page.set_update_problem(SharedString::new());
+        let weak = weak.clone();
+        // Comes back when the service is done; its file says how far it is until then.
+        let spawned = thread::Builder::new().name("update".into()).spawn(move || {
+            let started = system("start", updates::SERVICE);
+            let _ = in_window(&weak, move |window| {
+                show_update(&window);
+                let page = window.global::<ui::Settings>();
+                let failed = matches!(updates::load(), Some(updates::State::Failed { .. }));
+                if let Err(err) = started
+                    && !failed
+                {
+                    log::warn!("can't look for updates: {err:#}");
+                    page.set_updating(ui::Updating::Rests);
+                    page.set_update_problem("The update didn't start".into());
+                }
+            });
+        });
+        if let Err(err) = spawned {
+            log::warn!("can't look for updates: {err}");
+        }
+    });
+    page.on_restart(|| {
+        let restarted = std::process::Command::new("systemctl")
+            .arg("reboot")
+            .spawn();
+        if let Err(err) = restarted {
+            log::error!("can't restart: {err}");
+        }
+    });
+}
+
+fn system(verb: &str, unit: &str) -> anyhow::Result<()> {
+    let out = std::process::Command::new("systemctl")
+        .args(["--no-ask-password", verb, unit])
+        .output()
+        .context("can't run systemctl")?;
+    anyhow::ensure!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(())
+}
+
+/// What the update service wrote down, or that there is nothing going on.
+fn show_update(window: &ui::SettingsWindow) {
+    use ui::Updating;
+    use updates::State;
+    let page = window.global::<ui::Settings>();
+    page.set_updates_held(Path::new(updates::HELD).exists());
+    let (mut problem, mut under, mut share) = (String::new(), String::new(), 0.);
+    let (updating, title) = match updates::load() {
+        _ if updates::is_ready() => (Updating::Ready, "An update is ready".to_owned()),
+        Some(State::Looking) => (Updating::Works, "Looking for updates".to_owned()),
+        Some(State::Downloading { bytes, total }) if total > 0 => {
+            under = format!("{} of {}", about::size(bytes), about::size(total));
+            share = bytes as f32 / total as f32;
+            (Updating::Downloads, "Downloading".to_owned())
+        }
+        Some(State::Downloading { .. }) => (Updating::Works, "Downloading".to_owned()),
+        Some(State::Installing) => (Updating::Works, "Installing".to_owned()),
+        Some(State::Ready { name }) => {
+            under = name;
+            (Updating::Ready, "An update is ready".to_owned())
+        }
+        Some(State::UpToDate { name }) => {
+            under = name;
+            (Updating::Rests, "Porcelain is up to date".to_owned())
+        }
+        Some(State::Failed { problem: said }) => {
+            problem = said;
+            (Updating::Rests, about::now())
+        }
+        None => (Updating::Rests, about::now()),
+    };
+    page.set_updating(updating);
+    page.set_update_title(title.into());
+    page.set_update_under(under.into());
+    page.set_update_problem(problem.into());
+    page.set_update_share(share);
+}
+
+/// Counts what is on the disk. A big folder takes a while, so each number comes when it's there.
+fn read_storage(window: &ui::SettingsWindow, state: &Shared) {
+    let page = window.global::<ui::Settings>();
+    let folders = storage::folders();
+    let row = |folder: &Folder| ui::Choice {
+        icon: folder.icon.into(),
+        text: folder.name.into(),
+        waits: true,
+        ..Default::default()
+    };
+    page.set_folders(list(folders.iter().map(row)));
+    state.borrow_mut().folders.clone_from(&folders);
+    let disk = storage::disk();
+    page.set_disk_name(format!("Porcelain, {}", about::size(disk.total)).into());
+    page.set_disk_free(disk.free as f32 / disk.total.max(1) as f32);
+    page.set_disk_free_text(about::size(disk.free).into());
+
+    let weak = window.as_weak();
+    let spawned = thread::Builder::new()
+        .name("storage".into())
+        .spawn(move || {
+            let used = disk.total.saturating_sub(disk.free);
+            let show = move |files: u64, trash: u64, apps: Option<u64>| {
+                let rest = used.saturating_sub(files + trash + apps.unwrap_or(0));
+                let mut parts = vec![("Files", files), ("Trash", trash)];
+                // What isn't counted yet would look like a part of the system.
+                if let Some(apps) = apps {
+                    parts.insert(0, ("Apps", apps));
+                    parts.push(("System", rest));
+                }
+                parts.retain(|(_, size)| *size > 0);
+                move |window: ui::SettingsWindow| {
+                    let bars = parts.into_iter().map(|(name, size)| ui::Bar {
+                        name: name.into(),
+                        value: size as f32 / disk.total.max(1) as f32,
+                        text: about::size(size).into(),
+                    });
+                    let page = window.global::<ui::Settings>();
+                    page.set_disk_parts(list(bars));
+                }
+            };
+            let (mut files, mut trash) = (0, 0);
+            for (i, folder) in folders.iter().enumerate() {
+                let size = storage::taken(std::slice::from_ref(&folder.path));
+                match folder.name {
+                    "Trash" => trash = size,
+                    _ => files += size,
+                }
+                let row = ui::Choice {
+                    icon: folder.icon.into(),
+                    text: folder.name.into(),
+                    note: about::size(size).into(),
+                    ..Default::default()
+                };
+                let show = show(files, trash, None);
+                let told = in_window(&weak, move |window| {
+                    let rows = window.global::<ui::Settings>().get_folders();
+                    // Another reading may have begun since.
+                    if rows.row_data(i).is_some_and(|old| old.text == row.text) {
+                        rows.set_row_data(i, row);
+                    }
+                    show(window);
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+            let apps = storage::taken(&storage::apps());
+            let _ = in_window(&weak, show(files, trash, Some(apps)));
+        });
+    if let Err(err) = spawned {
+        log::warn!("can't count what is on the disk: {err}");
+    }
+}
+
 /// The sudo mode of Files. Whether it's allowed isn't in the settings: only the helper changes that,
 /// after the password.
 fn connect_sudo(window: &ui::SettingsWindow, state: &Shared) {
@@ -858,7 +1176,7 @@ fn connect_sudo(window: &ui::SettingsWindow, state: &Shared) {
         show(&window, &shared);
         ask_helper(&window, &shared, true, move || match on {
             // Closing this window takes the question back.
-            true => helper::allow(&Control::new()),
+            true => helper::allow(&helper::Control::new()),
             false => helper::take_back(),
         });
     });
@@ -988,10 +1306,13 @@ fn set_wallpaper(window: &ui::SettingsWindow, state: &Shared, to: Option<PathBuf
 /// Follows the settings file, and what the computer can do. The thread sleeps on inotify;
 /// nothing polls.
 fn watch(window: &ui::SettingsWindow, state: &Shared) -> anyhow::Result<()> {
-    let files = [
+    let mut files = vec![
         config::Watcher::new().context("can't watch the settings folder")?,
         status::watcher().context("can't watch the daemon's status")?,
     ];
+    // Where the update service writes. Only an installed system has that.
+    let updates = Path::new(updates::STATE).parent().context("a folder")?;
+    files.extend(config::Watcher::of(updates).ok());
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_file_changed(move || {
         let Some(window) = weak.upgrade() else { return };
@@ -1003,15 +1324,17 @@ fn watch(window: &ui::SettingsWindow, state: &Shared) -> anyhow::Result<()> {
             shared.borrow_mut().status = Some(status);
         }
         show(&window, &shared);
+        if window.get_open() == "Update" {
+            show_update(&window);
+        }
     });
     let weak = window.as_weak();
     thread::Builder::new()
         .name("settings-file".into())
         .spawn(move || {
             loop {
-                let mut changed = files
-                    .each_ref()
-                    .map(|file| PollFd::new(file, PollFlags::IN));
+                let polled = files.iter().map(|file| PollFd::new(file, PollFlags::IN));
+                let mut changed: Vec<_> = polled.collect();
                 match poll(&mut changed, None) {
                     Ok(_) => {}
                     Err(rustix::io::Errno::INTR) => continue,
