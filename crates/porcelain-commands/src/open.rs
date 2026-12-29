@@ -282,6 +282,7 @@ fn default_for(kind: &str) -> anyhow::Result<Option<App>> {
         icon: None,
         wm_class: None,
         keywords: Vec::new(),
+        installed: None,
     });
     Ok(Some(app))
 }

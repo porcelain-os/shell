@@ -28,10 +28,11 @@ jobs:
     container:
       image: quay.io/fedora/fedora:45
       # The memory is the other disk in the tests of Files. Without this it has 64 MB.
-      # The rest is for bubblewrap, which makes the rooms that the Viewer reads files in.
+      # The rest is for bubblewrap, which makes the rooms that the Viewer reads files in, and the
+      # small systems of installed apps with a /proc of their own.
       options: >-
         --shm-size=1g --cap-add SYS_ADMIN --security-opt seccomp=unconfined
-        --security-opt apparmor=unconfined
+        --security-opt apparmor=unconfined --security-opt systempaths=unconfined
     steps:
       - name: Install tools
         run: dnf5 -y install --setopt=install_weak_deps=False $BOOTSTRAP_DEPS rustfmt
