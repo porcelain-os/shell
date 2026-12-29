@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use chrono::{Local, Timelike as _};
-use porcelain_kit::glass::{self, Over};
+use porcelain_kit::glass::Soft;
 use porcelain_settings::apply;
 use porcelain_theme::login as tokens;
 use porcelain_ui::config::{DARK_WALLPAPER, LIGHT_WALLPAPER, Settings};
@@ -40,8 +40,9 @@ type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 struct State {
     people: Vec<Person>,
     settings: Settings,
-    /// The wallpaper, no larger than the glass needs it, and its real size.
-    small: Option<(Pixels, (f32, f32))>,
+    wallpaper: Option<Pixels>,
+    /// What the soft wallpaper was last worked out for: the screen's size and scale.
+    drawn: Option<(u32, u32, f32)>,
     /// Goes to the conversation with greetd: an answer to what it asked.
     answers: Option<Sender<Option<String>>>,
     done: PathBuf,
@@ -162,19 +163,12 @@ impl Login {
             log::warn!("can't set the keyboard and the mouse: {err:#}");
         }
         apply::displays(&settings);
-        let small = match picture(person.as_ref(), &settings) {
+        let wallpaper = match picture(person.as_ref(), &settings) {
             Ok(picture) => {
+                let picture = pixels(&picture);
                 self.window
-                    .set_wallpaper(Image::from_rgba8(pixels(&picture)));
-                let size = (picture.width() as f32, picture.height() as f32);
-                // Enough for any screen: the glass blurs much more than this.
-                let by = (picture.width() / 480).max(1); // not a design value
-                let small = image::imageops::thumbnail(
-                    &picture,
-                    (picture.width() / by).max(1),
-                    (picture.height() / by).max(1),
-                );
-                Some((pixels(&small), size))
+                    .set_wallpaper(Image::from_rgba8(picture.clone()));
+                Some(picture)
             }
             Err(err) => {
                 log::error!("{err:#}");
@@ -183,38 +177,36 @@ impl Login {
         };
         let mut state = self.state.borrow_mut();
         state.settings = settings;
-        state.small = small;
+        state.wallpaper = wallpaper;
+        state.drawn = None;
         drop(state);
-        self.glass();
+        self.soften();
     }
 
-    /// Works out what the glass in the corner shows.
-    fn glass(&self) {
-        let state = self.state.borrow();
-        let Some((small, (wide, high))) = &state.small else {
-            return;
-        };
+    /// Works out the soft wallpaper and the card's glass, if anything about them changed.
+    fn soften(&self) {
+        let mut state = self.state.borrow_mut();
         let window = &self.window;
         let scale = window.window().scale_factor();
-        let screen = window.window().size();
-        let (width, height) = (screen.width as f32, screen.height as f32);
-        let place = glass::fills((*wide, *high), (width, height));
-        let glass = [
-            window.get_corner_x(),
-            window.get_corner_y(),
-            window.get_corner_width(),
-            window.get_corner_height(),
+        let size = window.window().size();
+        let now = (size.width, size.height, scale);
+        if size.width == 0 || size.height == 0 || state.drawn == Some(now) {
+            return;
+        }
+        let Some(wallpaper) = &state.wallpaper else {
+            return;
+        };
+        let dark = state.settings.appearance.dark_mode;
+        let soft = Soft::new(wallpaper, (size.width, size.height), dark, scale);
+        let card = [
+            window.get_card_x(),
+            window.get_card_y(),
+            window.get_card_width(),
+            window.get_card_height(),
         ];
-        window.set_look(glass::over_picture(
-            small,
-            Over {
-                picture: place,
-                glass: glass.map(|v| v * scale),
-                around: window.global::<Theme>().get_solid_color(),
-                dark: state.settings.appearance.dark_mode,
-                scale,
-            },
-        ));
+        window.set_soft(soft.whole());
+        window.set_look(soft.glass(card.map(|v| v * scale)));
+        state.drawn = Some(now);
     }
 
     /// Shows the time, and waits for the next minute.
@@ -237,6 +229,13 @@ impl Login {
         );
     }
 
+    /// Nothing is wrong any more, and nothing is said.
+    fn forget(&self) {
+        self.window.set_wrong(false);
+        self.window.set_trouble("".into());
+        self.window.set_say("".into());
+    }
+
     fn accepted(&self) {
         let typed = String::from(self.window.get_typed());
         if self.window.get_checking() || typed.is_empty() {
@@ -246,8 +245,7 @@ impl Login {
             return;
         };
         self.window.set_checking(true);
-        self.window.set_wrong(false);
-        self.window.set_say("".into());
+        self.forget();
         // greetd waits for an answer already.
         if let Some(answers) = &self.state.borrow().answers
             && self.window.get_hint() != "Password"
@@ -293,10 +291,7 @@ impl Login {
             self.window.set_wrong(true);
             self.window.set_hint("Password".into());
             self.window.set_secret(true);
-            // What the system said is more exact.
-            if self.window.get_say().is_empty() {
-                self.window.set_say(trouble.into());
-            }
+            self.window.set_trouble(trouble.into());
             self.window.set_typed("".into());
             self.window.invoke_type();
             return;
@@ -321,6 +316,9 @@ pub fn run(done: &Path) -> anyhow::Result<()> {
     let window = LoginWindow::new()?;
     slint::set_xdg_app_id("porcelain-login")?;
     porcelain_kit::connect!(&window);
+    // The number that stands in the file of the font's Medium. Slint goes by that one, not by the
+    // system's correction of it, and would draw the name in Regular.
+    window.global::<Theme>().set_medium(596); // not a design value
     let people = people::all();
     let last = fs::read_to_string(LAST).unwrap_or_default();
     let at = people.iter().position(|p| p.login == last.trim());
@@ -332,7 +330,8 @@ pub fn run(done: &Path) -> anyhow::Result<()> {
         state: RefCell::new(State {
             people,
             settings: Settings::default(),
-            small: None,
+            wallpaper: None,
+            drawn: None,
             answers: None,
             done: done.to_owned(),
         }),
@@ -348,19 +347,17 @@ pub fn run(done: &Path) -> anyhow::Result<()> {
             }
         }
     };
-    window.on_moved(with(|login| login.glass()));
+    window.on_moved(with(|login| login.soften()));
     window.on_accepted(with(|login| login.accepted()));
     window.on_person_picked(with(|login| {
         login.window.set_typed("".into());
-        login.window.set_wrong(false);
-        login.window.set_say("".into());
+        login.forget();
         login.dress();
         login.window.invoke_type();
     }));
     window.on_key(with(|login| {
         login.window.set_caps(capslock());
-        login.window.set_wrong(false);
-        login.window.set_say("".into());
+        login.forget();
         let login = Rc::downgrade(login);
         // The light follows the key. The time is not a design value.
         Timer::single_shot(Duration::from_millis(50), move || {
@@ -412,7 +409,7 @@ pub fn run(done: &Path) -> anyhow::Result<()> {
                     };
                     login.window.set_there(true);
                     login.window.invoke_type();
-                    login.glass();
+                    login.soften();
                     if let Err(err) = fs::write(SHOWN, "") {
                         log::warn!("can't say that the login screen is there: {err}");
                     }

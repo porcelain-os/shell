@@ -10,19 +10,21 @@ import { Button, Joined } from "buttons.slint";
 component Pane inherits Rectangle {
     in property <bool> typing;
     in property <bool> wrong;
+    // No ring: only a thin red line where something is wrong.
+    in property <bool> calm;
     in property <length> radius: Tokens.radius-control;
     Ring {
         width: 100%;
         height: 100%;
         radius: root.radius;
-        shown: root.typing || root.wrong;
+        shown: !root.calm && (root.typing || root.wrong);
         ink: root.wrong ? Colors.status-red.with-alpha(0.45) : Colors.ring;
     }
     Rectangle {
         border-radius: min(root.radius, self.height / 2);
         background: Colors.field;
         border-width: 1px;
-        border-color: Colors.field-edge;
+        border-color: root.calm && root.wrong ? Colors.status-red : Colors.field-edge;
     }
 }
 
@@ -48,6 +50,7 @@ component FieldButton inherits Press {
 // The round button at the end of a field.
 component Go inherits Press {
     in property <bool> working;
+    in property <length> arrow;
     takes-focus: false;
     accessible-role: AccessibleRole.button;
     accessible-label: "Continue";
@@ -70,7 +73,7 @@ component Go inherits Press {
         width: 100%;
         height: 100%;
         name: "arrow-right";
-        size: Tokens.button-icon;
+        size: root.arrow;
         ink: Colors.main-text;
     }
     if root.working: Dots {
@@ -94,7 +97,13 @@ export component Field inherits Rectangle {
     // A round button of this size at the end that does what Enter does, instead of the eye of a
     // secret. For a field that stands alone.
     in property <length> go;
+    in property <length> go-icon: Tokens.button-icon;
     in property <length> tall: Tokens.menu-field-height;
+    in property <length> inset: root.go > 0px ? Tokens.space-roomy : Tokens.field-padding;
+    in property <length> text-size: Tokens.font-interface;
+    // The only thing on the screen to type in: it needs no ring. What is wrong stands in it, as the
+    // hint, in red.
+    in property <bool> calm;
     // What was typed is being looked at.
     in property <bool> working;
     out property <bool> typing: input.has-focus;
@@ -125,6 +134,7 @@ export component Field inherits Rectangle {
         height: 100%;
         typing: input.has-focus;
         wrong: root.wrong;
+        calm: root.calm;
         opacity: root.strength;
     }
     Touch {
@@ -135,7 +145,7 @@ export component Field inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: root.go > 0px ? Tokens.space-roomy : Tokens.field-padding;
+        padding-left: root.inset;
         padding-right: root.go > 0px ? (root.tall - root.go) / 2 : Tokens.field-padding;
         spacing: Tokens.dock-search-icon-gap;
         if root.icon != "": Icon {
@@ -154,7 +164,8 @@ export component Field inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 text: root.hint;
-                quiet: true;
+                color: root.calm && root.wrong ? Colors.red-words : Colors.secondary-text;
+                font-size: root.text-size;
                 opacity: root.strength;
             }
             input := TextInput {
@@ -165,7 +176,7 @@ export component Field inherits Rectangle {
                 read-only: root.working;
                 input-type: root.secret && !root.shows ? InputType.password : InputType.text;
                 color: Colors.text;
-                font-size: Tokens.font-interface;
+                font-size: root.text-size;
                 selection-background-color: Colors.selection;
                 selection-foreground-color: Colors.text;
                 text-cursor-width: 1px;
@@ -209,6 +220,7 @@ export component Field inherits Rectangle {
                 height: root.go;
                 enabled: root.enabled && !root.working;
                 working: root.working;
+                arrow: root.go-icon;
                 clicked => {
                     input.focus();
                     root.accepted(root.text);

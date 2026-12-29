@@ -1651,36 +1651,103 @@ pub mod switcher {
 }
 
 pub mod login {
-    //! The login screen: the wallpaper with its logo in full view, the time at the top, the name and the password field at the
-    //! bottom.
+    //! The login screen: the wallpaper turned into soft color, the time at the top, and a glass card in the middle with who
+    //! logs in and the password field.
 
-    /// The time: its size and weight, and the space above it. The day below it.
-    pub const CLOCK: f64 = 66.0;
-    /// The time: its size and weight, and the space above it. The day below it.
+    /// The time: its size and weight. The day below it, and the space between them. Both stand halfway between the top of the
+    /// screen and the card.
+    pub const CLOCK: f64 = 84.0;
+    /// The time: its size and weight. The day below it, and the space between them. Both stand halfway between the top of the
+    /// screen and the card.
     pub const CLOCK_WEIGHT: usize = 400;
-    /// The time: its size and weight, and the space above it. The day below it.
-    pub const CLOCK_TOP: f64 = 24.0;
-    /// The time: its size and weight, and the space above it. The day below it.
-    pub const DAY: f64 = 19.0;
-    /// The name, and the space between it and the password field. The words under the field ("Wrong password").
-    pub const NAME: f64 = 19.0;
-    /// The name, and the space between it and the password field. The words under the field ("Wrong password").
-    pub const GAP: f64 = 12.0;
-    /// The name, and the space between it and the password field. The words under the field ("Wrong password").
-    pub const SAY_HEIGHT: f64 = 18.0;
-    /// The password field.
-    pub const FIELD_WIDTH: f64 = 258.0;
-    /// The password field.
-    pub const FIELD_HEIGHT: f64 = 36.0;
-    /// The round button in it.
-    pub const GO: f64 = 28.0;
-    /// The pill in the bottom right corner (language, sleep, restart, turn off): its height, and its distance from the edges.
-    pub const CORNER_HEIGHT: f64 = 36.0;
-    /// The pill in the bottom right corner (language, sleep, restart, turn off): its height, and its distance from the edges.
-    pub const CORNER_INSET: f64 = 18.0;
-    /// It fades in over the start-up dots, and away over the desktop.
+    /// The time: its size and weight. The day below it, and the space between them. Both stand halfway between the top of the
+    /// screen and the card.
+    pub const CLOCK_GAP: f64 = 10.0;
+    /// The time: its size and weight. The day below it, and the space between them. Both stand halfway between the top of the
+    /// screen and the card.
+    pub const DAY: f64 = 22.0;
+    /// The card. It has the proportions of a bank card, 1.586 to 1.
+    pub const CARD_WIDTH: f64 = 476.0;
+    /// The card. It has the proportions of a bank card, 1.586 to 1.
+    pub const CARD_HEIGHT: f64 = 300.0;
+    /// The space between its edges and the password field.
+    pub const CARD_PADDING: f64 = 30.0;
+    /// The person: the round picture, the icon in it, their distance from the card's top left corner, the space to the name,
+    /// and the name.
+    pub const FACE: f64 = 75.0;
+    /// The person: the round picture, the icon in it, their distance from the card's top left corner, the space to the name,
+    /// and the name.
+    pub const FACE_ICON: f64 = 33.0;
+    /// The person: the round picture, the icon in it, their distance from the card's top left corner, the space to the name,
+    /// and the name.
+    pub const FACE_INSET: f64 = 33.0;
+    /// The person: the round picture, the icon in it, their distance from the card's top left corner, the space to the name,
+    /// and the name.
+    pub const FACE_GAP: f64 = 16.0;
+    /// The person: the round picture, the icon in it, their distance from the card's top left corner, the space to the name,
+    /// and the name.
+    pub const NAME: f64 = 32.0;
+    /// The password field: its height, the space before what is typed and its size, the round button and its arrow.
+    pub const FIELD_HEIGHT: f64 = 57.0;
+    /// The password field: its height, the space before what is typed and its size, the round button and its arrow.
+    pub const FIELD_INSET: f64 = 22.0;
+    /// The password field: its height, the space before what is typed and its size, the round button and its arrow.
+    pub const GO: f64 = 45.0;
+    /// The password field: its height, the space before what is typed and its size, the round button and its arrow.
+    pub const GO_ICON: f64 = 16.0;
+    /// The password field: its height, the space before what is typed and its size, the round button and its arrow.
+    pub const FIELD_TEXT: f64 = 18.0;
+    /// What the system has to say ("Caps Lock is on"), just above the field.
+    pub const SAY: f64 = 14.0;
+    /// What the system has to say ("Caps Lock is on"), just above the field.
+    pub const SAY_GAP: f64 = 9.0;
+    /// The large faint logo on the card: its size, how far it runs out at the right and at the top, and how strong it is.
+    pub const MARK: f64 = 400.0;
+    /// The large faint logo on the card: its size, how far it runs out at the right and at the top, and how strong it is.
+    pub const MARK_RIGHT: f64 = 86.0;
+    /// The large faint logo on the card: its size, how far it runs out at the right and at the top, and how strong it is.
+    pub const MARK_TOP: f64 = 50.0;
+    /// The large faint logo on the card: its size, how far it runs out at the right and at the top, and how strong it is.
+    pub const MARK_LIGHT_STRENGTH: f64 = 0.13;
+    /// The large faint logo on the card: its size, how far it runs out at the right and at the top, and how strong it is.
+    pub const MARK_DARK_STRENGTH: f64 = 0.1;
+    /// The other people, below the card: the space to the card, the round picture and its icon, the name.
+    pub const OTHERS_GAP: f64 = 24.0;
+    /// The other people, below the card: the space to the card, the round picture and its icon, the name.
+    pub const OTHERS_FACE: f64 = 42.0;
+    /// The other people, below the card: the space to the card, the round picture and its icon, the name.
+    pub const OTHERS_ICON: f64 = 20.0;
+    /// The other people, below the card: the space to the card, the round picture and its icon, the name.
+    pub const OTHERS_NAME: f64 = 18.0;
+    /// Language, sleep, restart and turn off, in the bottom right corner: their distance from the edges, the size of the words
+    /// and of the icons.
+    pub const CORNER_RIGHT: f64 = 36.0;
+    /// Language, sleep, restart and turn off, in the bottom right corner: their distance from the edges, the size of the words
+    /// and of the icons.
+    pub const CORNER_BOTTOM: f64 = 30.0;
+    /// Language, sleep, restart and turn off, in the bottom right corner: their distance from the edges, the size of the words
+    /// and of the icons.
+    pub const CORNER_TEXT: f64 = 16.0;
+    /// Language, sleep, restart and turn off, in the bottom right corner: their distance from the edges, the size of the words
+    /// and of the icons.
+    pub const CORNER_ICON: f64 = 20.0;
+    /// The soft wallpaper: how far it is blurred, its color, and in dark mode its brightness.
+    pub const WALLPAPER_BLUR: f64 = 72.0;
+    /// The soft wallpaper: how far it is blurred, its color, and in dark mode its brightness.
+    pub const WALLPAPER_LIGHT_SATURATION: f64 = 1.3;
+    /// The soft wallpaper: how far it is blurred, its color, and in dark mode its brightness.
+    pub const WALLPAPER_DARK_SATURATION: f64 = 1.4;
+    /// The soft wallpaper: how far it is blurred, its color, and in dark mode its brightness.
+    pub const WALLPAPER_DARK_BRIGHTNESS: f64 = 0.62;
+    /// People choose their own wallpaper. It is held back to this grey, so that words can be read on it: never darker in light
+    /// mode, never brighter in dark mode.
+    pub const WALLPAPER_LIGHT_DARKEST: f64 = 0.6;
+    /// People choose their own wallpaper. It is held back to this grey, so that words can be read on it: never darker in light
+    /// mode, never brighter in dark mode.
+    pub const WALLPAPER_DARK_BRIGHTEST: f64 = 0.36;
+    /// It fades in over the start-up dots. Then the card fades away and the wallpaper gets sharp, as the desktop has it.
     pub const FADE_IN_TIME_MS: u32 = 300;
-    /// It fades in over the start-up dots, and away over the desktop.
+    /// It fades in over the start-up dots. Then the card fades away and the wallpaper gets sharp, as the desktop has it.
     pub const FADE_OUT_TIME_MS: u32 = 400;
 }
 

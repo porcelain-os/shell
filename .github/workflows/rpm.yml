@@ -96,6 +96,12 @@ jobs:
           cargo build --locked -p porcelain-settings
           porcelain/test-settings.sh target/debug/porcelain-settings
 
+      - name: Log in on the login screen in niri
+        run: |
+          dnf5 -y install --setopt=install_weak_deps=False wtype python3
+          cargo build --locked -p porcelain-login
+          porcelain/test-login.sh target/debug/porcelain-login
+
       - name: Open Files in niri
         run: |
           dnf5 -y install --setopt=install_weak_deps=False wtype
