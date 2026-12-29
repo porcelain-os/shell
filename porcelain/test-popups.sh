@@ -28,6 +28,14 @@ NIRI_SOCKET=$(compgen -G "$dir/niri.*.sock")
 WAYLAND_DISPLAY=$(basename "$NIRI_SOCKET" | cut -d. -f2)
 export NIRI_SOCKET WAYLAND_DISPLAY
 
+# The dock is as wide as the apps in it: always these two, whatever is installed here.
+apps=$dir/.local/share/applications
+mkdir -p "$apps" "$dir/porcelain"
+for app in one two; do
+  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=true\n' "$app" > "$apps/$app.desktop"
+done
+echo '{ "dock": { "pinned": ["one", "two"] } }' > "$dir/porcelain/settings.json"
+
 # Moves like a mouse, in several steps: niri uses up the first one after a popup closes.
 click() { # x y [button]
   local step
@@ -44,7 +52,7 @@ control() { click 1546 15; }
 sound() { click 1518 15; }
 empty_bar() { click 400 15; }
 search() { click 800 857; }
-logo() { click 647 857; }
+logo() { click 628 857; }
 app() { click 921 857 right; }
 super_d() { "$shell" --search; sleep 0.8; }
 
