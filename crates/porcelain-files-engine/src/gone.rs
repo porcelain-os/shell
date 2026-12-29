@@ -491,6 +491,20 @@ impl Aside {
 
     /// Removes all that is ours. What can't be removed stays, and is in the report.
     fn remove(&mut self, teller: &mut Teller, report: &mut Report) -> Result<(), Fault> {
+        self.remove_listed(teller, report, |files| {
+            let list = Dir::read_from(files)?;
+            Ok(list.map(|entry| Ok(entry?.file_name().to_owned())))
+        })
+    }
+
+    /// `list` says what is in a folder. It isn't believed: each name is removed once and put back
+    /// once at most, so this ends even if the disk goes on about what is gone.
+    fn remove_listed<L: Iterator<Item = io::Result<CString>>>(
+        &mut self,
+        teller: &mut Teller,
+        report: &mut Report,
+        list: impl Fn(&File) -> io::Result<L>,
+    ) -> Result<(), Fault> {
         let files = match File::open(self.files()) {
             // Cut off when it was already empty, or not even filled yet.
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -501,24 +515,33 @@ impl Aside {
             made => made?,
         }
         let info = File::open(self.info())?;
-        let mut stuck: HashSet<CString> = HashSet::new();
+        // Removed. If something has that name again, it came later.
+        let mut gone: HashSet<CString> = HashSet::new();
+        // Put back, or it can't be.
+        let mut done: HashSet<CString> = HashSet::new();
+        let mut stuck = false;
         // Some disks leave a few out of a big folder's list while others go from it.
         loop {
-            let mut some = false;
-            for entry in Dir::read_from(&files).map_err(io::Error::from)? {
-                let entry = entry.map_err(io::Error::from)?;
-                let name = entry.file_name();
-                if name == c"." || name == c".." || stuck.contains(name) {
+            let (mut some, mut again) = (false, 0);
+            for entry in list(&files)? {
+                let name = &*entry?;
+                if name == c"." || name == c".." {
                     continue;
                 }
                 teller.control.check()?;
-                let known = OsStr::from_bytes(name.to_bytes());
-                if !self.is_ours(known) {
-                    match self.put_back(known, &self.info()) {
-                        Ok(()) => some = true,
-                        // It can the next time.
-                        Err(_) => drop(stuck.insert(name.to_owned())),
+                if done.contains(name) {
+                    again += 1;
+                    // More than there can be: this list has no end.
+                    if again > done.len() {
+                        break;
                     }
+                    continue;
+                }
+                let known = OsStr::from_bytes(name.to_bytes());
+                if gone.contains(name) || !self.is_ours(known) {
+                    // If it can't now, it can the next time.
+                    some |= self.put_back(known, &self.info()).is_ok();
+                    done.insert(name.to_owned());
                     continue;
                 }
                 let result = match unlinkat(&files, name, AtFlags::empty()) {
@@ -541,13 +564,14 @@ impl Aside {
                         return Err(fault);
                     }
                     Err(fault) => {
-                        let name = OsStr::from_bytes(name.to_bytes());
-                        let path = self.bin.join("files").join(name);
+                        let path = self.bin.join("files").join(known);
                         report.problems.push(Problem { path, fault });
-                        stuck.insert(entry.file_name().to_owned());
+                        done.insert(name.to_owned());
+                        stuck = true;
                     }
                     Ok(()) => {
                         some = true;
+                        gone.insert(name.to_owned());
                         let _ = unlinkat(&info, &*OsString::from_vec(note), AtFlags::empty());
                     }
                 }
@@ -558,7 +582,7 @@ impl Aside {
         }
         self.notes_back()?;
         // Notes without a thing.
-        if stuck.is_empty() {
+        if !stuck && fs::read_dir(self.files())?.next().is_none() {
             sys::remove_inside(&self.info(), &mut || teller.control.check())?;
         }
         Ok(())
@@ -695,6 +719,59 @@ mod tests {
         let notes = ["a bit late.trashinfo", "half.trashinfo", "late.trashinfo"];
         assert_eq!(list("info"), notes);
         assert_eq!(list("").len(), 2, "nothing is left aside");
+        fs::remove_dir_all(&bin).unwrap();
+    }
+
+    /// The disk goes on listing what is gone, again and again.
+    #[test]
+    fn a_list_without_an_end() {
+        let bin = std::env::temp_dir().join(format!("porcelain-list-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&bin);
+        for part in ["files", "info"] {
+            fs::create_dir_all(bin.join(part)).unwrap();
+        }
+        let put = |at: &Path, name: &str, text: &str| {
+            fs::write(at.join("files").join(name), text).unwrap();
+            fs::write(at.join("info").join(format!("{name}.trashinfo")), text).unwrap();
+        };
+        put(&bin, "one", "old");
+        put(&bin, "two", "old");
+        let ours = HashSet::from(["one", "two"].map(OsStr::new));
+        let mut aside = Aside::take_whole(&bin, &ours).unwrap();
+        put(&aside.folder, "late", "new");
+
+        let control = Control::new();
+        let mut quiet = Quiet;
+        let mut teller = Teller::new(&control, &mut quiet);
+        let mut report = Report::default();
+        let (folder, asked) = (aside.folder.clone(), std::cell::Cell::new(0));
+        let list = |_: &File| {
+            asked.set(asked.get() + 1);
+            assert!(asked.get() < 10, "it has to end");
+            // Something else gets a name that was just deleted.
+            if asked.get() == 2 {
+                put(&folder, "one", "new");
+            }
+            let names = [c".", c"one", c"two", c"late", c"never there"];
+            let mut left = 1000;
+            Ok(names.into_iter().cycle().map(move |name| {
+                left -= 1;
+                assert!(left > 0, "it has to end");
+                Ok(name.to_owned())
+            }))
+        };
+        aside.remove_listed(&mut teller, &mut report, list).unwrap();
+        aside.back();
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        let mut left: Vec<_> = fs::read_dir(bin.join("files"))
+            .unwrap()
+            .map(|one| one.unwrap().path())
+            .collect();
+        left.sort();
+        let left: Vec<_> = left.iter().map(|one| fs::read(one).unwrap()).collect();
+        assert_eq!(left, [b"new", b"new"], "only what came later stays");
+        assert_eq!(fs::read_dir(bin.join("info")).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(&bin).unwrap().count(), 2);
         fs::remove_dir_all(&bin).unwrap();
     }
 }
