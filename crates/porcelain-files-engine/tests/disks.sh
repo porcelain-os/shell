@@ -61,7 +61,14 @@ options() { # as desktops mount them; sticks have no owners, so the one who moun
 # take minutes in the random tests, so only the disks that break off have it.
 flush() { [ "$1" != vfat ] || echo ,flush; }
 
-as_user() { setpriv --reuid "$uid" --regid "$gid" --clear-groups -- "$@"; }
+# One that waits forever is cut off while there is still time to say which.
+as_user() {
+  timeout 600 setpriv --reuid "$uid" --regid "$gid" --clear-groups -- "$@" || {
+    local why=$?
+    [ $why != 124 ] || echo "panicked at the time limit: 10 minutes for $*"
+    return $why
+  }
+}
 
 # Where cargo put the tests.
 binary() {
