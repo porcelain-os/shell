@@ -460,6 +460,7 @@ fn size(folder: &Path) -> u64 {
 
 /// Giving up halfway, when the person cancels.
 pub mod stop {
+    use std::fs;
     use std::sync::Mutex;
 
     use rustix::process::{Pid, Signal, kill_process};
@@ -472,10 +473,17 @@ pub mod stop {
     pub fn now() {
         let mut stop = STOP.lock().unwrap();
         stop.0 = true;
-        // Everything inside ends with it. What was changed is only a copy.
-        if let Some(pid) = stop.1.and_then(|pid| Pid::from_raw(pid as i32)) {
-            let _ = kill_process(pid, Signal::KILL);
+        let Some(room) = stop.1 else { return };
+        let kill = |pid: u32, how| Pid::from_raw(pid as i32).map(|pid| kill_process(pid, how));
+        // Everything inside ends with the first one in there, but that one doesn't end with bubblewrap,
+        // as it is somebody else (root, in there). Held still, bubblewrap can't start it meanwhile.
+        // What was changed is only a copy.
+        kill(room, Signal::STOP);
+        let inside = fs::read_to_string(format!("/proc/{room}/task/{room}/children"));
+        for first in inside.unwrap_or_default().split_whitespace() {
+            first.parse().ok().map(|pid| kill(pid, Signal::KILL));
         }
+        kill(room, Signal::KILL);
     }
 
     pub fn check() -> Result<(), Why> {

@@ -62,12 +62,16 @@ impl Why {
         let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
         if has(&[
             "No space left",
+            "no space left",
             "not enough free space",
             "Disk quota exceeded",
         ]) {
             Self::NoSpace
         } else if has(&[
             "Temporary failure resolving",
+            "failure in name resolution",
+            "pinging container registry",
+            "dial tcp",
             "Could not resolve",
             "Couldn't resolve",
             "Could not connect",

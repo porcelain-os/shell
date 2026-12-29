@@ -108,7 +108,7 @@ impl Worker for Apps {
     }
 
     fn open(&self, entry: &str) {
-        if !openers::start(entry, &[]) {
+        if !openers::start(&format!("{entry}.desktop"), &[]) {
             log::error!("{entry} doesn't open");
         }
     }
@@ -175,8 +175,8 @@ pub struct Install {
 }
 
 pub fn run(of: Of) -> anyhow::Result<()> {
-    slint::set_xdg_app_id(APP_ID)?;
     let install = open(of, Arc::new(Apps))?;
+    slint::set_xdg_app_id(APP_ID)?;
     follow_settings(&install.window)?;
     install.window.run().context("the window stopped")
 }

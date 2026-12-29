@@ -62,8 +62,11 @@ try() {
   is "the first app" "$(put "$small/small.$ending")" '"done"'
   is "needs what doesn't exist" "$(put "$small/unfit.$ending")" '{"failed":"unfit"}'
   [ "$ending" = rpm ] || is "its script fails" "$(put "$small/fails.$ending" | cut -c1-9)" '{"failed"'
+  local start=$SECONDS
   is "cancelled" "$( (sleep 5) | as /usr/libexec/porcelain-apps install "$small/slow.$ending" 2>/dev/null | tail -1)" \
     '{"failed":"cancelled"}'
+  # Its script takes a minute.
+  is "at once" $((SECONDS - start < 40)) 1
   is "only the good one is there" "$(apps)/$(systems)" smallapp/1
   as /usr/libexec/porcelain-apps run "$kind/smallapp" -- sh -c \
     'smallapp hi; echo x > ~/Documents/mine; cat ~/.ssh/key; touch /usr/x && echo changed'

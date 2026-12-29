@@ -63,14 +63,17 @@ pub enum Said {
 /// where the picture is, if it knows.
 pub fn run() -> anyhow::Result<()> {
     use std::fs::File;
+    use std::mem::ManuallyDrop;
     use std::os::fd::AsFd as _;
-    // As files: what is sent over a line of its own kind has other calls, which are locked.
-    let line = File::from(io::stdin().as_fd().try_clone_to_owned()?);
-    let file = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    // As files: what is sent over a line of its own kind has other calls, which are locked. Never
+    // closed, as a program built for tests asks for more then than it may in there.
+    let line = ManuallyDrop::new(File::from(io::stdin().as_fd().try_clone_to_owned()?));
+    let file = ManuallyDrop::new(File::from(io::stdout().as_fd().try_clone_to_owned()?));
+    let (line, file): (&File, &File) = (&line, &file);
     porcelain_room::lock(MEMORY, porcelain_room::May::Nothing)?;
     let mut hint = String::new();
-    BufReader::new((&line).take(4096)).read_line(&mut hint)?;
-    look(file, hint.trim(), &mut &line)
+    BufReader::new(line.take(4096)).read_line(&mut hint)?;
+    look(file, hint.trim(), &mut &*line)
 }
 
 pub fn look(mut file: impl Read + Seek, hint: &str, to: &mut dyn Write) -> anyhow::Result<()> {
