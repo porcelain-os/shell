@@ -126,7 +126,8 @@ pub fn find_in(folder: &Path, kind: Kind, package: &str) -> Option<Known> {
     apps.find(|app| app.packages(kind).iter().any(|its| its == package))
 }
 
-/// The address a browser noted on a file when it downloaded it.
+/// Where a browser noted that this file is from. Any program of the person's own can write that too, so it
+/// only chooses the words that the window asks with. It is no protection.
 pub fn origin(file: &Path) -> Option<String> {
     let mut address = [0; 4096];
     let name = "user.xdg.origin.url";

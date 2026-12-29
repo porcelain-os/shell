@@ -266,7 +266,7 @@ pub const LIGHT: Palette = Palette {
     segment_on: crate::Color::hex(0xFFFFFF),
     preview_dock: crate::Color::hex(0xFFFFFF).with_alpha(0.7),
     window_tint: crate::Color::hex(0xF7FAFC).with_alpha(0.44),
-    menu_tint: crate::Color::hex(0xF5F9FB).with_alpha(0.55),
+    menu_tint: crate::Color::hex(0xF5F9FB).with_alpha(0.3),
     menu_edge: crate::Color::hex(0x203848).with_alpha(0.13),
     menu_shadow: crate::Color::hex(0x1E3042).with_alpha(0.17),
     menu_secondary_text: crate::Color::hex(0x3D4E5C),
@@ -898,15 +898,15 @@ pub mod menu_glass {
     /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
     /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
     /// In this order: blur, color, contrast, brightness, then color.menu-tint.
-    pub const LIGHT_SATURATION: f64 = 2.6;
+    pub const LIGHT_SATURATION: f64 = 3.0;
     /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
     /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
     /// In this order: blur, color, contrast, brightness, then color.menu-tint.
-    pub const LIGHT_CONTRAST: f64 = 0.35;
+    pub const LIGHT_CONTRAST: f64 = 0.18;
     /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
     /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
     /// In this order: blur, color, contrast, brightness, then color.menu-tint.
-    pub const LIGHT_BRIGHTNESS: f64 = 1.45;
+    pub const LIGHT_BRIGHTNESS: f64 = 1.55;
     /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
     /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
     /// In this order: blur, color, contrast, brightness, then color.menu-tint.
