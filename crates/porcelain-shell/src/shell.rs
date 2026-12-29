@@ -130,7 +130,10 @@ impl Shell {
     /// ends the shell.
     fn close_other_popup(&mut self, pressed: Focus) {
         match pressed {
-            Focus::Bar => self.dock.close_search(),
+            Focus::Bar => {
+                self.dock.close_search();
+                self.dock.close_menu();
+            }
             Focus::Dock => self.bar.close_menu(),
         }
     }
