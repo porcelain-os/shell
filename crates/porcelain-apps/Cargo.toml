@@ -1,0 +1,31 @@
+[package]
+name = "porcelain-apps"
+description = "Installs, starts, updates and uninstalls apps from .deb and .rpm files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "porcelain-apps"
+path = "src/bin/apps.rs"
+
+# Looks into a file from the internet, in a locked room.
+[[bin]]
+name = "porcelain-package-reader"
+path = "src/bin/reader.rs"
+
+[dependencies]
+porcelain-room.workspace = true
+anyhow.workspace = true
+env_logger.workspace = true
+flate2.workspace = true
+libc.workspace = true
+log.workspace = true
+lzma-rust2.workspace = true
+rustix.workspace = true
+ruzstd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
