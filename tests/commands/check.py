@@ -611,11 +611,11 @@ def packets():
 
     # In a Terminal: a table, and the screen as it was after.
     admin = [("Password: ", f"{PASSWORD}\n")] * bool(PASSWORD)
-    # Several times: on a busy computer one can be over before anyone sees whose it was.
+    # It stays open for a while: on a busy computer a short one is over before anyone sees whose it was.
     shown, code = typed("stty cols 90 rows 20; "
-                        f"(sleep 3; for i in 1 2 3 4 5; do curl -s -m 5 -o /dev/null https://{WEB}/; sleep 1; done) & packets",
-                        [*admin, ("curl  ", "\x03")], timeout=30)
-    check("packets draws a table in a Terminal", re.search(rf"curl +{WEB} +[\d.]+ [KM]?B +[\d.]+ [KM]?B", shown), shown[-800:])
+                        f"(sleep 3; for i in 1 2 3; do ./talker tcp {WEB} 443; done) & packets",
+                        [*admin, ("talker  ", "\x03")], timeout=30)
+    check("packets draws a table in a Terminal", re.search(rf"talker +{WEB} +[\d.]+ [KM]?B +[\d.]+ [KM]?B", shown), shown[-800:])
     check("  and gives the screen back", shown.rindex("\x1b[?1049l") > shown.rindex("\x1b[?1049h") and "\x1b[?25h" in shown)
 
     if PASSWORD:
