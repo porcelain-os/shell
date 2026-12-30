@@ -2,7 +2,7 @@
 # Logs in on the login screen in a real niri, without a screen: niri runs in a headless sway, both
 # drawn in software, and fake-greetd.py checks the password. Checks that the window opens and draws,
 # a wrong password, the language, sleep, another person with their own look, a login, that the next
-# start remembers who that was, and that no password is in what it says.
+# start remembers who that was, a second question, and that no password is in what it says.
 #   test-login.sh path/to/porcelain-login [folder for the pictures]
 # Needs niri, sway, wlrctl, wtype, grim, python3 and Mesa's software renderer.
 # It makes two people and writes to /var, /run and /usr/share: only for a container.
@@ -104,6 +104,8 @@ open() {
   pid=$!
   wait_for "login screen" test -e /run/porcelain-login/shown
   sleep 1.5
+  # wtype brings its own keyboard layout. If it is the same as last time, this new window never hears of it.
+  wtype -k Shift_L
 }
 
 open
@@ -162,5 +164,37 @@ echo "logs in: ok"
 open
 [ "$(card)" = "$jan" ] || fail "it doesn't start with who was last"
 echo "remembers: ok"
-grep -q -e "$password" -e wrong-one "$dir"/*.log && fail "a password is in the log"
 kill -0 "$pid" 2>/dev/null || fail "it stopped"
+kill "$pid"; wait "$pid" || true
+
+# A third person, whose second password is asked for in the same words.
+id eva >/dev/null 2>&1 || useradd -u 1002 -c Eva -s /bin/bash eva
+echo eva > /var/lib/porcelain-login/last
+open
+rm -f "$dir/logins.txt"
+wtype "$password" -k Return
+wait_for "second question" grep -qx "eva asked again" "$dir/logins.txt"
+sleep 1
+grab second-question
+red && fail "the second question is taken for a wrong password"
+# Someone else instead: nobody is wrong, and the next password is theirs.
+click 725 627
+sleep 1
+grab left-the-question
+red && fail "it says that the other person was wrong"
+wait_for "canceled login" grep -qx "eva canceled" "$dir/logins.txt"
+wtype "$password" -k Return
+wait_for "login of the other person" grep -qx "anna in" "$dir/logins.txt"
+wait "$pid" || fail "it ended badly after another person"
+echo eva > /var/lib/porcelain-login/last
+open
+rm -f "$dir/logins.txt"
+wtype "$password" -k Return
+wait_for "second question" grep -qx "eva asked again" "$dir/logins.txt"
+sleep 1
+wtype "${password}2" -k Return
+wait_for "login with two passwords" grep -qx "eva in" "$dir/logins.txt"
+wait "$pid" || fail "it ended badly with two passwords"
+echo "a second question: ok"
+grep -q -e "$password" -e wrong-one "$dir"/*.log && fail "a password is in the log"
+echo "says no password: ok"
