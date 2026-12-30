@@ -1,0 +1,6 @@
+name = Discord
+deb = discord
+rpm = discord
+from = discord.com discordapp.net
+deb update = https://discord.com/api/download?platform=linux&format=deb
+rpm update = https://discord.com/api/download?platform=linux&format=rpm

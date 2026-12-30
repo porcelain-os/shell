@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.22.0"
+version = "0.23.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/porcelain-os/shell"
@@ -23,6 +23,7 @@ porcelain-settings = { path = "crates/porcelain-settings" }
 porcelain-portal = { path = "crates/porcelain-portal" }
 porcelain-text = { path = "crates/porcelain-text" }
 porcelain-pdf = { path = "crates/porcelain-pdf" }
+porcelain-apps = { path = "crates/porcelain-apps" }
 porcelain-room = { path = "crates/porcelain-room" }
 porcelain-video = { path = "crates/porcelain-video" }
 porcelain-kit-build = { path = "crates/porcelain-kit-build" }
@@ -41,6 +42,11 @@ hayro = "0.10"
 khronos-egl = { version = "6", features = ["static"] }
 # Icons' lines, as written in SVG files.
 kurbo = "0.13"
+# Packages of apps are tar archives, packed in one of three ways. All of it in Rust.
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
+ruzstd = { version = "0.9", default-features = false, features = ["std", "hash"] }
 # The text engine inside Slint: the same version, or names are measured differently than drawn.
 parley = { version = "0.12", default-features = false, features = ["std"] }
 libpulse-binding = { version = "2.30", default-features = false }

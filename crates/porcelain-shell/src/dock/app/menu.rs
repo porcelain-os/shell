@@ -80,9 +80,22 @@ fn logo_rows() -> Rows {
     ]
 }
 
+/// The program that quits apps, and the window that uninstalls them.
+const QUITS: [&str; 2] = ["/usr/libexec/porcelain-apps", "quit"];
+const UNINSTALLS: [&str; 2] = ["porcelain-files", "--uninstall"];
+
 fn app_rows(tile: &Tile, pinned: &[String]) -> Rows {
     let mut rows = Vec::new();
     let open = !tile.windows.is_empty();
+    let does = |program: [&str; 2], app: &String| {
+        Do::Run(
+            program
+                .map(str::to_owned)
+                .into_iter()
+                .chain([app.clone()])
+                .collect(),
+        )
+    };
     if !tile.exec.is_empty() {
         let (icon, label) = if open {
             (Icon::Plus, "New window")
@@ -112,14 +125,22 @@ fn app_rows(tile: &Tile, pinned: &[String]) -> Rows {
         };
         rows.push(row(Icon::X, label, Do::CloseWindows(tile.windows.clone())));
     }
+    match &tile.installed {
+        Some(app) if tile.in_background => {
+            rows.insert(1, None);
+            rows.push(row(Icon::Power, "Quit", does(QUITS, app)));
+        }
+        Some(app) => {
+            rows.push(None);
+            rows.push(row(Icon::Trash2, "Uninstall", does(UNINSTALLS, app)));
+        }
+        None => {}
+    }
     rows
 }
 
 impl Panel {
     pub(super) fn open_menu(&mut self, index: usize, of: DockTarget, serial: u32) {
-        self.close_menu();
-        self.close_search();
-        self.hide_label();
         let rows = match of {
             DockTarget::Launcher => logo_rows(),
             DockTarget::Search => return,
@@ -131,13 +152,33 @@ impl Panel {
                 }
             }
         };
-        let (Some(seat), Some(rect)) = (self.seat.clone(), self.docks[index].view.place_of(of))
-        else {
+        if let Some(rect) = self.docks[index].view.place_of(of) {
+            self.open_rows(index, of, rows, Place::Over(rect), serial);
+        }
+    }
+
+    /// The menu of an app in search, where the mouse is on the panel. The panel goes: only one of
+    /// them can be open.
+    pub(super) fn open_found_menu(&mut self, index: usize, app: &str, at: (i32, i32), serial: u32) {
+        let Some(app) = self.apps.get(app) else {
             return;
         };
-        if rows.is_empty() {
+        let mut tiles = self.model.tiles.iter();
+        let tile = tiles.find(|tile| tile.id.as_ref() == Some(&app.id));
+        let rows = match tile {
+            Some(tile) => app_rows(tile, &self.pinned),
+            None => app_rows(&Tile::closed(app), &self.pinned),
+        };
+        self.open_rows(index, DockTarget::Search, rows, Place::At(at), serial);
+    }
+
+    fn open_rows(&mut self, index: usize, of: DockTarget, rows: Rows, place: Place, serial: u32) {
+        self.close_menu();
+        self.close_search();
+        self.hide_label();
+        let Some(seat) = self.seat.clone().filter(|_| !rows.is_empty()) else {
             return;
-        }
+        };
         let does = rows.iter().map(|row| match row {
             Some((_, does)) => does.clone(),
             None => Do::Nothing,
@@ -148,7 +189,7 @@ impl Panel {
         let size = view.size(&BarModel::default());
 
         let dock = &mut self.docks[index];
-        let positioner = match positioner(&self.xdg_shell, size, rect, dock.scale(), of) {
+        let positioner = match positioner(&self.xdg_shell, size, place, dock.scale(), of) {
             Ok(positioner) => positioner,
             Err(err) => {
                 log::error!("can't open the menu: {err:#}");
@@ -358,12 +399,20 @@ impl Panel {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Place {
+    /// Over this part of the dock, in its pixels.
+    Over(Rect),
+    /// Here, from the dock's upper left corner.
+    At((i32, i32)),
+}
+
 /// Above what it belongs to, `MENU_GAP` above the dock: an app's in the middle over it, the logo's
 /// from its left edge.
 fn positioner(
     xdg_shell: &crate::shell::WmBase,
     size: (u32, u32),
-    of: Rect,
+    place: Place,
     scale: f64,
     target: DockTarget,
 ) -> anyhow::Result<XdgPositioner> {
@@ -372,16 +421,23 @@ fn positioner(
     let logical = |v: i32| (f64::from(v) / scale).round() as i32;
     let positioner = XdgPositioner::new(xdg_shell)?;
     positioner.set_size(size.0 as i32, size.1 as i32);
-    if target == DockTarget::Launcher {
-        positioner.set_anchor_rect(0, 0, 1, 1);
-        positioner.set_anchor(Anchor::TopLeft);
-        positioner.set_gravity(Gravity::TopRight);
-    } else {
-        positioner.set_anchor_rect(logical(of.x), 0, logical(of.w).max(1), 1);
-        positioner.set_anchor(Anchor::Top);
-        positioner.set_gravity(Gravity::Top);
+    let mut offset = (0, -(MENU_GAP as i32));
+    match place {
+        Place::Over(of) if target != DockTarget::Launcher => {
+            positioner.set_anchor_rect(logical(of.x), 0, logical(of.w).max(1), 1);
+            positioner.set_anchor(Anchor::Top);
+            positioner.set_gravity(Gravity::Top);
+        }
+        place => {
+            positioner.set_anchor_rect(0, 0, 1, 1);
+            positioner.set_anchor(Anchor::TopLeft);
+            positioner.set_gravity(Gravity::TopRight);
+            if let Place::At(at) = place {
+                offset = at;
+            }
+        }
     }
-    positioner.set_offset(0, -(MENU_GAP as i32));
+    positioner.set_offset(offset.0, offset.1);
     positioner
         .set_constraint_adjustment(ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY);
     Ok(positioner)
@@ -400,6 +456,8 @@ mod tests {
             windows: windows.to_vec(),
             exec: vec![id.into()],
             id: Some(id.into()),
+            installed: None,
+            in_background: false,
         }
     }
 
@@ -435,6 +493,24 @@ mod tests {
             ..tile("window:x", &[1])
         };
         assert_eq!(labels(&app_rows(&unknown, &pinned)), ["Close"]);
+    }
+
+    #[test]
+    fn what_people_installed_can_go_again() {
+        let mut discord = Tile {
+            installed: Some("debian/discord".into()),
+            ..tile("discord", &[])
+        };
+        let pinned = ["discord".to_owned()];
+        let rows = app_rows(&discord, &pinned);
+        let expected = ["Open", "Remove from dock", "-", "Uninstall"];
+        assert_eq!(labels(&rows), expected);
+        let words = ["porcelain-files", "--uninstall", "debian/discord"].map(str::to_owned);
+        assert_eq!(rows[3].as_ref().unwrap().1, Do::Run(words.to_vec()));
+        // Without a window it can only be quit here.
+        discord.in_background = true;
+        let rows = app_rows(&discord, &pinned);
+        assert_eq!(labels(&rows), ["Open", "-", "Remove from dock", "Quit"]);
     }
 
     #[test]

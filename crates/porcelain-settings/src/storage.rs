@@ -107,6 +107,8 @@ pub fn taken(folders: &[PathBuf], wanted: impl Fn() -> bool) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]

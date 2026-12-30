@@ -1,0 +1,4 @@
+name = Obsidian
+deb = obsidian
+from = obsidian.md github.com/obsidianmd/obsidian-releases release-assets.githubusercontent.com/github-production-release-asset/262342594
+deb update = github obsidianmd/obsidian-releases _amd64.deb

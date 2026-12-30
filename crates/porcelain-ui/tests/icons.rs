@@ -14,7 +14,7 @@ const SIDE: usize = 24 * UNIT;
 const NEAR: usize = 3;
 
 /// Every icon, and its original.
-const ALL: [(Icon, &str); 45] = [
+const ALL: [(Icon, &str); 46] = [
     (Icon::Check, "feather/check"),
     (Icon::Ethernet, "lucide/ethernet-port"),
     (Icon::Headphones, "feather/headphones"),
@@ -60,6 +60,7 @@ const ALL: [(Icon, &str); 45] = [
     (Icon::ExternalLink, "feather/external-link"),
     (Icon::Pin, "lucide/pin"),
     (Icon::PinOff, "lucide/pin-off"),
+    (Icon::Trash2, "feather/trash-2"),
 ];
 
 fn root() -> &'static Path {
@@ -152,6 +153,35 @@ fn the_magnifier_is_round() {
                     assert!(apart < 24, "{size} at {scale}: {apart} at {x} {y}");
                 }
             }
+        }
+    }
+}
+
+/// A half circle stays one when its ends move to whole pixels: the lock isn't squashed.
+#[test]
+fn the_lock_is_as_high_as_it_should_be() {
+    for size in 12..=32 {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let mut image =
+                paint::icon_sized(Icon::Lock, f64::from(size), scale, Color::hex(0), None).unwrap();
+            let (side, stride) = (image.width() as usize, image.stride() as usize);
+            let data = image.data().unwrap();
+            // The middle of the line at the top, on the grid at 2, and that of the body, at 11.
+            let column: Vec<_> = (0..side)
+                .map(|y| f64::from(data[y * stride + side / 2 * 4 + 3]))
+                .collect();
+            let line = |from: usize| {
+                let start = (from..side).find(|&y| column[y] > 0.).unwrap();
+                let end = (start..side).find(|&y| column[y] == 0.).unwrap();
+                let all: f64 = column[start..end].iter().sum();
+                let middle = (start..end).map(|y| (y as f64 + 0.5) * column[y]);
+                (middle.sum::<f64>() / all, end)
+            };
+            let (top, end) = line(0);
+            let (body, _) = line(end);
+            let off = (body - top) - 9. * side as f64 / 24.;
+            // Half a pixel for the ends, half a pixel for the width.
+            assert!(off.abs() < 1.1, "{size} at {scale}: {off}");
         }
     }
 }

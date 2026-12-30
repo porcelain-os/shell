@@ -11,6 +11,8 @@
 //! porcelain-files --disks [device [--format]]: the "Disks" window, with this one shown.
 //! porcelain-files --portal: waits on the bus for programs that open or save files, and ends when
 //! none does.
+//! porcelain-files --install file: the window that installs an app from this file.
+//! porcelain-files --uninstall app: the one that uninstalls an app, like debian/discord.
 //! porcelain-files --pick: the window for that. What is asked comes in, and the answer goes out.
 
 use std::ffi::OsStr;
@@ -18,6 +20,9 @@ use std::io::Read as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
 
+use anyhow::Context as _;
+use porcelain_apps::store::Id;
+use porcelain_files::install::Of as Install;
 use porcelain_files::properties::Of;
 
 fn main() -> anyhow::Result<()> {
@@ -61,6 +66,14 @@ fn main() -> anyhow::Result<()> {
                 std::process::exit(1);
             }
             Ok(())
+        }
+        Some(arg) if arg == "--install" => {
+            let file = std::env::args_os().nth(2).context("which file?")?;
+            porcelain_files::install::run(Install::Install(file.into()))
+        }
+        Some(arg) if arg == "--uninstall" => {
+            let id = std::env::args().nth(2).and_then(|id| Id::read(&id));
+            porcelain_files::install::run(Install::Uninstall(id.context("which app?")?))
         }
         Some(arg) if arg == "--copied" => {
             let file = std::env::args_os().nth(2).unwrap_or_default();

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use porcelain_files::disks::DisksApp;
 use porcelain_files::film::Film;
+use porcelain_files::install::Install;
 use porcelain_files::paper::Paper;
 use porcelain_files::properties::Properties;
 use porcelain_files::text::TextApp;
@@ -272,6 +273,16 @@ impl Open for Properties {
         let dialogs = self.window.global::<ui::Dialogs>();
         let asks = dialogs.get_open().then(|| dialogs.get_question());
         format!("{facts:?} question: {asks:?}")
+    }
+}
+
+impl Open for Install {
+    fn show(&self) {
+        self.window.show().unwrap();
+    }
+
+    fn about(&self) -> String {
+        Install::about(self)
     }
 }
 

@@ -4,6 +4,8 @@
 //! Each piece (a text, an icon, a shape, a glow) is drawn once at the output's scale and kept
 //! as a GPU texture; frames only composite textures.
 
+use std::cell::Cell;
+
 use anyhow::ensure;
 use cairo::{Context, Format, ImageSurface, LineCap, LineJoin, LinearGradient, Operator};
 use kurbo::{BezPath, PathEl};
@@ -201,6 +203,7 @@ pub enum Icon {
     ExternalLink,
     Pin,
     PinOff,
+    Trash2,
 }
 
 /// Draws an icon into a square image `ICON_SIZE` logical pixels wide.
@@ -645,6 +648,8 @@ struct Pen<'a> {
     unit: f64,
     center: f64,
     stroke: f64,
+    /// Where the line is, on the grid.
+    at: Cell<(f64, f64)>,
 }
 
 impl<'a> Pen<'a> {
@@ -661,6 +666,7 @@ impl<'a> Pen<'a> {
             unit: f64::from(size) / 24.,
             center,
             stroke,
+            at: Cell::default(),
         }
     }
 
@@ -689,11 +695,13 @@ impl<'a> Pen<'a> {
     }
 
     fn move_to(&self, x: f64, y: f64) {
+        self.at.set((x, y));
         let (x, y) = self.point(x, y);
         self.cr.move_to(x, y);
     }
 
     fn line_to(&self, x: f64, y: f64) {
+        self.at.set((x, y));
         let (x, y) = self.point(x, y);
         self.cr.line_to(x, y);
     }
@@ -720,17 +728,21 @@ impl<'a> Pen<'a> {
     fn curve_to(&self, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) {
         let (x1, y1) = self.raw(x1, y1);
         let (x2, y2) = self.raw(x2, y2);
+        self.at.set((x, y));
         let (x, y) = self.point(x, y);
         self.cr.curve_to(x1, y1, x2, y2, x, y);
     }
 
-    /// An SVG circular arc (`A r r 0 large sweep x y`) from the current point.
+    /// An SVG circular arc (`A r r 0 large sweep x y`) from the current point. Its radius grows
+    /// and shrinks with the distance between its snapped ends, so a half circle stays one.
     fn arc_to(&self, r: f64, large: bool, sweep: bool, x: f64, y: f64) {
         let Some((x1, y1)) = self.cr.current_point().ok() else {
             return;
         };
+        let (from_x, from_y) = self.at.replace((x, y));
         let (x2, y2) = self.point(x, y);
-        svg_arc(self.cr, (x1, y1), (x2, y2), r * self.unit, large, sweep);
+        let r = r * (x2 - x1).hypot(y2 - y1) / (x - from_x).hypot(y - from_y);
+        svg_arc(self.cr, (x1, y1), (x2, y2), r, large, sweep);
     }
 
     fn rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
@@ -837,16 +849,23 @@ fn draw_feather(p: &Pen, icon: Icon) {
         p.move_to(15.54, 8.46);
         p.arc_to(5., false, true, 15.54, 15.53);
     };
+    // The bars as they are: moved to whole pixels, the gaps between them would differ.
     let wifi_low = || {
-        // M8.53 16.11a6 6 0 0 1 6.95 0, and the dot
-        p.move_to(8.53, 16.11);
-        p.arc_to(6., false, true, 15.48, 16.11);
+        p.path("M8.53 16.11a6 6 0 0 1 6.95 0");
         p.dot(12., 20.);
     };
     let battery_tip = || p.line(23., 13., 23., 11.);
 
     match icon {
         Icon::Activity => p.path("M22 12L18 12 15 21 9 3 6 12 2 12"),
+        Icon::Trash2 => {
+            p.polyline(&[(3., 6.), (5., 6.), (21., 6.)]);
+            p.path(
+                "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2",
+            );
+            p.line(10., 11., 10., 17.);
+            p.line(14., 11., 14., 17.);
+        }
         Icon::Power => {
             p.path("M18.36 6.64a9 9 0 1 1-12.73 0");
             p.line(12., 2., 12., 12.);
@@ -1080,27 +1099,14 @@ fn draw_feather(p: &Pen, icon: Icon) {
             }
         }
         Icon::Wifi => {
-            // M5 12.55a11 11 0 0 1 14.08 0 / M1.42 9a16 16 0 0 1 21.16 0
-            p.move_to(5., 12.55);
-            p.arc_to(11., false, true, 19.08, 12.55);
-            p.move_to(1.42, 9.);
-            p.arc_to(16., false, true, 22.58, 9.);
+            p.path("M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0");
             wifi_low();
         }
         Icon::WifiOff => {
             p.line(1., 1., 23., 23.);
-            // M16.72 11.06A10.94 10.94 0 0 1 19 12.55
-            p.move_to(16.72, 11.06);
-            p.arc_to(10.94, false, true, 19., 12.55);
-            // M5 12.55a10.94 10.94 0 0 1 5.17-2.39
-            p.move_to(5., 12.55);
-            p.arc_to(10.94, false, true, 10.17, 10.16);
-            // M10.71 5.05A16 16 0 0 1 22.58 9
-            p.move_to(10.71, 5.05);
-            p.arc_to(16., false, true, 22.58, 9.);
-            // M1.42 9a15.91 15.91 0 0 1 4.7-2.88
-            p.move_to(1.42, 9.);
-            p.arc_to(15.91, false, true, 6.12, 6.12);
+            p.path("M16.72 11.06A10.94 10.94 0 0 1 19 12.55");
+            p.path("M5 12.55a10.94 10.94 0 0 1 5.17-2.39");
+            p.path("M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88");
             wifi_low();
         }
         Icon::Volume => speaker(),
