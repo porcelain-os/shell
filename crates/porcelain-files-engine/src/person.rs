@@ -50,11 +50,15 @@ pub(crate) fn make_folder(path: &Path) -> io::Result<()> {
 
 /// The same with all the folders it is in.
 pub(crate) fn make_folders(path: &Path) -> io::Result<()> {
-    match make_folder(path) {
+    let made = match make_folder(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             make_folders(path.parent().ok_or(error)?)?;
             make_folder(path)
         }
+        made => made,
+    };
+    match made {
+        // It was there, or somebody else just made it.
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => Ok(()),
         made => made,
     }
@@ -127,4 +131,34 @@ pub(crate) fn like_its_folder(path: &Path) {
         let _ = lchown(path, Some(folder.uid()), Some(folder.gid()));
     }
     placed(path);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Barrier;
+    use std::{env, fs, process, thread};
+
+    use super::make_folders;
+
+    /// As when two things are thrown away at once on a disk without a trash.
+    #[test]
+    fn two_make_the_same_folder() {
+        let dir = env::temp_dir().join(format!("porcelain-folders-{}", process::id()));
+        for round in 0..300 {
+            let path = dir.join(round.to_string()).join("trash/files");
+            let start = Barrier::new(4);
+            thread::scope(|all| {
+                for _ in 0..4 {
+                    all.spawn(|| {
+                        start.wait();
+                        make_folders(&path).unwrap();
+                    });
+                }
+            });
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        fs::write(&dir, "").unwrap();
+        assert!(make_folders(&dir).is_err(), "a file is no folder");
+        fs::remove_file(&dir).unwrap();
+    }
 }
