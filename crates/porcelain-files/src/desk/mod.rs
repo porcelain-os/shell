@@ -25,7 +25,7 @@ pub fn run() -> anyhow::Result<()> {
     let files = open_desktop(folder)?;
     watch(&files.window)?;
     connect_glass(&files);
-    files.drags(screen.connection());
+    files.drags(screen.for_another_thread());
     screen.run(files)
 }
 

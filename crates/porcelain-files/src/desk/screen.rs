@@ -54,6 +54,7 @@ use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHand
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
+use wayland_client::backend::Backend;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::{
@@ -310,8 +311,14 @@ impl Screen {
         })
     }
 
-    pub fn connection(&self) -> Connection {
-        self.connection.clone()
+    /// The same connection for another thread, with a queue of its own. If both shared one, the other
+    /// thread could take in what is meant for this one just before it goes to sleep, like the size of
+    /// the screen. Then it would never wake up, and the desktop would stay without its files.
+    pub fn for_another_thread(&self) -> Connection {
+        let display = self.connection.backend().display_ptr();
+        // SAFETY: the connection is open for as long as the program runs. The other thread ends before
+        // it does, with the window's `App`.
+        Connection::from_backend(unsafe { Backend::from_foreign_display(display.cast()) })
     }
 
     pub fn run(self, files: Files) -> anyhow::Result<()> {
