@@ -1,8 +1,8 @@
 # Porcelain shell
 
-The desktop shell of [Porcelain OS](https://github.com/porcelain-os/porcelain-os): the
-wallpaper, the top bar, the dock and Settings now; the widget column, launcher and notifications later. It is
-written in Rust on the Wayland layer-shell protocol, so it runs on niri (Porcelain's compositor,
+The desktop of [Porcelain OS](https://github.com/porcelain-os/porcelain-os): the wallpaper, the top bar and
+the dock; Settings, Files, Disks, Text Editor and Viewer; the login screen, the password window and the
+Terminal commands. The widget column and notifications come later. It is written in Rust on the Wayland layer-shell protocol, so it runs on niri (Porcelain's compositor,
 [porcelain-os/niri](https://github.com/porcelain-os/niri)) and on other wlroots or Smithay
 compositors.
 

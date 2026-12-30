@@ -67,6 +67,10 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # Nobody notices when only this one no longer builds: the package goes without it.
+      - name: The pictures for the deck still build
+        run: cargo check --locked -p porcelain-shell --features preview
+
       # The tests above compare what we draw with the originals in icons/.
       - name: The icons' originals are Feather's and Lucide's
         run: |

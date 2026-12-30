@@ -11,6 +11,8 @@ use porcelain_ui::motion::{GLIDE, Tween};
 use porcelain_ui::paint::{self, TextStyle, px};
 use porcelain_ui::render::{Gpu, Rect, Target as RenderTarget};
 use porcelain_ui::theme::*;
+use unicode_normalization::UnicodeNormalization as _;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::dock::apps::{self, App, Picture};
 use crate::dock::tile::{self, Fits, Place};
@@ -46,13 +48,23 @@ const MAX_HEIGHT: f64 = PANEL_PADDING * 2.
 const ROW_FADE_MS: u64 = token::search::ROW_FADE_MS as u64;
 const HEIGHT_MS: u64 = token::search::RESIZE_MS as u64;
 
-/// How well an app matches `query` (lower case); 0 for no match. As in the approved demo:
-/// the name's start, a word's start, anywhere in the name, then a keyword's start.
+/// Text as search compares it: lower case and without accents, so that "kalkulacka" finds
+/// "Kalkulačka".
+fn plain(text: &str) -> String {
+    text.nfd()
+        .filter(|&letter| !is_combining_mark(letter))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// How well an app matches `query` (made [`plain`]); 0 for no match. As in the approved demo:
+/// the name's start, a word's start, anywhere in the name, then a keyword's start. Words in
+/// another order than the name's count too, just before the keywords.
 pub fn score(app: &App, query: &str) -> u32 {
     if query.is_empty() {
         return 1;
     }
-    let name = app.name.to_lowercase();
+    let name = plain(&app.name);
     if name.starts_with(query) {
         return 100u32.saturating_sub(name.chars().count() as u32).max(81);
     }
@@ -62,7 +74,11 @@ pub fn score(app: &App, query: &str) -> u32 {
     if name.contains(query) {
         return 60;
     }
-    if app.keywords.iter().any(|k| k.starts_with(query)) {
+    let mut words = query.split_whitespace();
+    if words.all(|word| name.split_whitespace().any(|w| w.starts_with(word))) {
+        return 50;
+    }
+    if app.keywords.iter().any(|k| plain(k).starts_with(query)) {
         return 40;
     }
     0
@@ -77,7 +93,7 @@ pub fn results<'a>(
     used: &Used,
     now: u64,
 ) -> Vec<&'a App> {
-    let query = query.trim().to_lowercase();
+    let query = plain(query.trim());
     let mut found: Vec<(&App, u32, f64)> = apps
         .values()
         .map(|a| (a, score(a, &query), used.points(&a.id, now)))
@@ -96,10 +112,10 @@ pub fn results<'a>(
     found.into_iter().map(|(a, _, _)| a).collect()
 }
 
-/// Where `query` first appears in `name`, ignoring case: a byte range of `name`, for drawing
+/// Where `query` first appears in `name`, ignoring case and accents: a byte range of `name`, for drawing
 /// the matched letters in medium weight.
 pub fn matched(name: &str, query: &str) -> Option<(usize, usize)> {
-    let query = query.trim().to_lowercase();
+    let query = plain(query.trim());
     if query.is_empty() {
         return None;
     }
@@ -110,7 +126,7 @@ pub fn matched(name: &str, query: &str) -> Option<(usize, usize)> {
         .collect();
     for (a, &start) in bounds.iter().enumerate() {
         for &end in &bounds[a + 1..] {
-            let part = name[start..end].to_lowercase();
+            let part = plain(&name[start..end]);
             if part == query {
                 return Some((start, end));
             }
@@ -652,6 +668,19 @@ mod tests {
     }
 
     #[test]
+    fn accents_and_the_order_of_words_dont_matter() {
+        let mut a = apps();
+        let calculator = app("kalk", "Kalkulačka", &["počítání"]);
+        a.insert(calculator.id.clone(), calculator);
+        assert_eq!(names(&a, "kalkulacka"), ["Kalkulačka"]);
+        assert_eq!(names(&a, "KALKULAČ"), ["Kalkulačka"]);
+        assert_eq!(names(&a, "poci"), ["Kalkulačka"]);
+        assert_eq!(names(&a, "éd"), ["Text Editor"]);
+        assert_eq!(names(&a, "editor te"), ["Text Editor"]);
+        assert!(names(&a, "editor kalk").is_empty());
+    }
+
+    #[test]
     fn used_apps_come_first() {
         let a = apps();
         let mut used = Used::default();
@@ -693,6 +722,7 @@ mod tests {
         assert_eq!(matched("Text Editor", "ed"), Some((5, 7)));
         assert_eq!(matched("Text Editor", "TE"), Some((0, 2)));
         assert_eq!(matched("Café", "fé"), Some((2, 5)));
+        assert_eq!(matched("Kalkulačka", "lacka"), Some((5, 11)));
         assert_eq!(matched("Terminal", "shell"), None);
         assert_eq!(matched("Terminal", ""), None);
     }

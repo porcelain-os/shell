@@ -45,6 +45,8 @@ struct State {
     drawn: Option<(u32, u32, f32)>,
     /// Goes to the conversation with greetd: an answer to what it asked.
     answers: Option<Sender<Option<String>>>,
+    /// Counts the conversations: one that was left for another person has no more to say.
+    talk: i32,
     done: PathBuf,
 }
 
@@ -244,13 +246,17 @@ impl Login {
         self.forget();
         // greetd waits for an answer already.
         if let Some(answers) = &self.state.borrow().answers
-            && self.window.get_hint() != "Password"
             && answers.send(Some(typed.clone())).is_ok()
         {
             return;
         }
         let (answers, answered) = channel();
-        self.state.borrow_mut().answers = Some(answers);
+        let talk = {
+            let mut state = self.state.borrow_mut();
+            state.answers = Some(answers);
+            state.talk += 1;
+            state.talk
+        };
         let window = self.window.as_weak();
         thread::spawn(move || {
             let mut asked = Asked {
@@ -274,19 +280,28 @@ impl Login {
                         }
                     }
                     .into(),
+                    talk,
                 );
             });
         });
     }
 
-    /// The conversation is over, with these words if nobody is logged in.
-    fn ended(&self, trouble: &str) {
+    /// Whatever was asked for: from here on it is a password again.
+    fn leave(&self) {
         self.state.borrow_mut().answers = None;
+        self.window.set_hint("Password".into());
+        self.window.set_secret(true);
+    }
+
+    /// The conversation is over, with these words if nobody is logged in.
+    fn ended(&self, trouble: &str, talk: i32) {
+        if talk != self.state.borrow().talk {
+            return;
+        }
+        self.leave();
         if !trouble.is_empty() {
             self.window.set_checking(false);
             self.window.set_wrong(true);
-            self.window.set_hint("Password".into());
-            self.window.set_secret(true);
             self.window.set_trouble(trouble.into());
             self.window.set_typed("".into());
             self.window.invoke_type();
@@ -329,6 +344,7 @@ pub fn run(done: &Path) -> anyhow::Result<()> {
             wallpaper: None,
             drawn: None,
             answers: None,
+            talk: 0,
             done: done.to_owned(),
         }),
         clock: Timer::default(),
@@ -346,6 +362,8 @@ pub fn run(done: &Path) -> anyhow::Result<()> {
     window.on_moved(with(|login| login.soften()));
     window.on_accepted(with(|login| login.accepted()));
     window.on_person_picked(with(|login| {
+        login.leave();
+        login.state.borrow_mut().talk += 1;
         login.window.set_typed("".into());
         login.forget();
         login.dress();
@@ -364,9 +382,9 @@ pub fn run(done: &Path) -> anyhow::Result<()> {
     }));
     window.on_ended({
         let login = Rc::downgrade(&login);
-        move |trouble| {
+        move |trouble, talk| {
             if let Some(login) = login.upgrade() {
-                login.ended(&trouble);
+                login.ended(&trouble, talk);
             }
         }
     });

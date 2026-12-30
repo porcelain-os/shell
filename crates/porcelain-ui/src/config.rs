@@ -41,7 +41,6 @@
 //! work. The bar and dock read the appearance and the pinned apps here.
 
 use std::collections::BTreeMap;
-use std::env;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -55,8 +54,8 @@ use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::apps;
 use crate::theme::Appearance;
+use crate::{apps, folders};
 
 /// The wallpapers of light and dark mode, from the OS image, and Porcelain's logo.
 pub const LIGHT_WALLPAPER: &str = "/usr/share/backgrounds/porcelain/porcelain-light.png";
@@ -617,16 +616,8 @@ impl<'de> Deserialize<'de> for After {
     }
 }
 
-pub fn user_config_dir() -> PathBuf {
-    env::var_os("XDG_CONFIG_HOME")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .unwrap_or_else(|| PathBuf::from("/nonexistent"))
-}
-
 pub fn dir() -> PathBuf {
-    user_config_dir().join("porcelain")
+    folders::config().join("porcelain")
 }
 
 pub fn path() -> PathBuf {

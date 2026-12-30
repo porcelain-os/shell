@@ -11,6 +11,7 @@ use std::{env, fs, io};
 
 use anyhow::{Context as _, bail};
 use porcelain_ui::apps::{self, App};
+use porcelain_ui::folders;
 use porcelain_ui::niri::{self, Window};
 use serde_json::json;
 
@@ -369,16 +370,8 @@ fn commands(exec: &str, targets: &[String], args: &[String]) -> Vec<Vec<String>>
 
 /// The app's .desktop file, the user's own before the system's.
 fn entry(id: &str) -> Option<PathBuf> {
-    let own = env::var_os("XDG_DATA_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".local/share")));
-    let system = env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|dirs| !dirs.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
-    own.into_iter()
-        .chain(system.split(':').map(PathBuf::from))
+    folders::all_data()
+        .into_iter()
         .map(|dir| dir.join(format!("applications/{id}.desktop")))
         .find(|path| path.is_file())
 }

@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -62,6 +63,8 @@ struct State {
     controls_shown: Option<Vec<Control>>,
     /// The folders of the Storage page.
     folders: Vec<Folder>,
+    /// Held while the Storage page counts. The thread that does it stops once this is gone.
+    counting: Option<Arc<()>>,
     /// Whether the person may allow the sudo mode of Files, and whether it is allowed.
     may_sudo: bool,
     sudo: bool,
@@ -125,6 +128,7 @@ pub fn run() -> anyhow::Result<()> {
         pages: Vec::new(),
         controls_shown: None,
         folders: Vec::new(),
+        counting: None,
         may_sudo: helper::may_offer(),
         sudo: false,
         controls: None,
@@ -337,6 +341,7 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
             shared.borrow_mut().outputs = outputs;
         }
         shared.borrow_mut().apps = apps::load_all();
+        shared.borrow_mut().counting = None;
         show(&window, &shared);
         if window.get_open() == "About" {
             read_about(&window);
@@ -473,7 +478,7 @@ fn read_controls(window: &ui::SettingsWindow) -> Controls {
         None => mix(&tint).color(),
     };
     Controls {
-        accent: Some(accent).filter(|_| tint.swatch != 0),
+        accent: (tint.swatch != 0).then_some(accent),
         mouse: pointer(page.get_mouse()),
         touchpad: pointer(page.get_touchpad()),
         repeat_wait: repeat.wait,
@@ -1108,9 +1113,13 @@ fn read_storage(window: &ui::SettingsWindow, state: &Shared) {
     page.set_disk_free_text(about::size(disk.free).into());
 
     let weak = window.as_weak();
+    let counting = Arc::new(());
+    let still = Arc::downgrade(&counting);
+    state.borrow_mut().counting = Some(counting);
     let spawned = thread::Builder::new()
         .name("storage".into())
         .spawn(move || {
+            let taken = |of: &[PathBuf]| storage::taken(of, || still.strong_count() > 0);
             let used = disk.total.saturating_sub(disk.free);
             let show = move |files: u64, trash: u64, apps: Option<u64>| {
                 let rest = used.saturating_sub(files + trash + apps.unwrap_or(0));
@@ -1133,7 +1142,9 @@ fn read_storage(window: &ui::SettingsWindow, state: &Shared) {
             };
             let (mut files, mut trash) = (0, 0);
             for (i, folder) in folders.iter().enumerate() {
-                let size = storage::taken(std::slice::from_ref(&folder.path));
+                let Some(size) = taken(std::slice::from_ref(&folder.path)) else {
+                    return;
+                };
                 match folder.name {
                     "Trash" => trash = size,
                     _ => files += size,
@@ -1157,8 +1168,9 @@ fn read_storage(window: &ui::SettingsWindow, state: &Shared) {
                     return;
                 }
             }
-            let apps = storage::taken(&storage::apps());
-            let _ = in_window(&weak, show(files, trash, Some(apps)));
+            if let Some(apps) = taken(&storage::apps()) {
+                let _ = in_window(&weak, show(files, trash, Some(apps)));
+            }
         });
     if let Err(err) = spawned {
         log::warn!("can't count what is on the disk: {err}");

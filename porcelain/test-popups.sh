@@ -28,15 +28,23 @@ NIRI_SOCKET=$(compgen -G "$dir/niri.*.sock")
 WAYLAND_DISPLAY=$(basename "$NIRI_SOCKET" | cut -d. -f2)
 export NIRI_SOCKET WAYLAND_DISPLAY
 
+# The dock is as wide as the apps in it: always these two, whatever is installed here.
+apps=$dir/.local/share/applications
+mkdir -p "$apps" "$dir/porcelain"
+for app in one two; do
+  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=true\n' "$app" > "$apps/$app.desktop"
+done
+echo '{ "dock": { "pinned": ["one", "two"] } }' > "$dir/porcelain/settings.json"
+
 # Moves like a mouse, in several steps: niri uses up the first one after a popup closes.
-click() {
+click() { # x y [button]
   local step
   for step in "-9999 -9999" "$1 $2" "2 0" "-2 0"; do
     # shellcheck disable=SC2086
     wlrctl pointer move $step
   done
   sleep 0.2
-  wlrctl pointer click left
+  wlrctl pointer click "${3:-left}"
   sleep 0.8
 }
 bell() { click 1574 15; }
@@ -44,6 +52,8 @@ control() { click 1546 15; }
 sound() { click 1518 15; }
 empty_bar() { click 400 15; }
 search() { click 800 857; }
+logo() { click 628 857; }
+app() { click 921 857 right; }
 super_d() { "$shell" --search; sleep 0.8; }
 
 # The popups open at the end, from the shell's own protocol log. Fails if two ever were.
@@ -92,4 +102,14 @@ check 0 bell super_d super_d
 check 1 super_d bell
 check 1 bell super_d bell search
 check 0 search empty_bar
+check 1 logo
+check 1 app
+check 1 logo app
+check 1 logo bell
+check 1 app control
+check 1 bell logo
+check 1 search app
+check 1 logo search
+check 1 app super_d
+check 0 app empty_bar
 exit $failed

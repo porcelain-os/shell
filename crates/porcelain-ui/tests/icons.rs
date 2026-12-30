@@ -134,6 +134,58 @@ fn icons_have_their_originals_shape() {
     }
 }
 
+/// Circles stay round at the sizes and scales that the screen has: the magnifier is the same
+/// when it's turned over its handle.
+#[test]
+fn the_magnifier_is_round() {
+    for size in 12..=32 {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let mut image =
+                paint::icon_sized(Icon::Search, f64::from(size), scale, Color::hex(0), None)
+                    .unwrap();
+            let (side, stride) = (image.width() as usize, image.stride() as usize);
+            let data = image.data().unwrap();
+            let at = |x: usize, y: usize| data[y * stride + x * 4 + 3];
+            for y in 0..side {
+                for x in 0..y {
+                    // Cairo's own rounding.
+                    let apart = at(x, y).abs_diff(at(y, x));
+                    assert!(apart < 24, "{size} at {scale}: {apart} at {x} {y}");
+                }
+            }
+        }
+    }
+}
+
+/// A half circle stays one when its ends move to whole pixels: the lock isn't squashed.
+#[test]
+fn the_lock_is_as_high_as_it_should_be() {
+    for size in 12..=32 {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let mut image =
+                paint::icon_sized(Icon::Lock, f64::from(size), scale, Color::hex(0), None).unwrap();
+            let (side, stride) = (image.width() as usize, image.stride() as usize);
+            let data = image.data().unwrap();
+            // The middle of the line at the top, on the grid at 2, and that of the body, at 11.
+            let column: Vec<_> = (0..side)
+                .map(|y| f64::from(data[y * stride + side / 2 * 4 + 3]))
+                .collect();
+            let line = |from: usize| {
+                let start = (from..side).find(|&y| column[y] > 0.).unwrap();
+                let end = (start..side).find(|&y| column[y] == 0.).unwrap();
+                let all: f64 = column[start..end].iter().sum();
+                let middle = (start..end).map(|y| (y as f64 + 0.5) * column[y]);
+                (middle.sum::<f64>() / all, end)
+            };
+            let (top, end) = line(0);
+            let (body, _) = line(end);
+            let off = (body - top) - 9. * side as f64 / 24.;
+            // Half a pixel for the ends, half a pixel for the width.
+            assert!(off.abs() < 1.1, "{size} at {scale}: {off}");
+        }
+    }
+}
+
 #[test]
 fn no_icon_is_left_out() {
     let source = include_str!("../src/paint.rs");

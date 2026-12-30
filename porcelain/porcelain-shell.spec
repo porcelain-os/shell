@@ -99,12 +99,12 @@ Requires:       mesa-dri-drivers
 Requires:       mesa-libEGL
 
 %description
-The Porcelain OS desktop shell, drawn on the GPU as layer-shell clients: the
-wallpaper, the top bar (workspaces, the date and time, Wi-Fi, sound, battery and
-notifications) and the dock (app search, pinned and open apps); and Settings, a
-window for the appearance, the displays and the dock. Also its Terminal
-commands: about, brew, ereset, lockdown, open, packets, speed, stimulant,
-unupdate and update.
+The Porcelain OS desktop, all but the compositor: the wallpaper with the files on
+it, the top bar with its menus and the control center, the dock with app search;
+Settings, Files, Disks, Text Editor and Viewer; the login screen, the password
+window, the picture while the computer starts; and the Terminal commands about,
+brew, ereset, help, lockdown, open, packets, speed, stimulant, unupdate and
+update.
 
 %prep
 %autosetup -n porcelain-shell-%{version} -a1

@@ -7,6 +7,7 @@ pub mod apps;
 pub mod autohide;
 pub mod canvas;
 pub mod config;
+pub mod folders;
 pub mod liquid;
 pub mod lockdown;
 pub mod login;

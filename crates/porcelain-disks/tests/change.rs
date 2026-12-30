@@ -632,6 +632,27 @@ fn sizes_break_off() {
     }
 }
 
+/// Someone unmounts it in a terminal, at the moment when it is to be changed.
+#[test]
+#[ignore = "porcelain/test-disks.sh runs it"]
+fn someone_else_closes_it() {
+    let disk = Made::new("closes", 300);
+    disk.does(&Change::FormatAll(new("A", Format::ExFat), Table::Dos))
+        .unwrap();
+    for turn in 0..60 {
+        let volume = &disk.now().parts[0].volume;
+        disk.disks.mount(volume).unwrap();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_micros(turn % 30 * 500));
+                let _ = Command::new("umount").arg(&volume.device).output();
+            });
+            let done = disk.does(&Change::Rename(volume.object.clone(), format!("N{turn}")));
+            assert_eq!(done, Ok(()), "turn {turn}");
+        });
+    }
+}
+
 /// Not a test: the program that breaks off in `sizes_break_off`.
 #[test]
 #[ignore = "part of sizes_break_off"]
