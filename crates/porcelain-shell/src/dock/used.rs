@@ -3,11 +3,12 @@
 //! `~/.local/state/porcelain/apps.json`, and holds nothing but the apps' names and two numbers.
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{env, fs};
 
 use anyhow::Context;
+use porcelain_ui::folders;
 use porcelain_ui::niri::Window;
 use serde::{Deserialize, Serialize};
 
@@ -39,19 +40,15 @@ pub fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn path() -> Option<PathBuf> {
-    let state = env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".local/state")))?;
-    Some(state.join("porcelain/apps.json"))
+fn path() -> PathBuf {
+    folders::state().join("porcelain/apps.json")
 }
 
 impl Used {
     /// What was saved. Nothing yet, or something broken, is an empty list.
     pub fn load() -> Self {
-        let apps = path()
-            .and_then(|p| fs::read_to_string(p).ok())
+        let apps = fs::read_to_string(path())
+            .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         Self {
@@ -107,7 +104,7 @@ impl Used {
         for id in forgotten {
             self.apps.remove(&id);
         }
-        let path = path().context("there is no home folder")?;
+        let path = path();
         let dir = path.parent().context("no folder")?;
         fs::create_dir_all(dir)?;
         let tmp = dir.join(".apps.json.tmp");

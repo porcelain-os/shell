@@ -24,7 +24,7 @@ use porcelain_files_engine::{
 use porcelain_files_helper::{self as helper, Refusal, Trouble as Refused, mode};
 use porcelain_theme::{desk, file, notice, space};
 use porcelain_ui::apps::{self, Picture};
-use porcelain_ui::config;
+use porcelain_ui::{config, folders};
 use rustix::event::{PollFd, PollFlags, poll};
 use serde::{Deserialize, Serialize};
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -117,12 +117,7 @@ impl Likes {
     }
 
     fn file(name: &str) -> PathBuf {
-        let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
-        let state = state.filter(|path| path.is_absolute());
-        state
-            .unwrap_or_else(|| places::home().join(".local/state"))
-            .join("porcelain")
-            .join(name)
+        folders::state().join("porcelain").join(name)
     }
 
     pub(crate) fn load() -> Self {

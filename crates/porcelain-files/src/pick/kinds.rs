@@ -12,6 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use porcelain_files_engine::Entry;
+use porcelain_ui::folders;
 use serde::{Deserialize, Serialize};
 
 const TEXT: &str = "text/plain";
@@ -49,16 +50,9 @@ impl Known {
     fn get() -> &'static Self {
         static KNOWN: OnceLock<Known> = OnceLock::new();
         KNOWN.get_or_init(|| {
-            let data = std::env::var_os("XDG_DATA_DIRS").unwrap_or_default();
-            let mut folders: Vec<PathBuf> = std::env::split_paths(&data).collect();
-            if folders.iter().all(|folder| folder.as_os_str().is_empty()) {
-                folders = vec!["/usr/local/share".into(), "/usr/share".into()];
-            }
-            let own = porcelain_files_engine::xdg("XDG_DATA_HOME", ".local/share");
-            folders.splice(0..0, own);
             let mut known = Self::default();
             // What comes first counts.
-            for folder in folders {
+            for folder in folders::all_data() {
                 let read = |name| fs::read_to_string(folder.join("mime").join(name));
                 known.add(
                     &read("globs2").unwrap_or_default(),

@@ -7,9 +7,8 @@ use std::process::{Command, Stdio};
 
 use porcelain_theme::LIGHT;
 use porcelain_ui::apps::{self, Picture};
+use porcelain_ui::folders;
 use porcelain_ui::paint;
-
-use crate::places;
 
 /// An app that opens files of a kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +53,7 @@ pub fn find(path: &Path) -> Openers {
 /// Every app that opens files at all, by name.
 pub fn all() -> Vec<Opener> {
     let mut all: Vec<Opener> = Vec::new();
-    for folder in folders() {
+    for folder in app_lists() {
         for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
             let id = entry.file_name().to_string_lossy().into_owned();
             // The same one again is further down in the list, and doesn't count.
@@ -82,9 +81,9 @@ pub fn start(id: &str, files: &[PathBuf]) -> bool {
 
 /// Whether someone said which app opens this kind: the person, or the system for them.
 pub fn is_set(kind: &str) -> bool {
-    let home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let home = home.unwrap_or_else(|| places::home().join(".config"));
-    let lists = [home, "/etc/xdg".into()].into_iter().chain(folders());
+    let lists = [folders::config(), "/etc/xdg".into()]
+        .into_iter()
+        .chain(app_lists());
     lists.into_iter().any(|folder| {
         let text = fs::read_to_string(folder.join("mimeapps.list"));
         text.is_ok_and(|text| sets(&text, kind))
@@ -180,7 +179,7 @@ impl App {
     }
 
     fn read(id: &str) -> Option<Self> {
-        let found = folders().find_map(|folder| {
+        let found = app_lists().find_map(|folder| {
             let path = folder.join(id);
             fs::read_to_string(&path).ok().map(|text| (path, text))
         });
@@ -212,14 +211,8 @@ impl App {
 }
 
 /// Where apps are listed, the person's own ones first.
-fn folders() -> impl Iterator<Item = PathBuf> {
-    let home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    let home = home.unwrap_or_else(|| places::home().join(".local/share"));
-    let system = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let system = Some(system).filter(|dirs| !dirs.is_empty());
-    let system = system.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let system: Vec<_> = system.split(':').map(PathBuf::from).collect();
-    let all = [home].into_iter().chain(system);
+fn app_lists() -> impl Iterator<Item = PathBuf> {
+    let all = folders::all_data().into_iter();
     all.map(|folder| folder.join("applications"))
 }
 

@@ -6,6 +6,7 @@ use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 
 use porcelain_disks::Volume;
+use porcelain_ui::folders::{self, Names};
 
 use crate::{Place, sticks};
 
@@ -25,37 +26,21 @@ pub struct Spot {
 /// The disk that the running system is on, whatever the installer called it.
 pub const SYSTEM: &str = "Porcelain";
 
-pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from)
-}
+pub use porcelain_ui::folders::home;
 
 /// The folder whose files are on the desktop.
 pub fn desktop() -> PathBuf {
-    let home = home();
-    let folder = user_folder(&user_dirs(&home), "DESKTOP", &home);
-    folder
-        .filter(|path| *path != home)
-        .unwrap_or_else(|| home.join("Desktop"))
-}
-
-/// What the user calls the usual folders.
-fn user_dirs(home: &Path) -> String {
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let config = config.unwrap_or_else(|| home.join(".config"));
-    fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default()
+    let folder = Names::load().folder("DESKTOP", "Desktop");
+    folder.unwrap_or_else(|| home().join("Desktop"))
 }
 
 /// Where the trash of the home folder's disk keeps what is in it.
 pub fn trash_files() -> PathBuf {
-    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    let data = data.filter(|path| path.is_absolute());
-    data.unwrap_or_else(|| home().join(".local/share"))
-        .join("Trash/files")
+    folders::data().join("Trash/files")
 }
 
 pub fn all(volumes: &[Volume]) -> Vec<Spot> {
-    let home = home();
-    let user = user_dirs(&home);
+    let names = Names::load();
     let mounts = fs::read("/proc/self/mountinfo").unwrap_or_default();
     let spot = |icon, name: &str, path: PathBuf, is_disk| Spot {
         icon,
@@ -65,7 +50,7 @@ pub fn all(volumes: &[Volume]) -> Vec<Spot> {
         stick: None,
         device: None,
     };
-    let mut spots = vec![spot("home", "Home", home.clone(), false)];
+    let mut spots = vec![spot("home", "Home", home(), false)];
     let folders = [
         ("monitor", "Desktop", "DESKTOP"),
         ("file-text", "Documents", "DOCUMENTS"),
@@ -75,11 +60,8 @@ pub fn all(volumes: &[Volume]) -> Vec<Spot> {
         ("film", "Videos", "VIDEOS"),
     ];
     for (icon, name, key) in folders {
-        let path = user_folder(&user, key, &home).unwrap_or_else(|| home.join(name));
-        // The home folder itself means that there is none.
-        if path != home && path.is_dir() {
-            spots.push(spot(icon, name, path, false));
-        }
+        let path = names.folder(key, name).filter(|path| path.is_dir());
+        spots.extend(path.map(|path| spot(icon, name, path, false)));
     }
     spots.push(Spot {
         icon: "trash-2",
@@ -114,19 +96,6 @@ pub fn all(volumes: &[Volume]) -> Vec<Spot> {
         });
     }
     spots
-}
-
-/// One line of user-dirs.dirs, like `XDG_MUSIC_DIR="$HOME/Music"`.
-fn user_folder(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
-    let start = format!("XDG_{key}_DIR=");
-    let line = text
-        .lines()
-        .find_map(|line| line.trim().strip_prefix(&start))?;
-    let path = line.trim().trim_matches('"').replace("\\", "");
-    match path.strip_prefix("$HOME") {
-        Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
-        None => Some(PathBuf::from(path)).filter(|path| path.is_absolute()),
-    }
 }
 
 /// Sticks and other disks that are in now, from what the system says is mounted, with their
@@ -229,17 +198,6 @@ pub fn way(spots: &[Spot], place: &Place) -> Vec<(String, Place)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn folders_of_the_user() {
-        let text = "# comment\nXDG_MUSIC_DIR=\"$HOME/Moje hudba\"\nXDG_VIDEOS_DIR=\"/big/v\"\nXDG_PICTURES_DIR=\"$HOME/\"\n";
-        let home = Path::new("/home/u");
-        let folder = |key| user_folder(text, key, home);
-        assert_eq!(folder("MUSIC"), Some("/home/u/Moje hudba".into()));
-        assert_eq!(folder("VIDEOS"), Some("/big/v".into()));
-        assert_eq!(folder("PICTURES"), Some("/home/u/".into()));
-        assert_eq!(folder("DOCUMENTS"), None);
-    }
 
     #[test]
     fn disks_that_are_in() {

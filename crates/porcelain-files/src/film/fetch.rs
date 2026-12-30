@@ -16,10 +16,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail, ensure};
+use porcelain_ui::folders;
 use porcelain_video::{Locked, Room, Start};
 use rustix::net::{AddressFamily, SocketType, netlink, socket};
-
-use crate::places;
 
 const NAME: &str = "org.freedesktop.Platform.codecs-extra";
 const SERIES: &str = "25.08-extra";
@@ -78,10 +77,7 @@ pub struct Flathub;
 
 /// Where the decoder is once it was downloaded.
 pub fn folder() -> PathBuf {
-    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    let data = data.filter(|path| path.is_absolute());
-    data.unwrap_or_else(|| places::home().join(".local/share"))
-        .join("porcelain/video-decoder")
+    folders::data().join("porcelain/video-decoder")
 }
 
 #[derive(Clone, Debug, PartialEq)]

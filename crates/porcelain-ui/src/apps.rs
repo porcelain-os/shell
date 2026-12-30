@@ -2,10 +2,10 @@
 //! (the icon theme spec's hicolor fallback, which is where apps install them).
 
 use std::collections::HashMap;
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::folders;
 use crate::paint::Icon;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,41 +64,19 @@ pub fn picture(icon: Option<&str>) -> Picture {
     }
 }
 
-/// `$XDG_DATA_HOME` then `$XDG_DATA_DIRS`, most important first.
-fn data_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    match env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
-        Some(home) => dirs.push(PathBuf::from(home)),
-        None => {
-            if let Some(home) = env::var_os("HOME") {
-                dirs.push(PathBuf::from(home).join(".local/share"));
-            }
-        }
-    }
-    let system = env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|d| !d.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
-    dirs.extend(
-        system
-            .split(':')
-            .filter(|d| !d.is_empty())
-            .map(PathBuf::from),
-    );
-    dirs
-}
-
 /// Whether there is such an app, by desktop entry id.
 pub fn is_installed(id: &str) -> bool {
     let file = format!("applications/{id}.desktop");
-    data_dirs().iter().any(|dir| dir.join(&file).is_file())
+    folders::all_data()
+        .iter()
+        .any(|dir| dir.join(&file).is_file())
 }
 
 /// Every visible app, by desktop entry id. Earlier data dirs win.
 pub fn load_all() -> HashMap<String, App> {
     let mut apps = HashMap::new();
     let mut hidden = Vec::new();
-    for dir in data_dirs() {
+    for dir in folders::all_data() {
         let Ok(entries) = fs::read_dir(dir.join("applications")) else {
             continue;
         };
@@ -232,7 +210,7 @@ pub fn find_icon(name: &str) -> Option<PathBuf> {
     if path.is_absolute() {
         return path.is_file().then(|| path.to_path_buf());
     }
-    let dirs = data_dirs();
+    let dirs = folders::all_data();
     let mut candidates = Vec::new();
     for dir in &dirs {
         candidates.push(dir.join(format!("icons/hicolor/scalable/apps/{name}.svg")));

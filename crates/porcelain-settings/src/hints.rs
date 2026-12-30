@@ -2,28 +2,17 @@
 //! setting, so it's kept in the user's state folder.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Context as _;
+use porcelain_ui::folders;
 
 /// How many openings of Settings explain what the Engine key is.
 const TIMES: u32 = 3;
 
 /// Whether to explain the Engine key now, which counts as one time.
 pub fn engine_key() -> bool {
-    match folder() {
-        Some(folder) => again(&folder.join("porcelain/engine-key-seen")),
-        None => true,
-    }
-}
-
-fn folder() -> Option<PathBuf> {
-    let absolute = |path: &PathBuf| path.is_absolute();
-    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
-    state.filter(absolute).or_else(|| {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        Some(home.filter(absolute)?.join(".local/state"))
-    })
+    again(&folders::state().join("porcelain/engine-key-seen"))
 }
 
 /// A count that can't be read or kept only means that it's explained once more.
