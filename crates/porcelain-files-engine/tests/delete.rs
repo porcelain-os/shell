@@ -164,14 +164,25 @@ fn only_what_was_asked_for() {
     }
 }
 
+/// Says so when it goes, also if a test fails: nobody waits for who isn't there anymore.
+struct Ends<'a>(&'a AtomicBool);
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Another program throws things away all the time, while the trash is emptied again and again.
 /// Only what was seen may go.
 #[test]
 fn what_comes_at_the_same_moment_stays() {
+    // So many more than one round before, however slow the disk is.
+    const AHEAD: usize = 400;
     let _turn = alone();
     for temp in places() {
         let (thrown, rounds) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        let done = AtomicBool::new(false);
+        let (thrown_all, over) = (AtomicBool::new(false), AtomicBool::new(false));
         let mut seen = Vec::new();
         let mut look = || {
             let all = from(&temp);
@@ -186,16 +197,23 @@ fn what_comes_at_the_same_moment_stays() {
         };
         thread::scope(|scope| {
             scope.spawn(|| {
+                let _ends = Ends(&thrown_all);
                 let mut n = 0;
-                // Until both were at it at once for a while, however busy the computer is.
-                while n < 1000 || rounds.load(Ordering::Relaxed) < 5 && n < 100_000 {
+                // Until both were at it at once for a while.
+                while n < 1000 || rounds.load(Ordering::Relaxed) < 5 {
+                    while n >= (rounds.load(Ordering::Relaxed) + 1) * AHEAD {
+                        if over.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        thread::yield_now();
+                    }
                     trash(&temp.file(&format!("{n}.txt"), n.to_string())).unwrap();
                     n += 1;
                 }
                 thrown.store(n, Ordering::Relaxed);
-                done.store(true, Ordering::Relaxed);
             });
-            while !done.load(Ordering::Relaxed) {
+            let _ends = Ends(&over);
+            while !thrown_all.load(Ordering::Relaxed) {
                 whole(delete(&look()));
                 rounds.fetch_add(1, Ordering::Relaxed);
             }
@@ -204,7 +222,6 @@ fn what_comes_at_the_same_moment_stays() {
         seen.sort();
         let all: Vec<_> = (0..thrown.into_inner()).collect();
         assert!(seen == all, "{} of {}", seen.len(), all.len());
-        assert!(rounds.into_inner() >= 5);
     }
 }
 

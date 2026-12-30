@@ -35,7 +35,7 @@ format() { # kind disk
     ext4) how=(mkfs.ext4 -qF) ;;
     xfs) how=(mkfs.xfs -qf) ;;
     btrfs) how=(mkfs.btrfs -qf) ;;
-    vfat) how=(mkfs.vfat -I -F 32) ;;
+    vfat) how=(mkfs.vfat -I -F 32 ${sectors_each:+-s $sectors_each}) ;;
     exfat) how=(mkfs.exfat) ;;
     # Without Q it writes all of the disk, and all of these are in memory.
     ntfs3) how=(mkfs.ntfs -qQF) ;;
@@ -61,7 +61,14 @@ options() { # as desktops mount them; sticks have no owners, so the one who moun
 # take minutes in the random tests, so only the disks that break off have it.
 flush() { [ "$1" != vfat ] || echo ,flush; }
 
-as_user() { setpriv --reuid "$uid" --regid "$gid" --clear-groups -- "$@"; }
+# One that waits forever is cut off while there is still time to say which.
+as_user() {
+  timeout 600 setpriv --reuid "$uid" --regid "$gid" --clear-groups -- "$@" || {
+    local why=$?
+    [ $why != 124 ] || echo "panicked at the time limit: 10 minutes for $*"
+    return $why
+  }
+}
 
 # Where cargo put the tests.
 binary() {
@@ -118,7 +125,9 @@ one_kind() { # kind
   local size=40
   case $kind in xfs) size=300 ;; btrfs) size=110 ;; esac
   if [ "$size" = 40 ]; then
-    make "$kind" $size "$at/small.img"
+    # FAT looks through all of a folder for every new file. With 4 KB for each, as sticks have it,
+    # the disk is full after 10,000 of them and not 80,000: seconds, not 14 minutes.
+    sectors_each=8 make "$kind" $size "$at/small.img"
     mount -t "$kind" -o "loop,discard,$(options "$kind")" "$at/small.img" "$at/small"
     chown "$uid:$gid" "$at/small" 2>/dev/null || true
     FILES_TEST_DISK=$at/small FILES_TEST_HOME=$at/home HOME=$at/home \
