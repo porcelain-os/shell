@@ -27,6 +27,8 @@ use crate::{Control, Fault, Phase, Problem, Quiet, Report, Step, Talk, name, sys
 pub(crate) const INFO: &str = ".trashinfo";
 /// So many notes are read by one thread.
 const FEW: usize = 512;
+/// So often a trash can be emptied right while something is on its way there.
+const TRIES: usize = 100;
 pub(crate) const TIME: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Something in the trash.
@@ -392,6 +394,32 @@ impl Bin {
         folder: bool,
         place: impl Fn(&Path, &Path) -> io::Result<()>,
     ) -> Result<Trashed, Fault> {
+        let files = || fs::metadata(self.folder.join("files")).map(|meta| meta.ino());
+        let mut before = files().ok();
+        for _ in 1..TRIES {
+            match self.take_once(path, name, folder, &place) {
+                Err(Fault::Gone) if fs::symlink_metadata(path).is_ok() => {}
+                result => return result,
+            }
+            // Whoever empties the trash gives it new folders. If it was still on its way to the old
+            // ones, it goes to the new ones.
+            let now = files().ok();
+            if now.is_some() && now == before {
+                return Err(Fault::Gone);
+            }
+            self.make()?;
+            before = files().ok();
+        }
+        self.take_once(path, name, folder, &place)
+    }
+
+    fn take_once(
+        &self,
+        path: &Path,
+        name: &OsStr,
+        folder: bool,
+        place: &impl Fn(&Path, &Path) -> io::Result<()>,
+    ) -> Result<Trashed, Fault> {
         let from = match &self.top {
             Some(top) => path.strip_prefix(top).unwrap_or(path),
             None => path,
@@ -431,7 +459,11 @@ impl Bin {
                     person::placed(&item);
                     return Err(error.into());
                 }
-                let _ = fs::remove_file(&info);
+                // Another one can have the name by now, if the trash was just emptied.
+                let number = |meta: io::Result<fs::Metadata>| meta.map(|meta| meta.ino()).ok();
+                if number(file.metadata()) == number(fs::symlink_metadata(&info)) {
+                    let _ = fs::remove_file(&info);
+                }
                 // Something without a note has the name.
                 if error.kind() == io::ErrorKind::AlreadyExists {
                     continue;
@@ -629,5 +661,59 @@ mod tests {
         assert_eq!(decode(text.as_bytes()).unwrap(), path);
         assert_eq!(decode(b"a%0"), None);
         assert_eq!(decode(b"a%00b"), None);
+    }
+
+    /// The trash is emptied between the note and the thing: its folders are other ones then.
+    #[test]
+    fn emptied_on_the_way() {
+        let at = std::env::temp_dir().join(format!("porcelain-way-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&at);
+        let bin = Bin {
+            folder: at.join("Trash"),
+            top: None,
+        };
+        bin.make().unwrap();
+        let thing = at.join("a.txt");
+        fs::write(&thing, "a").unwrap();
+        let tries = std::cell::Cell::new(0);
+        let emptied = |times: usize| {
+            let (tries, folder) = (&tries, &bin.folder);
+            move |from: &Path, to: &Path| {
+                tries.set(tries.get() + 1);
+                if tries.get() <= times {
+                    fs::remove_dir_all(folder)?;
+                }
+                sys::place(from, to)
+            }
+        };
+        let name = OsStr::new("a.txt");
+        let one = bin.take(&thing, name, false, emptied(2)).unwrap();
+        assert_eq!(tries.get(), 3);
+        assert_eq!(fs::read(&one.item).unwrap(), b"a");
+        assert_eq!(bin.read(&one.item).from.as_deref(), Some(&*thing));
+        // It has an end, and nothing is lost.
+        fs::write(&thing, "b").unwrap();
+        tries.set(0);
+        let result = bin.take(&thing, name, false, emptied(usize::MAX));
+        assert!(matches!(result, Err(Fault::Gone)), "{result:?}");
+        assert_eq!(tries.get(), TRIES);
+        assert_eq!(fs::read(&thing).unwrap(), b"b");
+        // Nobody waits for what isn't there, or for a disk that says so for no reason.
+        bin.make().unwrap();
+        for there in [true, false] {
+            tries.set(0);
+            let no = |_: &Path, _: &Path| {
+                tries.set(tries.get() + 1);
+                Err(Errno::NOENT.into())
+            };
+            if !there {
+                fs::remove_file(&thing).unwrap();
+            }
+            let result = bin.take(&thing, name, false, no);
+            assert!(matches!(result, Err(Fault::Gone)), "{result:?}");
+            assert_eq!(tries.get(), 1);
+        }
+        assert_eq!(fs::read_dir(bin.folder.join("info")).unwrap().count(), 0);
+        fs::remove_dir_all(&at).unwrap();
     }
 }
