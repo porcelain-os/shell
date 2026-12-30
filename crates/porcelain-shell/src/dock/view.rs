@@ -308,7 +308,7 @@ pub fn layout(
             width: search_width,
             height: SEARCH_HEIGHT,
             radius: FIELD_RADIUS,
-            color: model.look.background,
+            color: model.look.field(),
             shadow: false,
         },
         x: at(x),
@@ -421,7 +421,7 @@ pub fn layout(
     for (x, shown) in places {
         let t = &shown.tile;
         let w = TILE_SIZE * shown.grow;
-        let alpha = shown.grow as f32;
+        let alpha = seen(shown.grow);
         let target = Target::Tile(tile_id(&t.key));
         // Centered in its (growing) slot.
         let center = x + w / 2.;
@@ -571,6 +571,15 @@ struct Held {
     x: f64,
     /// It moved far enough to be dragged, to this place among the tiles.
     to: Option<usize>,
+}
+
+/// How far a tile's place has opened when the tile starts to fade in.
+const GROWN: f64 = 0.6; // not a design value
+
+/// How much of a tile can be seen while its place opens. Only once there is nearly room for it:
+/// before that it would lie over the ones next to it.
+fn seen(grow: f64) -> f32 {
+    ((grow - GROWN) / (1. - GROWN)).max(0.) as f32
 }
 
 /// How far the pointer moves before a click becomes a drag (logical pixels).
@@ -1025,6 +1034,12 @@ mod tests {
         let shown = view.shown(now);
         assert_eq!(shown.len(), 2);
         assert!(shown.iter().all(|t| t.grow == 1.));
+    }
+
+    #[test]
+    fn a_new_tile_waits_for_its_place() {
+        assert_eq!([0., 0.3, GROWN, 1.].map(seen), [0., 0., 0., 1.]);
+        assert!(seen(0.8) > 0.4);
     }
 
     #[test]
