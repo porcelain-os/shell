@@ -32,11 +32,10 @@ use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataD
 use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
 use smithay_client_toolkit::data_device_manager::data_source::{DataSourceHandler, DragSource};
 use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, WritePipe};
+use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
-use smithay_client_toolkit::seat::pointer::{
-    BTN_LEFT, PointerEvent, PointerEventKind, PointerHandler,
-};
+use smithay_client_toolkit::seat::pointer::BTN_LEFT;
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
@@ -46,7 +45,7 @@ use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::{
     wl_data_device, wl_data_source, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface,
 };
-use wayland_client::{Connection, EventQueue, Proxy as _, QueueHandle};
+use wayland_client::{Connection, EventQueue, Proxy as _, QueueHandle, WEnum};
 
 use crate::ui;
 
@@ -110,9 +109,11 @@ impl Drop for Drags {
 }
 
 impl Drags {
-    /// `over` runs on another thread.
+    /// `window` is what the mouse may be over already: the compositor says where it is only when it
+    /// comes to a window. `over` runs on another thread.
     pub fn follow(
         connection: Connection,
+        window: Option<wl_surface::WlSurface>,
         over: impl Fn(Over) + Send + 'static,
     ) -> anyhow::Result<Self> {
         let (tell, told) = channel::channel();
@@ -130,6 +131,7 @@ impl Drags {
             shm,
             device: None,
             pointer: None,
+            under: window,
             pressed: None,
             carry: None,
             dragged: None,
@@ -221,6 +223,8 @@ struct App {
     manager: DataDeviceManagerState,
     device: Option<DataDevice>,
     pointer: Option<wl_pointer::WlPointer>,
+    /// What the mouse is over.
+    under: Option<wl_surface::WlSurface>,
     /// The last press: where, and its number.
     pressed: Option<(wl_surface::WlSurface, u32)>,
     carry: Option<Carry>,
@@ -605,36 +609,45 @@ impl DataSourceHandler for App {
     }
 }
 
-impl PointerHandler for App {
-    fn pointer_frame(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
+/// Not the toolkit's: that one leaves out everything until the mouse comes to the window, and it may
+/// be there already.
+struct Mouse;
+
+impl Dispatch2<wl_pointer::WlPointer, App> for Mouse {
+    fn event(
+        &self,
+        app: &mut App,
         _: &wl_pointer::WlPointer,
-        events: &[PointerEvent],
+        event: wl_pointer::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
     ) {
-        for event in events {
-            match event.kind {
-                PointerEventKind::Press {
-                    button: BTN_LEFT,
-                    serial,
-                    ..
-                } => self.pressed = Some((event.surface.clone(), serial)),
-                PointerEventKind::Release {
-                    button: BTN_LEFT, ..
-                } => {
-                    self.pressed = None;
-                    self.carry = None;
+        match event {
+            wl_pointer::Event::Enter { surface, .. } => app.under = Some(surface),
+            wl_pointer::Event::Button {
+                button: BTN_LEFT,
+                serial,
+                state,
+                ..
+            } => {
+                if state == WEnum::Value(wl_pointer::ButtonState::Pressed) {
+                    app.pressed = app.under.clone().map(|surface| (surface, serial));
+                } else {
+                    app.pressed = None;
+                    app.carry = None;
                 }
-                PointerEventKind::Motion { .. } => {
-                    let inside = self.carry.as_ref().and_then(|carry| carry.inside);
-                    let (x, y) = event.position;
-                    if inside.is_some_and(|(w, h)| x < 0. || y < 0. || x >= w || y >= h) {
-                        self.start();
-                    }
-                }
-                _ => {}
             }
+            wl_pointer::Event::Motion {
+                surface_x: x,
+                surface_y: y,
+                ..
+            } => {
+                let inside = app.carry.as_ref().and_then(|carry| carry.inside);
+                if inside.is_some_and(|(w, h)| x < 0. || y < 0. || x >= w || y >= h) {
+                    app.start();
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -655,7 +668,7 @@ impl SeatHandler for App {
     ) {
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.device = Some(self.manager.get_data_device(qh, &seat));
-            self.pointer = self.seats.get_pointer(qh, &seat).ok();
+            self.pointer = Some(seat.get_pointer(qh, Mouse));
         }
     }
 

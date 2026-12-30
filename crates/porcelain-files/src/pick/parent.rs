@@ -99,7 +99,7 @@ pub fn connection(window: &slint::Window) -> anyhow::Result<Connection> {
 }
 
 /// The connection that a window has, and its surface there.
-fn surface(window: &slint::Window) -> anyhow::Result<(Connection, WlSurface)> {
+pub fn surface(window: &slint::Window) -> anyhow::Result<(Connection, WlSurface)> {
     let handle = window.window_handle();
     let RawWindowHandle::Wayland(surface) = handle.window_handle()?.as_raw() else {
         anyhow::bail!("our window isn't of Wayland");

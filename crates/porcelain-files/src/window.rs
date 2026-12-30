@@ -33,6 +33,7 @@ use slint::{
     Timer, VecModel, Weak,
 };
 use wayland_client::Connection;
+use wayland_client::protocol::wl_surface::WlSurface;
 
 use crate::desk::cells::{Cells, Grid};
 use crate::drags::{self, Carry, Drags, Over};
@@ -391,7 +392,8 @@ pub fn run(folder: Option<PathBuf>) -> anyhow::Result<()> {
     files.app.clean_up();
     let later = files.app.clone();
     parent::when_open(&files.window, move |_, connection| {
-        later.follow_drags(connection);
+        let surface = parent::surface(later.window().window()).map(|(_, surface)| surface);
+        later.follow_drags(connection, surface.ok());
     });
     files.window.run().context("the window stopped")?;
     // Before the window's connection.
@@ -421,7 +423,7 @@ impl Deleting {
 impl Files {
     /// For the desktop: files can come from other windows, and go there.
     pub(crate) fn drags(&self, connection: Connection) {
-        self.app.follow_drags(connection);
+        self.app.follow_drags(connection, None);
     }
 
     /// For tests: these sticks are in, and someone else takes care of them.
@@ -1087,10 +1089,10 @@ impl App {
 
     // ---- Dragging between windows
 
-    fn follow_drags(&self, connection: Connection) {
+    fn follow_drags(&self, connection: Connection, surface: Option<WlSurface>) {
         let over = self.over.clone();
         let window = self.window.clone();
-        let drags = Drags::follow(connection, move |what| {
+        let drags = Drags::follow(connection, surface, move |what| {
             over.lock().unwrap().push_back(what);
             let _ = window.upgrade_in_event_loop(|window| window.invoke_drag_news());
         });
