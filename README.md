@@ -72,14 +72,6 @@ of each minute, D-Bus signals (NetworkManager, UPower), PipeWire events (through
 PulseAudio interface), niri's IPC event stream, and inotify on the settings. Frames are drawn
 with OpenGL ES through EGL, and only the parts that changed are sent to the compositor.
 
-### Maximized windows
-
-When a window on its output is maximized, the bar gives up its space and slides off the top
-(220 ms, the calm glide) so the window takes the whole screen. Moving the mouse to the top edge
-brings it back over the window; it slides away again 0.5 s after the mouse leaves it (not while
-one of its menus is open). With Reduce motion it appears and goes at once. niri reports
-whether a window is maximized in its IPC (`is_maximized`, a Porcelain addition).
-
 ### Appearance
 
 Dark mode, Reduce transparency and Reduce motion are in the settings file (see
@@ -198,8 +190,7 @@ them.
   This is found out the first time an icon is shown, and again when the apps are read again.
 - No trash until there is a file manager.
 
-It slides away from maximized windows like the bar, coming back at the bottom edge. It never
-magnifies. Its namespace is `porcelain-dock`; niri blurs it with a 16 px corner radius.
+It never magnifies. Its namespace is `porcelain-dock`; niri blurs it with a 16 px corner radius.
 
 `porcelain-shell --preview-dock dock.png [--dark] [--scale 1.5] [--hover] [--grow 0..1]
 [--search QUERY] [--icon FILE]...` draws it with sample apps, with `--search` the results panel

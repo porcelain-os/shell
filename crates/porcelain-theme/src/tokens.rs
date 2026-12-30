@@ -976,6 +976,8 @@ pub mod space {
     pub const HUGE: f64 = 24.0;
     /// Space between windows placed side by side.
     pub const WINDOW_GAP: f64 = 16.0;
+    /// Around a maximized window: to the top bar, the dock and the sides. Whole pixels, the same on all sides.
+    pub const MAXIMIZED_GAP: f64 = 2.0;
 }
 
 pub mod icon {
@@ -1022,10 +1024,6 @@ pub mod motion {
     pub const SOLID_FADE_MS: u32 = 150;
     /// With Reduce motion, slides, scales, settles and stretches become a plain fade this long.
     pub const REDUCED_FADE_MS: u32 = 120;
-    /// The top bar and the dock slide away for a maximized window, and back.
-    pub const SLIDE_AWAY_MS: u32 = 220;
-    /// After the mouse leaves a top bar or dock that slid back, it slides away again after this.
-    pub const LEAVE_DELAY_MS: u32 = 500;
     /// A menu or popup opens: it fades in while growing from popup-from-scale.
     pub const POPUP_OPEN_MS: u32 = 140;
     /// A menu or popup opens: it fades in while growing from popup-from-scale.

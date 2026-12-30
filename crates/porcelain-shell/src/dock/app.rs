@@ -1,5 +1,4 @@
-//! The Wayland side: one layer-shell surface per output along the bottom, input, frame pacing,
-//! and sliding away from maximized windows.
+//! The Wayland side: one layer-shell surface per output along the bottom, input, and frame pacing.
 
 mod menu;
 
@@ -14,7 +13,6 @@ use std::time::{Duration, Instant};
 
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{LoopHandle, RegistrationToken};
-use porcelain_ui::autohide::AutoHide;
 use porcelain_ui::canvas::Canvas;
 use porcelain_ui::render::{Gpu, Target};
 use porcelain_ui::theme::{
@@ -54,12 +52,6 @@ use crate::dock::view::{
 
 /// The layer-shell namespace; niri's layer-rule matches it to blur behind the dock.
 pub const NAMESPACE: &str = "porcelain-dock";
-/// How often a slide is drawn: about once a frame at 60 Hz.
-const SLIDE_FRAME: Duration = Duration::from_millis(16); // not a design value: frame pacing
-
-/// The invisible strip at the bottom edge that brings a hidden dock back.
-pub const EDGE_NAMESPACE: &str = "porcelain-dock-edge";
-
 /// Open search: the results panel, an xdg_popup of one dock's layer surface, above its field.
 struct OpenSearch {
     /// The dock it belongs to, by output.
@@ -106,12 +98,6 @@ impl OpenSearch {
     }
 }
 
-struct Edge {
-    layer: LayerSurface,
-    target: Option<Target>,
-    width: u32,
-}
-
 struct Dock {
     output: wl_output::WlOutput,
     output_name: Option<String>,
@@ -127,12 +113,6 @@ struct Dock {
     view: DockView,
     frame_pending: bool,
     dirty: bool,
-    autohide: AutoHide,
-    edge: Option<Edge>,
-    exclusive: bool,
-    /// The last frame showed the slide's end (or no slide).
-    slide_settled: bool,
-    margin: i32,
 }
 
 impl Dock {
@@ -166,7 +146,6 @@ pub struct Panel {
     search: Option<OpenSearch>,
     menu: Option<menu::OpenMenu>,
     /// All windows are spread out: the dock is there, too.
-    overview: bool,
     /// The dock has the keyboard (search is open and focused): the caret blinks.
     search_focused: bool,
     /// What people open, for the order in search.
@@ -178,9 +157,6 @@ pub struct Panel {
     label_pending: Option<(usize, u64)>,
     label_timer: Option<RegistrationToken>,
     handle: LoopHandle<'static, Shell>,
-    hide_timer: Option<RegistrationToken>,
-    /// Drives auto-hide slides; frame callbacks stop once a surface is off screen.
-    slide_timer: Option<RegistrationToken>,
     appearance: Appearance,
     look: LookMotion,
     niri: niri::State,
@@ -244,7 +220,6 @@ impl Panel {
             xdg_shell,
             search: None,
             menu: None,
-            overview: false,
             search_focused: false,
             caret_timer: None,
             caret_blinks: 0,
@@ -252,8 +227,6 @@ impl Panel {
             label_pending: None,
             label_timer: None,
             handle,
-            hide_timer: None,
-            slide_timer: None,
             appearance,
             look: LookMotion::new(appearance),
             niri: niri::State::default(),
@@ -321,27 +294,6 @@ impl Panel {
         }
         self.niri = state;
         self.rebuild();
-
-        let now = Instant::now();
-        if self.overview != self.niri.overview {
-            self.overview = self.niri.overview;
-            let open = self.search.is_some() || self.menu.is_some();
-            for dock in &mut self.docks {
-                dock.autohide.set_held(self.overview || open, now);
-                dock.dirty = true;
-            }
-            self.redraw_all();
-        }
-        for i in 0..self.docks.len() {
-            let maximized = self.niri.maximized_on(self.docks[i].output_name.as_deref());
-            if self.docks[i].autohide.set_maximized(maximized, now) {
-                self.update_edge(i);
-                self.docks[i].dirty = true;
-                self.draw(i);
-            }
-        }
-        self.schedule_hide();
-        self.slide_soon();
     }
 
     /// The pinned apps were put in another order here.
@@ -413,7 +365,6 @@ impl Panel {
             self.model.reduce_motion = appearance.reduce_motion;
             for dock in &mut self.docks {
                 dock.view.invalidate();
-                dock.autohide.set_reduce_motion(appearance.reduce_motion);
             }
             self.redraw_all();
         }
@@ -426,19 +377,14 @@ impl Panel {
         }
     }
 
-    /// Whether a surface is one of the dock's: a dock, an edge strip, the search panel or the
-    /// name label.
+    /// Whether a surface is one of the dock's: a dock, the search panel or the name label.
     pub fn owns(&self, surface: &wl_surface::WlSurface) -> bool {
-        self.docks.iter().any(|d| {
-            d.layer.wl_surface() == surface
-                || d.edge
-                    .as_ref()
-                    .is_some_and(|e| e.layer.wl_surface() == surface)
-        }) || self
-            .search
-            .as_ref()
-            .and_then(|o| o.popup.as_ref())
-            .is_some_and(|p| p.wl_surface() == surface)
+        self.dock_index(surface).is_some()
+            || self
+                .search
+                .as_ref()
+                .and_then(|o| o.popup.as_ref())
+                .is_some_and(|p| p.wl_surface() == surface)
             || self.menu.as_ref().is_some_and(|menu| menu.is(surface))
             || self
                 .label
@@ -487,12 +433,6 @@ impl Panel {
         let output_name = info.as_ref().and_then(|i| i.name.clone());
         let scale120 = info.map_or(1, |i| i.scale_factor.max(1)) as u32 * 120;
         log::info!("dock on output {output_name:?}");
-        let mut autohide = AutoHide::default();
-        autohide.set_reduce_motion(self.appearance.reduce_motion);
-        autohide.set_maximized(
-            self.niri.maximized_on(output_name.as_deref()),
-            Instant::now(),
-        );
         self.docks.push(Dock {
             output,
             output_name,
@@ -506,14 +446,7 @@ impl Panel {
             view,
             frame_pending: false,
             dirty: true,
-            autohide,
-            edge: None,
-            exclusive: true,
-            slide_settled: true,
-            margin: DOCK_MARGIN as i32,
         });
-        let index = self.docks.len() - 1;
-        self.update_edge(index);
     }
 
     fn remove_dock(&mut self, index: usize) {
@@ -522,121 +455,11 @@ impl Panel {
         if let Some(target) = dock.target.take() {
             self.gpu.destroy_target(target);
         }
-        if let Some(mut edge) = dock.edge.take()
-            && let Some(target) = edge.target.take()
-        {
-            self.gpu.destroy_target(target);
-        }
         if let Some(f) = dock.fractional.take() {
             f.destroy();
         }
         if let Some(v) = dock.viewport.take() {
             v.destroy();
-        }
-    }
-
-    fn update_edge(&mut self, index: usize) {
-        let wants = self.docks[index].autohide.wants_edge();
-        let dock = &mut self.docks[index];
-        match (wants, dock.edge.is_some()) {
-            (true, false) => {
-                let surface = self.compositor.create_surface(&self.qh);
-                let layer = self.layer_shell.create_layer_surface(
-                    &self.qh,
-                    surface,
-                    Layer::Top,
-                    Some(EDGE_NAMESPACE),
-                    Some(&dock.output),
-                );
-                layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-                layer.set_size(0, 1);
-                layer.set_exclusive_zone(-1);
-                layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-                layer.commit();
-                dock.edge = Some(Edge {
-                    layer,
-                    target: None,
-                    width: 0,
-                });
-            }
-            (false, true) => {
-                if let Some(mut edge) = dock.edge.take()
-                    && let Some(target) = edge.target.take()
-                {
-                    self.gpu.destroy_target(target);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// One fully transparent row of pixels, there only to catch the mouse.
-    fn draw_edge(&mut self, index: usize) {
-        let Some(edge) = &mut self.docks[index].edge else {
-            return;
-        };
-        if edge.width == 0 {
-            return;
-        }
-        let surface = edge.layer.wl_surface().clone();
-        let width = edge.width as i32;
-        match &mut edge.target {
-            Some(target) => self.gpu.resize(target, width, 1),
-            None => match self.gpu.create_target(&surface, width, 1) {
-                Ok(target) => edge.target = Some(target),
-                Err(err) => {
-                    log::error!("can't draw the dock's edge: {err:#}");
-                    return;
-                }
-            },
-        }
-        let target = edge.target.as_ref().expect("created above");
-        if let Err(err) = self.gpu.present(target, [0.; 4], &[], None, &[]) {
-            log::error!("can't draw the dock's edge: {err:#}");
-        }
-    }
-
-    fn set_inside(&mut self, index: usize, inside: bool) {
-        self.docks[index]
-            .autohide
-            .set_inside(inside, Instant::now());
-        self.docks[index].dirty = true;
-        self.draw(index);
-        self.schedule_hide();
-        self.slide_soon();
-    }
-
-    fn schedule_hide(&mut self) {
-        if let Some(token) = self.hide_timer.take() {
-            self.handle.remove(token);
-        }
-        let Some(deadline) = self
-            .docks
-            .iter()
-            .filter_map(|d| d.autohide.deadline())
-            .min()
-        else {
-            return;
-        };
-        match self.handle.insert_source(
-            Timer::from_deadline(deadline),
-            |_, _, shell: &mut Shell| {
-                let app = &mut shell.dock;
-                app.hide_timer = None;
-                let now = Instant::now();
-                for i in 0..app.docks.len() {
-                    if app.docks[i].autohide.tick(now) {
-                        app.docks[i].dirty = true;
-                        app.draw(i);
-                    }
-                }
-                app.schedule_hide();
-                app.slide_soon();
-                TimeoutAction::Drop
-            },
-        ) {
-            Ok(token) => self.hide_timer = Some(token),
-            Err(err) => log::error!("can't set the auto-hide timer: {err}"),
         }
     }
 
@@ -649,12 +472,13 @@ impl Panel {
         let now = Instant::now();
         self.model.look = self.look.look(now);
         // The dock hugs its contents: as icons grow in or narrow away, so does the surface.
-        let mut moved = false;
         let want = dock.view.width(&self.model, now).ceil() as u32;
         if want != dock.width {
-            moved = true;
             dock.width = want;
             dock.layer.set_size(want, DOCK_HEIGHT);
+            // The new size only reaches niri with a commit, and an unchanged frame isn't presented:
+            // draw this one in full so it is.
+            dock.view.invalidate();
         }
         let (width, height) = (dock.physical(dock.width), dock.physical(DOCK_HEIGHT));
         if width <= 0 || height <= 0 {
@@ -673,30 +497,6 @@ impl Panel {
         }
         dock.dirty = false;
         let look_moving = self.look.animating(now);
-
-        // Auto-hide: give up the reserved space for a maximized window, and slide off the
-        // bottom edge.
-        let exclusive = dock.autohide.exclusive();
-        if exclusive != dock.exclusive {
-            moved = true;
-            dock.exclusive = exclusive;
-            dock.layer
-                .set_exclusive_zone(if exclusive { DOCK_HEIGHT as i32 } else { 0 });
-        }
-        let travel = f64::from(DOCK_HEIGHT + DOCK_MARGIN);
-        let margin = DOCK_MARGIN as i32 - (dock.autohide.amount(now) * travel).round() as i32;
-        if margin != dock.margin {
-            moved = true;
-            dock.margin = margin;
-            dock.layer.set_margin(0, 0, margin, 0);
-        }
-        let sliding = dock.autohide.animating(now);
-        dock.slide_settled = !sliding;
-        // The new zone and margin only reach niri with a commit, and an unchanged frame isn't
-        // presented: draw this one in full so it is.
-        if moved || sliding {
-            dock.view.invalidate();
-        }
 
         let scale = dock.scale();
         let logical = (dock.width as i32, DOCK_HEIGHT as i32);
@@ -719,36 +519,6 @@ impl Panel {
         dock.frame_pending = wants_frame;
         if let Err(err) = result {
             log::error!("can't draw the dock: {err:#}");
-        }
-        if sliding {
-            self.slide_soon();
-        }
-    }
-
-    /// Draws the next step of every auto-hide slide in about a frame's time. A timer, not frame
-    /// callbacks: niri sends none to a surface that is off screen, so a hidden dock could
-    /// never start sliding back. It runs only while something slides.
-    fn slide_soon(&mut self) {
-        if self.slide_timer.is_some() {
-            return;
-        }
-        let timer = Timer::from_duration(SLIDE_FRAME);
-        match self.handle.insert_source(timer, |_, _, shell: &mut Shell| {
-            let app = &mut shell.dock;
-            app.slide_timer = None;
-            let now = Instant::now();
-            for i in 0..app.docks.len() {
-                let d = &mut app.docks[i];
-                if d.autohide.animating(now) || !d.slide_settled {
-                    d.frame_pending = false;
-                    d.dirty = true;
-                    app.draw(i);
-                }
-            }
-            TimeoutAction::Drop
-        }) {
-            Ok(token) => self.slide_timer = Some(token),
-            Err(err) => log::error!("can't set the slide timer: {err}"),
         }
     }
 
@@ -844,7 +614,6 @@ impl Panel {
         dock.layer
             .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         dock.layer.commit();
-        dock.autohide.set_held(true, Instant::now());
         let view = Search::new(&self.apps, &self.used);
         let height = view.target_height() as u32;
         self.search = Some(OpenSearch {
@@ -866,7 +635,6 @@ impl Panel {
         }
         self.docks[index].dirty = true;
         self.draw(index);
-        self.slide_soon();
     }
 
     /// Creates the results panel's popup, grabbing with `serial`.
@@ -928,11 +696,8 @@ impl Panel {
             dock.layer
                 .set_keyboard_interactivity(KeyboardInteractivity::None);
             dock.layer.commit();
-            dock.autohide.set_held(self.overview, Instant::now());
             dock.dirty = true;
             self.draw(i);
-            self.schedule_hide();
-            self.slide_soon();
         }
     }
 
@@ -1102,18 +867,6 @@ impl Panel {
     }
 
     pub fn pointer_event(&mut self, event: &PointerEvent) {
-        if let Some(index) = self.docks.iter().position(|d| {
-            d.edge
-                .as_ref()
-                .is_some_and(|e| e.layer.wl_surface() == &event.surface)
-        }) {
-            match event.kind {
-                PointerEventKind::Enter { .. } => self.set_inside(index, true),
-                PointerEventKind::Leave { .. } => self.set_inside(index, false),
-                _ => {}
-            }
-            return;
-        }
         if (self.menu.as_ref()).is_some_and(|menu| menu.is(&event.surface)) {
             return self.menu_pointer(event);
         }
@@ -1198,17 +951,13 @@ impl Panel {
                 if let Some(pointer) = &self.pointer {
                     let _ = pointer.set_cursor(&self.conn, CursorIcon::Default);
                 }
-                self.set_inside(index, true);
                 self.docks[index].view.pointer_at(x, y)
             }
             PointerEventKind::Motion { .. } => {
                 let (view, now) = (&mut self.docks[index].view, Instant::now());
                 view.drag(&self.model, event.position.0, now) || view.pointer_at(x, y)
             }
-            PointerEventKind::Leave { .. } => {
-                self.set_inside(index, false);
-                self.docks[index].view.pointer_left()
-            }
+            PointerEventKind::Leave { .. } => self.docks[index].view.pointer_left(),
             PointerEventKind::Press {
                 button: BTN_LEFT,
                 serial,
@@ -1578,29 +1327,10 @@ impl Panel {
     pub fn layer_closed(&mut self, layer: &LayerSurface) {
         if let Some(i) = self.docks.iter().position(|d| &d.layer == layer) {
             self.remove_dock(i);
-        } else if let Some(dock) = self
-            .docks
-            .iter_mut()
-            .find(|d| d.edge.as_ref().is_some_and(|e| &e.layer == layer))
-            && let Some(mut edge) = dock.edge.take()
-            && let Some(target) = edge.target.take()
-        {
-            self.gpu.destroy_target(target);
         }
     }
 
-    pub fn layer_configure(&mut self, layer: &LayerSurface, configure: LayerSurfaceConfigure) {
-        if let Some(i) = self
-            .docks
-            .iter()
-            .position(|d| d.edge.as_ref().is_some_and(|e| &e.layer == layer))
-        {
-            if let Some(edge) = &mut self.docks[i].edge {
-                edge.width = configure.new_size.0;
-            }
-            self.draw_edge(i);
-            return;
-        }
+    pub fn layer_configure(&mut self, layer: &LayerSurface, _: LayerSurfaceConfigure) {
         let Some(i) = self.docks.iter().position(|d| &d.layer == layer) else {
             return;
         };

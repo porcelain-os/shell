@@ -28,10 +28,8 @@ pub struct Window {
     pub app_id: Option<String>,
     pub workspace_id: Option<u64>,
     pub is_focused: bool,
-    /// Porcelain's niri reports maximized windows; others don't, which reads as `false`.
-    #[serde(default)]
-    pub is_maximized: bool,
-    /// The same for windows that fill the whole screen.
+    /// Porcelain's niri reports windows that fill the whole screen; others don't, which reads as
+    /// `false`.
     #[serde(default)]
     pub is_fullscreen: bool,
 }
@@ -57,8 +55,6 @@ pub struct State {
     /// In the order niri reported them.
     pub windows: Vec<Window>,
     pub layouts: Layouts,
-    /// All windows are spread out (three fingers up).
-    pub overview: bool,
 }
 
 impl State {
@@ -75,19 +71,6 @@ impl State {
                 .iter()
                 .any(|w| w.is_fullscreen && w.workspace_id == Some(ws.id))
         })
-    }
-
-    /// Whether the active workspace on `output` holds a maximized window: then the top bar and
-    /// the dock slide out of the way.
-    pub fn maximized_on(&self, output: Option<&str>) -> bool {
-        self.workspaces
-            .iter()
-            .filter(|ws| ws.is_active && (output.is_none() || ws.output.as_deref() == output))
-            .any(|ws| {
-                self.windows
-                    .iter()
-                    .any(|w| w.is_maximized && w.workspace_id == Some(ws.id))
-            })
     }
 
     /// Applies one event line. Returns whether anything the shell uses changed.
@@ -170,8 +153,6 @@ impl State {
                 self.layouts.current = index as usize;
                 self.layouts.switches += 1;
             }
-        } else if let Some(overview) = event.get("OverviewOpenedOrClosed") {
-            self.overview = overview["is_open"] == true;
         } else {
             return false;
         }
@@ -375,13 +356,6 @@ mod tests {
     }
 
     #[test]
-    fn knows_when_the_windows_are_spread_out() {
-        let mut state = State::default();
-        assert!(state.apply(r#"{"OverviewOpenedOrClosed":{"is_open":true}}"#) && state.overview);
-        assert!(state.apply(r#"{"OverviewOpenedOrClosed":{"is_open":false}}"#) && !state.overview);
-    }
-
-    #[test]
     fn only_a_key_counts_as_switching_the_language() {
         let mut state = State::default();
         let changed = r#"{"KeyboardLayoutsChanged":{"keyboard_layouts":{"names":["English (US)","Czech"],"current_idx":0}}}"#;
@@ -415,24 +389,19 @@ mod tests {
         assert_eq!(state.focused_output(), Some("Virtual-1"));
         let window = r#"{"WindowOpenedOrChanged":{"window":{"id":5,"app_id":"mpv","workspace_id":1,"is_focused":true,"is_fullscreen":true}}}"#;
         assert!(state.apply(window));
-        assert!(state.full_screen() && !state.maximized_on(Some("Virtual-1")));
+        assert!(state.full_screen());
         assert!(state.apply(&window.replace("\"workspace_id\":1", "\"workspace_id\":3")));
         assert!(!state.full_screen(), "it's on the other screen");
     }
 
     #[test]
-    fn a_maximized_window_on_the_active_workspace() {
+    fn a_closed_window_is_gone() {
         let mut state = State::default();
         state.apply(&CHANGED.replace('\n', ""));
-        assert!(!state.maximized_on(Some("Virtual-1")));
         assert!(state.apply(
-            r#"{"WindowOpenedOrChanged":{"window":{"id":5,"title":"x","app_id":"foot","pid":1,"workspace_id":1,"is_focused":true,"is_floating":false,"is_urgent":false,"is_maximized":true,"layout":{}}}}"#
+            r#"{"WindowOpenedOrChanged":{"window":{"id":5,"title":"x","app_id":"foot","pid":1,"workspace_id":1,"is_focused":true,"is_floating":false,"is_urgent":false,"layout":{}}}}"#
         ));
-        assert!(state.maximized_on(Some("Virtual-1")));
-        assert!(!state.maximized_on(Some("HDMI-A-1")));
-        // Switching away from its workspace brings the bar back.
-        assert!(state.apply(r#"{"WorkspaceActivated":{"id":2,"focused":true}}"#));
-        assert!(!state.maximized_on(Some("Virtual-1")));
+        assert_eq!(state.windows.len(), 1);
         assert!(state.apply(r#"{"WindowClosed":{"id":5}}"#));
         assert!(state.windows.is_empty());
     }

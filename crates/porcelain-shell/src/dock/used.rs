@@ -151,7 +151,6 @@ mod tests {
             app_id: Some(app_id.into()),
             workspace_id: None,
             is_focused,
-            is_maximized: false,
             is_fullscreen: false,
         };
         let first = window(1, "foot", true);

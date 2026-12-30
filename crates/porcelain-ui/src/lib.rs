@@ -4,7 +4,6 @@
 
 pub mod about;
 pub mod apps;
-pub mod autohide;
 pub mod canvas;
 pub mod config;
 pub mod folders;
