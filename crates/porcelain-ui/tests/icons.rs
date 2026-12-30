@@ -133,6 +133,29 @@ fn icons_have_their_originals_shape() {
     }
 }
 
+/// Circles stay round at the sizes and scales that the screen has: the magnifier is the same
+/// when it's turned over its handle.
+#[test]
+fn the_magnifier_is_round() {
+    for size in 12..=32 {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let mut image =
+                paint::icon_sized(Icon::Search, f64::from(size), scale, Color::hex(0), None)
+                    .unwrap();
+            let (side, stride) = (image.width() as usize, image.stride() as usize);
+            let data = image.data().unwrap();
+            let at = |x: usize, y: usize| data[y * stride + x * 4 + 3];
+            for y in 0..side {
+                for x in 0..y {
+                    // Cairo's own rounding.
+                    let apart = at(x, y).abs_diff(at(y, x));
+                    assert!(apart < 24, "{size} at {scale}: {apart} at {x} {y}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn no_icon_is_left_out() {
     let source = include_str!("../src/paint.rs");

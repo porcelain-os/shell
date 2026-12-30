@@ -893,9 +893,7 @@ fn draw_feather(p: &Pen, icon: Icon) {
         Icon::Edit3 => p.path("M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"),
         Icon::Eye => {
             p.path("M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z");
-            p.move_to(15., 12.);
-            p.arc_to(3., false, true, 9., 12.);
-            p.arc_to(3., false, true, 15., 12.);
+            p.circle(12., 12., 3.);
         }
         Icon::Globe => {
             p.circle(12., 12., 10.);
@@ -906,9 +904,7 @@ fn draw_feather(p: &Pen, icon: Icon) {
             }
         }
         Icon::Search => {
-            p.move_to(19., 11.);
-            p.arc_to(8., false, true, 3., 11.);
-            p.arc_to(8., false, true, 19., 11.);
+            p.circle(11., 11., 8.);
             p.line(21., 21., 16.65, 16.65);
         }
         Icon::Square => p.rect(3., 3., 18., 18., 2.),
@@ -1032,9 +1028,7 @@ fn draw_feather(p: &Pen, icon: Icon) {
         }
         Icon::Speaker => {
             p.rect(4., 2., 16., 20., 2.);
-            p.move_to(8., 14.);
-            p.arc_to(4., false, true, 16., 14.);
-            p.arc_to(4., false, true, 8., 14.);
+            p.circle(12., 14., 4.);
             p.dot(12., 6.);
         }
         Icon::Headphones => {
