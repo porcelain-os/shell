@@ -91,8 +91,8 @@ pub fn apps() -> [PathBuf; 2] {
 }
 
 /// How much is taken up in these folders. Files with several names count once, and other disks not at
-/// all.
-pub fn taken(folders: &[PathBuf]) -> u64 {
+/// all. `None` once nobody wants to know it anymore.
+pub fn taken(folders: &[PathBuf], wanted: impl Fn() -> bool) -> Option<u64> {
     let mut seen = HashSet::new();
     let mut taken = 0;
     for folder in folders {
@@ -102,6 +102,9 @@ pub fn taken(folders: &[PathBuf]) -> u64 {
         let disk = start.dev();
         let mut left = vec![folder.clone()];
         while let Some(folder) = left.pop() {
+            if !wanted() {
+                return None;
+            }
             let Ok(entries) = fs::read_dir(&folder) else {
                 continue;
             };
@@ -122,7 +125,7 @@ pub fn taken(folders: &[PathBuf]) -> u64 {
             }
         }
     }
-    taken
+    Some(taken)
 }
 
 #[cfg(test)]
@@ -146,13 +149,15 @@ mod tests {
         let inside = folder.join("a/b");
         fs::create_dir_all(&inside).unwrap();
         fs::write(inside.join("one"), vec![1; 100_000]).unwrap();
-        let once = taken(std::slice::from_ref(&folder));
+        let count = |of: &Path| taken(&[of.to_owned()], || true).unwrap();
+        let once = count(&folder);
         assert!((100_000..200_000).contains(&once), "{once}");
         fs::hard_link(inside.join("one"), folder.join("again")).unwrap();
         std::os::unix::fs::symlink("/usr", folder.join("link")).unwrap();
-        let again = taken(std::slice::from_ref(&folder));
+        let again = count(&folder);
         assert!(again - once < 10_000, "{again}");
-        assert_eq!(taken(&[folder.join("none")]), 0);
+        assert_eq!(count(&folder.join("none")), 0);
+        assert_eq!(taken(std::slice::from_ref(&folder), || false), None);
         fs::remove_dir_all(folder).unwrap();
     }
 }
