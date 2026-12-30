@@ -92,7 +92,8 @@ pub const ROW_FADE_MS: u64 = menu::ROW_FADE_MS as u64;
 pub const MENU_RESIZE_MS: u64 = menu::RESIZE_MS as u64;
 /// The password field.
 pub const FIELD_HEIGHT: f64 = menu::FIELD_HEIGHT;
-pub const FIELD_RADIUS: f64 = token::radius::BUTTON;
+/// Round at the ends, like every field.
+pub const FIELD_RADIUS: f64 = token::radius::CONTROL;
 pub const FIELD_ROW_HEIGHT: f64 = menu::FIELD_ROW_HEIGHT;
 /// At most this many Wi-Fi networks are listed.
 pub const MAX_NETWORKS: usize = menu::MAX_NETWORKS;
@@ -357,6 +358,12 @@ impl Look {
         }
     }
 
+    /// The dock's search field: glass on glass. On a solid color it is a well, or nobody would see it.
+    pub fn field(&self) -> Color {
+        let well = over(self.palette.well, self.palette.solid);
+        self.background.mix(well, self.solid)
+    }
+
     /// An app tile's glass: its face from the top left to the bottom right (the tint, or solid with
     /// Reduce transparency), and the light along its edge. `opposite` says in which modes, light
     /// and dark, it's the opposite tile.
@@ -420,5 +427,26 @@ impl LookMotion {
 
     pub fn animating(&self, now: Instant) -> bool {
         !(self.dark.done(now) && self.solid.done(now))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a solid bar, too, the search field can be told from what is around it.
+    #[test]
+    fn the_search_field_can_be_seen() {
+        for dark_mode in [false, true] {
+            let look = Look::of(Appearance {
+                dark_mode,
+                reduce_transparency: true,
+                ..Appearance::default()
+            });
+            let (field, bar) = (look.field(), look.background);
+            let apart = [field.r - bar.r, field.g - bar.g, field.b - bar.b].map(f32::abs);
+            assert!(apart.iter().all(|by| *by > 0.03), "{dark_mode}: {apart:?}");
+            assert_eq!(field.a, 1.);
+        }
     }
 }

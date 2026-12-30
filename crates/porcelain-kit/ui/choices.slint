@@ -616,7 +616,8 @@ export component ColorDot inherits Press {
         height: self.width;
         border-radius: self.width / 2;
         border-width: Tokens.choice-line;
-        border-color: root.value;
+        // Some of the colors would be lost on dark glass.
+        border-color: Colors.accent;
     }
     Rectangle {
         width: Tokens.choice-color;
