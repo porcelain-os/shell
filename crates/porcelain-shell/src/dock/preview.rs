@@ -85,6 +85,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         dark_mode: options.dark,
         reduce_transparency: options.reduce_transparency,
         reduce_motion: false,
+        accent: None,
     };
     let tile = |key: &str, icon, open: bool| Tile {
         key: key.into(),
@@ -100,6 +101,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         picture: Picture::Glyph(icon),
         windows: if open { vec![1] } else { Vec::new() },
         exec: Vec::new(),
+        id: Some(key.into()),
     };
     let model = Model {
         tiles: vec![
@@ -116,6 +118,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             picture: Picture::Image(file.clone()),
             windows: Vec::new(),
             exec: Vec::new(),
+            id: None,
         }))
         .chain([tile("window:unknown", Icon::Square, true)])
         .collect(),
