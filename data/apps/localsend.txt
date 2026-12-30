@@ -1,0 +1,7 @@
+name = LocalSend
+deb = localsend
+rpm = localsend localsend_app
+from = localsend.org github.com/localsend/localsend release-assets.githubusercontent.com/github-production-release-asset/578822531
+deb update = github localsend/localsend -linux-x86-64.deb
+rpm update = github localsend/localsend -linux-x86-64.rpm
+deb update aarch64 = github localsend/localsend -linux-arm-64.deb

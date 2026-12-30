@@ -1,0 +1,12 @@
+[Unit]
+Description=Updates the apps that people installed, every day
+
+[Timer]
+OnCalendar=daily
+# Not all computers at once.
+RandomizedDelaySec=1h
+# If the computer was off, once it is on again.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

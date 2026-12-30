@@ -1,0 +1,6 @@
+name = VirtualBox
+deb = virtualbox-7.0 virtualbox-7.1 virtualbox-7.2
+rpm = VirtualBox-7.0 VirtualBox-7.1 VirtualBox-7.2
+from = virtualbox.org
+needs = a driver
+instead = GNOME Boxes

@@ -10,12 +10,14 @@ repository.workspace = true
 rust-version = "1.95"
 
 [dependencies]
+porcelain-apps.workspace = true
 porcelain-disks.workspace = true
 porcelain-files-engine.workspace = true
 porcelain-files-helper.workspace = true
 porcelain-kit.workspace = true
 porcelain-pdf.workspace = true
 porcelain-portal.workspace = true
+porcelain-room.workspace = true
 porcelain-text.workspace = true
 porcelain-theme.workspace = true
 porcelain-ui.workspace = true

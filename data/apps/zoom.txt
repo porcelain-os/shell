@@ -1,0 +1,6 @@
+name = Zoom
+deb = zoom
+rpm = zoom
+from = zoom.us
+deb update = https://zoom.us/client/latest/zoom_amd64.deb
+rpm update = https://zoom.us/client/latest/zoom_x86_64.rpm

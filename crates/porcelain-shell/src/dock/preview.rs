@@ -102,6 +102,8 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         windows: if open { vec![1] } else { Vec::new() },
         exec: Vec::new(),
         id: Some(key.into()),
+        installed: None,
+        in_background: false,
     };
     let model = Model {
         tiles: vec![
@@ -119,6 +121,8 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             windows: Vec::new(),
             exec: Vec::new(),
             id: None,
+            installed: None,
+            in_background: false,
         }))
         .chain([tile("window:unknown", Icon::Square, true)])
         .collect(),
@@ -253,6 +257,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             icon: Some(icon.into()),
             wm_class: None,
             keywords: words.iter().map(|w| (*w).to_owned()).collect(),
+            installed: None,
         };
         let apps: std::collections::HashMap<String, crate::dock::apps::App> = [
             sample(

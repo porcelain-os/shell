@@ -407,6 +407,11 @@ is one now, `right_click` whether one can do both right clicks (niri's `Touchpad
 an older niri doesn't), `touchpad_buttons` whether one has real buttons, and `sleep` whether the
 computer can. `porcelain_settings::layouts` lists the keyboard layouts with their names.
 
+## Apps from the internet
+A double click on a `.deb` or `.rpm` file opens `porcelain-files --install file`. The work is done by
+[`crates/porcelain-apps`](crates/porcelain-apps/README.md): a small Debian and a small Fedora in the person's own
+folder, each downloaded when it is first needed. `data/apps` is what we know about some apps.
+
 ## The password window
 
 It asks for the password when a program needs an administrator. `crates/porcelain-password` has two
@@ -506,6 +511,8 @@ settings file says after each.
 with a stand-in for greetd. It writes to system folders, so it only runs in a container.
 `porcelain/test-text.sh target/release/porcelain-files` writes in the Text Editor, saves, opens its
 menu, and ends it in the middle of a sentence to see that the text comes back.
+`porcelain/test-apps.sh target/release` installs small apps in both ways, with everything that can go wrong. It needs a
+computer of its own, like a container.
 `porcelain/test-viewer.sh target/release/porcelain-files` opens pictures and PDFs in the Viewer with
 the real loaders, looks at the colors on the screen, and checks that what reads them has no network.
 For PDFs, `porcelain-pdf-reader` has to be next to it. With `VIDEO_DECODER=folder` it plays videos, too;

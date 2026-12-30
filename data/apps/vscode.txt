@@ -1,0 +1,4 @@
+name = Visual Studio Code
+deb = code
+rpm = code
+from = code.visualstudio.com vscode.download.prss.microsoft.com

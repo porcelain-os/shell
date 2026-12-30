@@ -1,0 +1,12 @@
+[Unit]
+Description=Updates the apps that people installed
+# Nobody installed any.
+ConditionPathExists=%h/.local/share/porcelain-apps/apps.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/porcelain-apps update
+Slice=background.slice
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle

@@ -1,0 +1,174 @@
+// Installing an app from a file, and uninstalling one. Looks like the design kit's question, but as
+// a window of its own, as nothing of ours may be open.
+import {
+    Tokens, Colors, Theme, Edge, Icon, Large, Words, Button, Progress,
+} from "@porcelain";
+
+export component InstallWindow inherits Window {
+    in property <string> heading;
+    in property <string> text;
+    in property <string> warning;
+    // Without one, it's a box.
+    in property <image> picture;
+    in property <bool> has-picture;
+    // Below 0 there is nothing to wait for.
+    in property <float> part: -1;
+    in property <string> other;
+    in property <string> main;
+    in property <bool> red;
+    out property <float> scale: 1phx / 1px;
+    out property <length> wanted-height: ceil(card.preferred-height / 1px) * 1px;
+    out property <length> picture-size: Tokens.app-tile-size;
+    callback other-clicked;
+    callback main-clicked;
+    callback left;
+    callback news;
+
+    title: root.heading;
+    no-frame: true;
+    background: transparent;
+    default-font-family: Tokens.font-family;
+    default-font-size: Tokens.font-interface;
+    width: Tokens.dialog-width;
+    height: root.wanted-height;
+    forward-focus: keys;
+
+    private property <bool> is-dark: Theme.dark;
+    changed is-dark => {
+        Colors.dark = Theme.dark ? 1 : 0;
+    }
+    private property <bool> is-solid: Theme.solid;
+    changed is-solid => {
+        Theme.solid-amount = Theme.solid ? 1 : 0;
+    }
+    init => {
+        Colors.dark = Theme.dark ? 1 : 0;
+        Theme.solid-amount = Theme.solid ? 1 : 0;
+    }
+
+    /// The keyboard starts at the main button again, as there are others now.
+    public function begin-again() {
+        Theme.keyboard = false;
+        keys.focus();
+    }
+
+    function step(forward: bool) {
+        Theme.keyboard = true;
+        Theme.step-keyboard(forward);
+    }
+
+    keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        focus-on-click: false;
+        accessible-role: AccessibleRole.groupbox;
+        accessible-label: root.heading;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.left();
+            } else if event.text == Key.Return {
+                // Never for what can't be undone.
+                if !root.red && root.main != "" {
+                    root.main-clicked();
+                }
+            } else if event.text == Key.Tab || event.text == Key.Backtab {
+                root.step(event.text == Key.Tab && !event.modifiers.shift);
+            }
+            return accept;
+        }
+        // niri blurs what is behind it.
+        Rectangle {
+            border-radius: Tokens.radius-dialog;
+            background: Theme.solid ? Colors.solid : Colors.menu-tint;
+        }
+        Edge {
+            width: 100%;
+            height: 100%;
+            radius: Tokens.radius-dialog;
+            line: Theme.solid ? Colors.line : Colors.menu-edge;
+            start: Colors.menu-rim-start;
+            middle: Colors.menu-rim-middle;
+            end: Colors.menu-rim-end;
+        }
+        card := VerticalLayout {
+            padding: Tokens.dialog-padding;
+            spacing: Tokens.dialog-gap;
+            HorizontalLayout {
+                spacing: Tokens.space-medium;
+                VerticalLayout {
+                    alignment: center;
+                    if root.has-picture: Image {
+                        width: root.picture-size;
+                        height: root.picture-size;
+                        source: root.picture;
+                    }
+                    if !root.has-picture: Rectangle {
+                        width: root.picture-size;
+                        height: root.picture-size;
+                        border-radius: Tokens.app-tile-radius;
+                        background: Colors.groove;
+                        Icon {
+                            name: "package";
+                            size: Tokens.app-tile-symbol;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: Tokens.space-tight;
+                    Large {
+                        text: root.heading;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                    if root.text != "": Words {
+                        text: root.text;
+                        color: Colors.menu-secondary-text;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                }
+            }
+            if root.warning != "": HorizontalLayout {
+                padding-top: Tokens.space-small;
+                spacing: Tokens.space-snug;
+                alignment: start;
+                Icon {
+                    name: "alert-triangle";
+                    size: Tokens.bar-icon-size;
+                    ink: Colors.text;
+                }
+                Words {
+                    text: root.warning;
+                    color: Colors.text;
+                }
+            }
+            if root.part >= 0: VerticalLayout {
+                padding-top: Tokens.space-small;
+                Progress {
+                    value: root.part;
+                }
+            }
+            if root.other != "" || root.main != "": HorizontalLayout {
+                padding-top: Tokens.dialog-buttons-gap;
+                alignment: end;
+                spacing: Tokens.dialog-gap;
+                if root.other != "": Button {
+                    text: root.other;
+                    clicked => {
+                        root.other-clicked();
+                    }
+                }
+                if root.main != "": Button {
+                    text: root.main;
+                    main: !root.red;
+                    red: root.red;
+                    clicked => {
+                        root.main-clicked();
+                    }
+                }
+            }
+        }
+    }
+}

@@ -116,6 +116,32 @@ fn run() -> anyhow::Result<()> {
         Err(err) => log::warn!("can't watch the settings file: {err}"),
     }
 
+    // Apps come and go, and run without a window.
+    let apps = porcelain_apps::store::data().ok();
+    let watched: [(_, fn(&mut Shell)); 2] = [
+        (apps.map(|data| data.join("applications")), |shell| {
+            shell.apps_changed();
+        }),
+        (porcelain_apps::running::folder(), |shell| {
+            shell.running_changed();
+        }),
+    ];
+    for (folder, changed) in watched {
+        let watcher = folder.map(|folder| config::Watcher::of(&folder));
+        let Some(Ok(watcher)) = watcher else {
+            log::warn!("can't watch the apps");
+            continue;
+        };
+        let source = Generic::new(watcher, Interest::READ, Mode::Level);
+        handle
+            .insert_source(source, move |_, watcher, shell: &mut Shell| {
+                watcher.drain();
+                changed(shell);
+                Ok(PostAction::Continue)
+            })
+            .map_err(|err| anyhow::anyhow!("{}", err.error))?;
+    }
+
     // `porcelain-shell --search` (Super+D) knocks here.
     let path = dock::socket_path();
     let _ = std::fs::remove_file(&path);

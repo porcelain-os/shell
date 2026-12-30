@@ -1,0 +1,11 @@
+[Desktop Entry]
+# Porcelain OS: what opens apps from the internet. A part of Files.
+Type=Application
+Exec=porcelain-files --install %f
+Icon=porcelain-files
+Terminal=false
+NoDisplay=true
+MimeType=application/vnd.debian.binary-package;application/x-rpm;
+StartupWMClass=porcelain-install
+
+Name=Apps

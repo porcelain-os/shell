@@ -1,0 +1,3 @@
+name = Spotify
+deb = spotify-client
+from = spotify.com

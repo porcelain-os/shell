@@ -1,0 +1,5 @@
+name = Proton VPN
+deb = proton-vpn-gnome-desktop proton-vpn-gtk-app protonvpn-stable-release
+rpm = proton-vpn-gnome-desktop proton-vpn-gtk-app protonvpn-stable-release
+from = protonvpn.com proton.me
+needs = the system

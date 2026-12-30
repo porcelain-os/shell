@@ -154,6 +154,25 @@ jobs:
           dnf5 -y install tzdata
           cargo test --locked -p porcelain-settings --test night_light -- --ignored
 
+  # Apps from .deb and .rpm files: installed, started, updated and uninstalled by an ordinary person.
+  apps:
+    name: Apps from .deb and .rpm files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - name: Try small apps of both kinds
+        run: |
+          # Ubuntu lets only programs it knows make rooms of their own. Porcelain OS lets all.
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          docker run --rm --privileged -v "$PWD:/src" -w /src quay.io/fedora/fedora:45 bash -c '
+            dnf5 -y -q install --setopt=install_weak_deps=False bubblewrap cargo curl desktop-file-utils gcc \
+              libcap python3 rpm-build shadow-utils skopeo util-linux &&
+            cargo build --locked -p porcelain-apps && porcelain/test-apps.sh target/debug'
+
   # Files' engine on real disks: every kind, full ones, and one that is pulled out in the middle.
   files:
     name: Files on real disks
@@ -527,7 +546,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, files, sudo, sticks, partitions, rpm, password, portal, commands]
+    needs: [test, apps, files, sudo, sticks, partitions, rpm, password, portal, commands]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

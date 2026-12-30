@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.22.0
+Version:        0.23.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -79,6 +79,9 @@ Requires:       libbz2.so.1()(64bit)
 Requires:       liblzma.so.5()(64bit)
 Requires:       libstdc++.so.6()(64bit)
 Requires:       libz.so.1()(64bit)
+# Apps from .deb and .rpm files: their small Linux is made and changed with these.
+Requires:       shadow-utils
+Requires:       skopeo
 # The names of the keyboard layouts.
 Requires:       xkeyboard-config
 # The names of the graphics chips, for About.
@@ -114,9 +117,9 @@ cat %{SOURCE2} >> .cargo/config.toml
 unset RUSTFLAGS
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Only what is installed: the gallery stays out.
-cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password -p porcelain-pdf -p porcelain-video -p porcelain-video-nothing -p porcelain-splash -p porcelain-login
+cargo build --release --frozen --offline -p porcelain-shell -p porcelain-settings -p porcelain-files -p porcelain-files-helper -p porcelain-commands -p porcelain-password -p porcelain-pdf -p porcelain-video -p porcelain-video-nothing -p porcelain-splash -p porcelain-login -p porcelain-apps
 # What it is made of asks that its licenses come along.
-porcelain/licenses.sh vendor porcelain-shell porcelain-settings porcelain-files porcelain-files-helper porcelain-commands porcelain-password porcelain-pdf porcelain-video porcelain-video-nothing porcelain-splash porcelain-login > LICENSES/crates.txt
+porcelain/licenses.sh vendor porcelain-shell porcelain-settings porcelain-files porcelain-files-helper porcelain-commands porcelain-password porcelain-pdf porcelain-video porcelain-video-nothing porcelain-splash porcelain-login porcelain-apps > LICENSES/crates.txt
 
 %install
 install -Dpm0755 target/release/porcelain-shell -t %{buildroot}%{_bindir}
@@ -169,8 +172,15 @@ ln -s ../porcelain-desktop.service %{buildroot}%{_userunitdir}/graphical-session
 install -Dpm0644 data/portal/porcelain.portal -t %{buildroot}%{_datadir}/xdg-desktop-portal/portals
 install -Dpm0644 data/dbus/org.freedesktop.impl.portal.desktop.porcelain.service -t %{buildroot}%{_datadir}/dbus-1/services
 install -Dpm0644 data/systemd-user/porcelain-file-window.service -t %{buildroot}%{_userunitdir}
+# Installs apps from .deb and .rpm files, reads those files in a locked room, and what we know about
+# some of them.
+install -Dpm0755 target/release/porcelain-apps target/release/porcelain-package-reader -t %{buildroot}%{_libexecdir}
+install -Dpm0644 data/apps/*.txt -t %{buildroot}%{_datadir}/porcelain/apps
+install -Dpm0644 data/systemd-user/porcelain-apps.{service,timer} -t %{buildroot}%{_userunitdir}
+install -dm0755 %{buildroot}%{_userunitdir}/timers.target.wants
+ln -s ../porcelain-apps.timer %{buildroot}%{_userunitdir}/timers.target.wants/
 install -Dpm0644 data/logo.png -t %{buildroot}%{_datadir}/porcelain-shell
-install -Dpm0644 data/porcelain-{disks,files,text-editor,viewer}.desktop -t %{buildroot}%{_datadir}/applications
+install -Dpm0644 data/porcelain-{disks,files,install,text-editor,viewer}.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-{disks,files,text-editor,viewer}.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -Dpm0644 data/porcelain-settings.desktop -t %{buildroot}%{_datadir}/applications
 install -Dpm0644 data/porcelain-settings.svg -t %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
@@ -214,6 +224,12 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_datadir}/xdg-desktop-portal/portals/porcelain.portal
 %{_userunitdir}/graphical-session.target.wants/porcelain-password.service
 %{_userunitdir}/graphical-session.target.wants/porcelain-desktop.service
+%{_libexecdir}/porcelain-apps
+%{_libexecdir}/porcelain-package-reader
+%{_datadir}/porcelain/apps/
+%{_userunitdir}/porcelain-apps.service
+%{_userunitdir}/porcelain-apps.timer
+%{_userunitdir}/timers.target.wants/porcelain-apps.timer
 %{_libexecdir}/porcelain-files-helper
 %{_libexecdir}/porcelain-pdf-reader
 %{_libexecdir}/porcelain-video-decoder
@@ -247,6 +263,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_datadir}/porcelain-shell/
 %{_datadir}/applications/porcelain-disks.desktop
 %{_datadir}/applications/porcelain-files.desktop
+%{_datadir}/applications/porcelain-install.desktop
 %{_datadir}/applications/porcelain-text-editor.desktop
 %{_datadir}/applications/porcelain-viewer.desktop
 %{_datadir}/applications/porcelain-settings.desktop
@@ -259,6 +276,13 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Tue Dec 29 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.23.0-1
+- .deb and .rpm files install with a double click. Their apps open, update and go away like all
+  others. An app that isn't on our list asks first, one that needs its own driver says it won't work
+- The dock and search see new apps at once
+- A right click on an app that was installed offers to uninstall it, also in search
+- Apps that keep running without a window have a faint dot, and can be quit
+
 * Tue Dec 29 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.22.0-1
 - An accent color of the user's own, for every app and the browser
 - Settings in groups, with pages for the Control Center, Storage and Update, and those that don't
