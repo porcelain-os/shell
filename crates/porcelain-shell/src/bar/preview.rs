@@ -88,9 +88,11 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         dark_mode: options.dark,
         reduce_transparency: options.reduce_transparency,
         reduce_motion: false,
+        accent: None,
     };
     let model = Model {
         controls: porcelain_ui::config::ControlCenter::default().controls(),
+        night_light: false,
         date: "Tue 8 Dec".into(),
         time: "13:41".into(),
         workspaces: vec![ws(1, true), ws(2, false), ws(3, false), ws(4, false)],
