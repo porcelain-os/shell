@@ -478,7 +478,7 @@ fn read_controls(window: &ui::SettingsWindow) -> Controls {
         None => mix(&tint).color(),
     };
     Controls {
-        accent: Some(accent).filter(|_| tint.swatch != 0),
+        accent: (tint.swatch != 0).then_some(accent),
         mouse: pointer(page.get_mouse()),
         touchpad: pointer(page.get_touchpad()),
         repeat_wait: repeat.wait,

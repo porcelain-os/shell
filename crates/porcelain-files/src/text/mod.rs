@@ -26,6 +26,7 @@ use porcelain_text::find::{self, Wanted};
 use porcelain_text::{Chosen, How, Rope, kept};
 use porcelain_theme::font;
 use porcelain_ui::config::{self, After};
+use porcelain_ui::folders;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use serde::{Deserialize, Serialize};
@@ -37,7 +38,7 @@ use self::doc::Doc;
 use self::others::Wish;
 use self::view::{Grain, Mark, View};
 use crate::pick::parent;
-use crate::{places, ui};
+use crate::ui;
 
 /// The app id, which the dock and niri's rules know the window by.
 const APP_ID: &str = "porcelain-text-editor";
@@ -75,11 +76,7 @@ impl Default for Likes {
 
 impl Likes {
     fn path() -> PathBuf {
-        let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
-        let state = state.filter(|path| path.is_absolute());
-        state
-            .unwrap_or_else(|| places::home().join(".local/state"))
-            .join("porcelain/text-editor.json")
+        folders::state().join("porcelain/text-editor.json")
     }
 
     fn load() -> Self {
@@ -1070,7 +1067,7 @@ impl App {
         let path = state.docs[state.at].path.as_deref();
         let folder = path.and_then(Path::parent).map(Path::to_path_buf);
         folder.or_else(|| {
-            let documents = places::home().join("Documents");
+            let documents = folders::Names::load().folder("DOCUMENTS", "Documents")?;
             documents.is_dir().then_some(documents)
         })
     }

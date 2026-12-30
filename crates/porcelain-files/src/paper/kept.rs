@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
+use porcelain_ui::folders;
 use serde::{Deserialize, Serialize};
 
 use super::view::Spot;
-use crate::places;
 
 const MOST: usize = 200;
 
@@ -18,11 +18,7 @@ struct Left {
 }
 
 fn file() -> PathBuf {
-    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
-    let state = state.filter(|path| path.is_absolute());
-    state
-        .unwrap_or_else(|| places::home().join(".local/state"))
-        .join("porcelain/viewer.json")
+    folders::state().join("porcelain/viewer.json")
 }
 
 /// The last one first.
