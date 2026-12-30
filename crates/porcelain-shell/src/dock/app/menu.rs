@@ -216,7 +216,6 @@ impl Panel {
             .as_ref()
             .map(|v| v.get_viewport(popup.wl_surface(), &self.qh, Ignore));
         popup.wl_surface().commit();
-        dock.autohide.set_held(true, Instant::now());
         self.menu = Some(OpenMenu {
             output: dock.output.clone(),
             of,
@@ -231,7 +230,6 @@ impl Panel {
             frame_pending: false,
             dirty: true,
         });
-        self.slide_soon();
     }
 
     pub fn close_menu(&mut self) {
@@ -250,9 +248,6 @@ impl Panel {
             dock.layer
                 .set_keyboard_interactivity(KeyboardInteractivity::None);
             dock.layer.commit();
-            dock.autohide.set_held(self.overview, Instant::now());
-            self.schedule_hide();
-            self.slide_soon();
         }
     }
 

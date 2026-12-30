@@ -985,7 +985,6 @@ mod tests {
             app_id: Some(app_id.into()),
             workspace_id: Some(1),
             is_focused: false,
-            is_maximized: false,
             is_fullscreen: false,
         }
     }

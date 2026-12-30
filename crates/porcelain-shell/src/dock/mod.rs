@@ -1,7 +1,6 @@
 //! The dock: a compact layer-shell surface centered at the bottom of every output, with the
 //! launcher button and the search field (both open app search), the pinned apps and then other
-//! open apps, each with a running dot. Clicking an app focuses its window, or starts it. It
-//! slides away from maximized windows, like the top bar.
+//! open apps, each with a running dot. Clicking an app focuses its window, or starts it.
 
 pub mod app;
 pub use porcelain_ui::apps;
