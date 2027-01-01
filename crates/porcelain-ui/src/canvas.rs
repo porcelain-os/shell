@@ -64,18 +64,21 @@ pub enum Piece {
         drop: f64,
         color: Color,
     },
-    /// An app's tile of glass; its image is larger by `paint::tile_margin`. `face` runs from its
-    /// top left to its bottom right, `edge` is the line around it, `rim` the light on its edge.
+    /// A slab of glass (an app's tile, a button, a notification); its image is larger by
+    /// `paint::tile_margin`. `face` runs from its top left to its bottom right, `edge` is the line
+    /// around it, `rim` the light on its edge.
     Tile {
-        side: f64,
+        width: f64,
+        height: f64,
         corner: f64,
         face: [Color; 2],
         edge: Color,
         rim: [Color; 3],
     },
-    /// The hover glow around an app's tile; its image is larger by `paint::halo_margin`.
+    /// The hover glow around a slab; its image is larger by `paint::halo_margin`.
     Halo {
-        side: f64,
+        width: f64,
+        height: f64,
         corner: f64,
         color: Color,
     },
@@ -135,12 +138,13 @@ impl Piece {
                 color,
                 style,
             } => format!(
-                "text|{size}|{:08x}|{}|{:?}|{}|{:?}|{text}",
+                "text|{size}|{:08x}|{}|{:?}|{}|{:?}|{}|{text}",
                 color.key(),
                 style.medium,
                 style.max_width,
                 style.letter_spacing,
-                style.bold
+                style.bold,
+                style.lines
             ),
             Piece::Icon { icon, color, fill } => {
                 format!(
@@ -193,13 +197,14 @@ impl Piece {
                 c.key()
             ),
             Piece::Tile {
-                side,
+                width,
+                height,
                 corner,
                 face: [start, end],
                 edge,
                 rim: [a, b, c],
             } => format!(
-                "tile|{side}|{corner}|{:08x}{:08x}|{:08x}|{:08x}{:08x}{:08x}",
+                "tile|{width}|{height}|{corner}|{:08x}{:08x}|{:08x}|{:08x}{:08x}{:08x}",
                 start.key(),
                 end.key(),
                 edge.key(),
@@ -208,10 +213,11 @@ impl Piece {
                 c.key()
             ),
             Piece::Halo {
-                side,
+                width,
+                height,
                 corner,
                 color,
-            } => format!("halo|{side}|{corner}|{:08x}", color.key()),
+            } => format!("halo|{width}|{height}|{corner}|{:08x}", color.key()),
             Piece::Image { path, size, tint } => {
                 format!("image|{size}|{:?}|{}", tint.map(Color::key), path.display())
             }
@@ -326,21 +332,23 @@ impl Piece {
                 digits: None,
             },
             Piece::Tile {
-                side,
+                width,
+                height,
                 corner,
                 face,
                 edge,
                 rim,
             } => Painted {
-                image: paint::tile(*side, *corner, *face, *edge, *rim, scale)?,
+                image: paint::tile((*width, *height), *corner, *face, *edge, *rim, scale)?,
                 digits: None,
             },
             Piece::Halo {
-                side,
+                width,
+                height,
                 corner,
                 color,
             } => Painted {
-                image: paint::halo(*side, *corner, *color, scale)?,
+                image: paint::halo((*width, *height), *corner, *color, scale)?,
                 digits: None,
             },
             Piece::Image { path, size, tint } => Painted {

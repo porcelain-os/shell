@@ -40,6 +40,7 @@ use crate::bar::popup::{PopupView, rounded_region};
 use crate::bar::view::{BarTarget, BarView, Model};
 use crate::bar::{Message, clock, sound, system};
 use crate::dock::apps;
+use crate::notices::{self, Notice};
 use porcelain_ui::render::{Gpu, Rect, Target};
 use porcelain_ui::theme::{BAR_HEIGHT, Look, LookMotion, MENU_GAP};
 use porcelain_ui::{config, niri};
@@ -243,6 +244,19 @@ impl Panel {
             Message::Microphone(_) => {}
         }
         self.model_changed(&before);
+    }
+
+    /// The list behind the bell, and whether it has something that nobody saw.
+    pub fn set_notices(&mut self, notices: Vec<Rc<Notice>>, news: bool) {
+        let before = self.model.clone();
+        self.model.notices = notices;
+        self.model.news = news;
+        self.model_changed(&before);
+    }
+
+    /// The menu that is open.
+    pub fn open_kind(&self) -> Option<MenuKind> {
+        self.menu.as_ref().map(|menu| menu.view.kind())
     }
 
     fn model_changed(&mut self, before: &Model) {
@@ -545,6 +559,7 @@ impl Panel {
             reposition_token: 0,
         });
         self.draw(index);
+        self.handle.insert_idle(Shell::menu_opened);
     }
 
     /// Closes the open menu, if there is one.
@@ -701,6 +716,18 @@ impl Panel {
                     Some(app) if !app.exec.is_empty() => niri::spawn_command(app.exec),
                     _ => log::error!("{SETTINGS_APP} isn't installed"),
                 }
+            }
+            Action::OpenNotice(id) => {
+                self.close_menu();
+                self.handle
+                    .insert_idle(move |shell| shell.notice_opened(id, notices::DEFAULT));
+            }
+            Action::DismissNotice(id) => {
+                self.handle
+                    .insert_idle(move |shell| shell.notice_dismissed(id));
+            }
+            Action::ClearNotices => {
+                self.handle.insert_idle(Shell::clear_notices);
             }
             // The bar's menus have no such list.
             Action::Choose(_) => {}

@@ -1,17 +1,20 @@
 //! What one output's bar shows and where: layout, hover, and drawing it.
 
+use std::rc::Rc;
 use std::time::Instant;
 
 use crate::bar::dots::{self, Dots};
 use crate::bar::menu::MenuKind;
 use crate::bar::sound::{Output, Sound};
 use crate::bar::system::{Battery, Network, NetworkDetails};
+use crate::notices::Notice;
 use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
 use porcelain_ui::config::Control;
 use porcelain_ui::liquid::{self, Liquid};
 use porcelain_ui::niri::Workspace;
 use porcelain_ui::paint::{self, Icon, px};
 use porcelain_ui::render::{Gpu, Rect, Target};
+use porcelain_ui::theme::token::notice;
 use porcelain_ui::theme::*;
 
 /// Everything the bar and its menus show. Shared by the bars of all outputs.
@@ -34,6 +37,9 @@ pub struct Model {
     /// What the control center has.
     pub controls: Vec<Control>,
     pub night_light: bool,
+    /// The list behind the bell, the newest first, and whether nobody saw the newest yet.
+    pub notices: Vec<Rc<Notice>>,
+    pub news: bool,
     /// The colors drawn now (crossfading after an appearance change).
     pub look: Look,
 }
@@ -51,6 +57,7 @@ impl Model {
             brightness: None,
             controls: Vec::new(),
             night_light: false,
+            notices: Vec::new(),
             ..model.clone()
         };
         bar(self) == bar(other)
@@ -290,6 +297,22 @@ pub fn layout(
         None,
         None,
     );
+    if model.news {
+        // At the bell's shoulder, off its strokes.
+        let dot = px(notice::DOT, scale);
+        placed.push(Placed {
+            piece: Piece::Shape {
+                width: notice::DOT,
+                height: notice::DOT,
+                radius: notice::DOT / 2.,
+                color: palette.accent,
+                shadow: false,
+            },
+            x: width - pad - dot / 2,
+            y: middle(icon_px) - dot / 4,
+            alpha: 1.,
+        });
+    }
 
     status(
         &mut placed,

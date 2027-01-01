@@ -175,11 +175,8 @@ fn upgrade() -> anyhow::Result<State> {
     let out = bootc.wait_with_output()?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr);
-        let last = said.lines().rev().find(|line| !line.trim().is_empty());
-        bail!(
-            "{}",
-            last.unwrap_or("bootc failed").trim_start_matches("error: ")
-        );
+        eprintln!("{}", said.trim());
+        bail!("{}", problem(&said));
     }
     let versions = Versions::load()?;
     Ok(match (versions.staged, versions.booted) {
@@ -188,6 +185,16 @@ fn upgrade() -> anyhow::Result<State> {
             name: booted.map(|booted| booted.name).unwrap_or_default(),
         },
     })
+}
+
+/// What went wrong, from what bootc said.
+fn problem(said: &str) -> &str {
+    // The system only takes updates with our signature (containers-policy.json).
+    if said.to_lowercase().contains("signature") {
+        return "this update isn't signed by Porcelain OS, so it was refused";
+    }
+    let last = said.lines().rev().find(|line| !line.trim().is_empty());
+    last.unwrap_or("bootc failed").trim_start_matches("error: ")
 }
 
 /// One line of bootc's progress.
@@ -309,6 +316,18 @@ mod tests {
         assert_eq!(version.name, "Porcelain OS 0.1 (24 December 2026)");
         assert_eq!(version.built, "2026-12-24T12:00Z");
         assert_eq!(describe("").name, "Porcelain OS");
+    }
+
+    #[test]
+    fn says_what_went_wrong() {
+        let refused =
+            "error: Upgrading: Pulling: A signature was required, but no signature exists";
+        assert!(problem(refused).contains("isn't signed"));
+        assert_eq!(
+            problem("Fetching\nerror: no space left\n\n"),
+            "no space left"
+        );
+        assert_eq!(problem(""), "bootc failed");
     }
 
     #[test]

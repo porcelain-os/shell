@@ -8,7 +8,9 @@
 
 mod banner;
 mod bar;
+mod bubble;
 mod dock;
+mod notices;
 mod shell;
 mod wallpaper;
 

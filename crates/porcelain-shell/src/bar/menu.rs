@@ -4,18 +4,23 @@
 //! 6 px grid, Red Hat Display, 1 px Feather icons, and hover as a soft glow (no highlight
 //! shapes). The volume is a thin slider with a glass knob, the same as in the control center.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::bar::popup::PopupView;
 use crate::bar::slider::{self, Slider};
 use crate::bar::sound::Sound;
 use crate::bar::system::{Battery, NetworkDetails};
 use crate::bar::view::{Model, sound_icon};
+use crate::dock::tile::{self, Fits};
+use crate::notices::{self, Face, Notice, card};
 use porcelain_ui::canvas::{Canvas, Hit, Hover, Piece, Placed, Size};
 use porcelain_ui::motion::{GLIDE, LINEAR, REDUCED_MS, SETTLE, Tween};
 use porcelain_ui::paint::{self, Icon, TextStyle, px};
 use porcelain_ui::render::{Gpu, Rect, Target};
+use porcelain_ui::theme::token::{button, control, notice, space};
 use porcelain_ui::theme::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,6 +59,10 @@ pub enum Action {
     SetDarkMode(bool),
     SetNightLight(bool),
     OpenSettings,
+    /// A notification was clicked, or its cross; or all of them go.
+    OpenNotice(u32),
+    DismissNotice(u32),
+    ClearNotices,
     /// The one at this place of [`MenuView::choices`].
     Choose(usize),
     Close,
@@ -72,6 +81,12 @@ enum RowAction {
     },
     Output(String),
     Choose(usize),
+    /// A notification, and whether a click on it does something.
+    Notice {
+        id: u32,
+        opens: bool,
+    },
+    ClearNotices,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +94,8 @@ enum HeadRight {
     Nothing,
     Switch(bool),
     Text(String),
+    /// Words that do the row's action, and nothing else on the row does.
+    Button(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +115,13 @@ enum Row {
         /// It can't be chosen now.
         off: bool,
     },
+    /// A notification: how high its words are, and how long ago it came.
+    Notice {
+        notice: Rc<Notice>,
+        words: f64,
+        age: String,
+        action: RowAction,
+    },
     Label(String),
     Separator,
     Slider(Sound),
@@ -112,6 +136,9 @@ impl Row {
     fn height(&self) -> f64 {
         match self {
             Row::Head { .. } | Row::Item { .. } | Row::Slider(_) => ROW_HEIGHT,
+            Row::Notice { notice, words, .. } => {
+                2. * space::SNUG + words.max(card::face_height(&notice.face))
+            }
             Row::Label(_) => LABEL_ROW_HEIGHT,
             Row::Separator => SEPARATOR_HEIGHT,
             Row::Password { .. } => FIELD_ROW_HEIGHT,
@@ -125,6 +152,7 @@ impl Row {
         match self {
             Row::Head { title, .. } => format!("head {title}"),
             Row::Item { label, .. } => format!("item {label}"),
+            Row::Notice { notice, .. } => format!("notice {}", notice.id),
             Row::Label(label) => format!("label {label}"),
             Row::Separator => "separator".into(),
             Row::Slider(_) => "slider".into(),
@@ -137,6 +165,7 @@ impl Row {
     fn action(&self) -> Option<&RowAction> {
         match self {
             Row::Head { action, .. } | Row::Item { action, .. } => action.as_ref(),
+            Row::Notice { action, .. } => Some(action),
             _ => None,
         }
     }
@@ -145,6 +174,8 @@ impl Row {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum MenuHit {
     Row(usize),
+    /// The cross of the notification in this row.
+    Dismiss(usize),
     /// The speaker next to the volume slider.
     Mute,
     Slider,
@@ -211,6 +242,10 @@ pub struct MenuView {
     row_fades: HashMap<String, Tween>,
     /// The menu's height in logical pixels, easing when rows come and go.
     height: Option<Tween>,
+    /// How high the notifications' words are, by id and when they came.
+    words: RefCell<HashMap<(u32, SystemTime), f64>>,
+    /// How other apps' icons sit on their tiles.
+    fits: Fits,
     reduce_motion: bool,
 }
 
@@ -219,7 +254,12 @@ impl MenuView {
         Self {
             kind,
             choices: Vec::new(),
-            width: MENU_WIDTH,
+            width: if kind == MenuKind::Notifications {
+                // As wide as the cards, which it opens in the place of.
+                notice::WIDTH
+            } else {
+                MENU_WIDTH
+            },
             canvas: Canvas::default(),
             hover: Hover::default(),
             hits: Vec::new(),
@@ -232,6 +272,8 @@ impl MenuView {
             seen_rows: None,
             row_fades: HashMap::new(),
             height: None,
+            words: RefCell::default(),
+            fits: Fits::default(),
             reduce_motion: false,
         }
     }
@@ -356,11 +398,39 @@ impl MenuView {
                 })
                 .collect()
             }
-            MenuKind::Notifications => vec![
+            MenuKind::Notifications => self.notice_rows(&model.notices, SystemTime::now()),
+        }
+    }
+
+    fn notice_rows(&self, notices: &[Rc<Notice>], now: SystemTime) -> Vec<Row> {
+        if notices.is_empty() {
+            return vec![
                 head("Notifications", HeadRight::Nothing, None),
                 Row::Empty("No notifications".into()),
-            ],
+            ];
         }
+        let mut rows = vec![head(
+            "Notifications",
+            HeadRight::Button("Clear".into()),
+            Some(RowAction::ClearNotices),
+        )];
+        let mut words = self.words.borrow_mut();
+        rows.extend(notices.iter().map(|notice| {
+            let measured = words.entry((notice.id, notice.at)).or_insert_with(|| {
+                let width = self.width - NOTICE_WORDS_LEFT - MENU_INSET;
+                card::words_height(notice, width, notice::LIST_LINES, 1.).ceil()
+            });
+            Row::Notice {
+                notice: notice.clone(),
+                words: *measured,
+                age: notices::age(notice.at, now),
+                action: RowAction::Notice {
+                    id: notice.id,
+                    opens: notice.can_open(),
+                },
+            }
+        }));
+        rows
     }
 
     fn network_rows(&self, details: Option<&NetworkDetails>) -> Vec<Row> {
@@ -532,7 +602,7 @@ impl PopupView for MenuView {
         let laid = layout(
             &self.rows,
             &motion,
-            &model.look,
+            (&model.look, &self.fits),
             scale,
             (self.width, target.height),
             |piece| canvas.size_of(gpu, piece),
@@ -566,7 +636,7 @@ impl PopupView for MenuView {
         }
         let hit = Hit::find(&self.hits, x, y).filter(|h| match h {
             MenuHit::Row(i) => self.rows.get(*i).is_some_and(|r| r.action().is_some()),
-            MenuHit::Mute => true,
+            MenuHit::Mute | MenuHit::Dismiss(_) => true,
             MenuHit::Slider => false,
         });
         (self.hover.set(hit), None)
@@ -612,6 +682,14 @@ impl PopupView for MenuView {
         if clicked == Some(MenuHit::Mute) {
             return (redraw, Some(Action::ToggleMute));
         }
+        if let Some(MenuHit::Dismiss(i)) = clicked {
+            let action = self.rows.get(i).and_then(Row::action);
+            let dismissed = match action {
+                Some(RowAction::Notice { id, .. }) => Some(Action::DismissNotice(*id)),
+                _ => None,
+            };
+            return (redraw, dismissed);
+        }
         let Some(MenuHit::Row(i)) = clicked else {
             self.unstretch();
             return (redraw, None);
@@ -629,6 +707,8 @@ impl PopupView for MenuView {
             }
             RowAction::Output(name) => (true, Some(Action::SetOutput(name))),
             RowAction::Choose(i) => (redraw, Some(Action::Choose(i))),
+            RowAction::Notice { id, opens } => (redraw, opens.then_some(Action::OpenNotice(id))),
+            RowAction::ClearNotices => (redraw, Some(Action::ClearNotices)),
             RowAction::Network {
                 ssid,
                 secured,
@@ -745,6 +825,9 @@ pub enum Key {
     Text(String),
 }
 
+/// Where a notification's words start in the list.
+const NOTICE_WORDS_LEFT: f64 = MENU_INSET + card::FACE_WIDTH + space::MEDIUM;
+
 fn head(title: &str, right: HeadRight, action: Option<RowAction>) -> Row {
     Row::Head {
         title: title.into(),
@@ -770,17 +853,18 @@ fn battery_rows(battery: Option<Battery>) -> Vec<Row> {
     ]
 }
 
+/// "2 h 10 min", "40 min".
+pub fn duration(seconds: i64) -> String {
+    let minutes = (seconds + 30) / 60;
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
 /// "About 2 h 10 min left", "Charging, full in 40 min", "Fully charged"...
 pub fn time_left(battery: Battery) -> String {
-    let duration = |seconds: i64| {
-        let minutes = (seconds + 30) / 60;
-        let (h, m) = (minutes / 60, minutes % 60);
-        match (h, m) {
-            (0, m) => format!("{m} min"),
-            (h, 0) => format!("{h} h"),
-            (h, m) => format!("{h} h {m} min"),
-        }
-    };
     if battery.full {
         "Fully charged".into()
     } else if battery.charging {
@@ -796,7 +880,7 @@ pub fn time_left(battery: Battery) -> String {
     }
 }
 
-/// A menu's pieces for `--preview`, laid out at `scale`, and its height in physical pixels.
+/// A menu's pieces for `--preview`, laid out at `scale`, and its size in physical pixels.
 #[cfg(feature = "preview")]
 pub fn preview(
     kind: MenuKind,
@@ -804,7 +888,7 @@ pub fn preview(
     scale: f64,
     size_of: impl FnMut(&Piece) -> Size,
     hovered_row: Option<usize>,
-) -> (Vec<Placed>, i32) {
+) -> (Vec<Placed>, (i32, i32)) {
     let mut view = MenuView::new(kind);
     view.rows = view.rows(model);
     let motion = view.motion(model, Instant::now());
@@ -813,9 +897,9 @@ pub fn preview(
     let laid = layout(
         &view.rows,
         &motion,
-        &model.look,
+        (&model.look, &view.fits),
         scale,
-        (MENU_WIDTH, height),
+        (view.width, height),
         size_of,
         |hit| {
             if Some(hit) == hovered_row.map(MenuHit::Row) {
@@ -825,7 +909,7 @@ pub fn preview(
             }
         },
     );
-    (laid.placed, height)
+    (laid.placed, (px(view.width, scale), height))
 }
 
 /// A menu laid out, in physical pixels.
@@ -838,7 +922,7 @@ struct MenuLayout {
 fn layout(
     rows: &[Row],
     motion: &Motion,
-    look: &Look,
+    (look, fits): (&Look, &Fits),
     scale: f64,
     // Its width in logical pixels, and its height in physical ones.
     (menu_width, height): (f64, i32),
@@ -911,7 +995,27 @@ fn layout(
         // Every piece of a row takes the row's opacity (a new row fades in).
         let row_alpha = motion.row_alpha.get(i).copied().unwrap_or(1.);
         let first = placed.len();
-        if row.action().is_some() {
+        let only_button = matches!(
+            row,
+            Row::Head {
+                right: HeadRight::Button(_),
+                ..
+            }
+        );
+        if let Row::Notice { .. } = row {
+            // Before the row: the cross is on it.
+            let side = p(button::ICON) + 2 * p(space::SNUG);
+            hits.push(Hit {
+                target: MenuHit::Dismiss(i),
+                rect: Rect {
+                    x: x1 + p(space::SNUG) - side,
+                    y: top,
+                    w: side,
+                    h: side,
+                },
+            });
+        }
+        if row.action().is_some() && !only_button {
             hits.push(Hit {
                 target: MenuHit::Row(i),
                 rect: Rect {
@@ -926,8 +1030,25 @@ fn layout(
             Row::Head { title, right, .. } => {
                 let piece = text(title, MENU_FONT_SIZE, palette.text, true, None);
                 let s = size_of(&piece);
-                put(&mut placed, piece, x0, text_y(s, top, h), strength, 1.);
+                let strength_here = if only_button { 0. } else { strength };
+                put(&mut placed, piece, x0, text_y(s, top, h), strength_here, 1.);
                 match right {
+                    HeadRight::Button(words) => {
+                        let piece =
+                            text(words, LABEL_FONT_SIZE, palette.secondary_text, false, None);
+                        let s = size_of(&piece);
+                        let x = x1 - s.width;
+                        put(&mut placed, piece, x, text_y(s, top, h), strength, 1.);
+                        hits.push(Hit {
+                            target: MenuHit::Row(i),
+                            rect: Rect {
+                                x: x - p(space::MEDIUM),
+                                y: top,
+                                w: s.width + 2 * p(space::MEDIUM),
+                                h,
+                            },
+                        });
+                    }
                     HeadRight::Nothing => {}
                     HeadRight::Switch(_) => {
                         // The track fades from off to on; the knob slides (with a small
@@ -1027,6 +1148,74 @@ fn layout(
                 let piece = text(label, MENU_FONT_SIZE, words, false, Some(max));
                 let s = size_of(&piece);
                 put(&mut placed, piece, lx, text_y(s, top, h), strength, 1.);
+            }
+            Row::Notice {
+                notice,
+                words,
+                age,
+                action,
+            } => {
+                let opens = matches!(action, RowAction::Notice { opens: true, .. });
+                let cross = glow(MenuHit::Dismiss(i));
+                // A press dims a glow, but not the cross.
+                let near = (strength.max(cross) / PRESSED_GLOW).min(1.);
+                let lit = if opens { strength } else { 0. };
+                let face_side = card::face_height(&notice.face);
+                let top = top + p(space::SNUG);
+                let words_top = top + p((face_side - words).max(0.) / 2.);
+                let band = p(control::TEXT_HEIGHT);
+                match &notice.face {
+                    Face::App(picture) => {
+                        let place = tile::Place {
+                            x: x0,
+                            y: top,
+                            glow: lit,
+                            alpha: 1.,
+                        };
+                        tile::put(
+                            &mut placed,
+                            picture,
+                            APP_TILE_SMALL,
+                            look,
+                            fits,
+                            scale,
+                            place,
+                        );
+                    }
+                    Face::Sign(sign) => {
+                        let y = words_top + (band - icon_px) / 2;
+                        let x = x0 + (p(card::FACE_WIDTH) - icon_px) / 2;
+                        put(&mut placed, icon(*sign, palette.text), x, y, lit, 1.);
+                    }
+                }
+                let piece = text(age, LABEL_FONT_SIZE, palette.secondary_text, false, None);
+                let s = size_of(&piece);
+                let y = text_y(s, words_top, band);
+                let age_x = x1 - s.width;
+                if near < 1. {
+                    put(&mut placed, piece, age_x, y, 0., 1. - near);
+                }
+                if near > 0. {
+                    let side = p(button::ICON);
+                    let piece = Piece::Glyph {
+                        icon: Icon::X,
+                        size: button::ICON,
+                        color: palette.text,
+                    };
+                    let y = words_top + (band - side) / 2;
+                    put(&mut placed, piece, x1 - side, y, cross, near);
+                }
+                let left = p(NOTICE_WORDS_LEFT);
+                let room = |end: i32| f64::from((end - left).max(1)) / scale;
+                let piece = card::title(notice, room(age_x - p(ROW_ICON_GAP)), palette.text);
+                let s = size_of(&piece);
+                let y = text_y(s, words_top, band);
+                put(&mut placed, piece, left, y, lit, 1.);
+                let color = palette.secondary_text;
+                if let Some(piece) = card::text(notice, room(x1), notice::LIST_LINES, color) {
+                    let y = words_top + band + p(space::TIGHT);
+                    put(&mut placed, piece, left, y, 0., 1.);
+                }
             }
             Row::Label(label) => {
                 let piece = text(label, LABEL_FONT_SIZE, palette.secondary_text, false, None);
@@ -1226,9 +1415,9 @@ mod tests {
         let laid = layout(
             &view.rows,
             &motion,
-            &model.look,
+            (&model.look, &view.fits),
             1.,
-            (MENU_WIDTH, h as i32),
+            (view.width, h as i32),
             measure(1.),
             |_| 0.,
         );
@@ -1257,6 +1446,64 @@ mod tests {
         view.release()
     }
 
+    fn notice(id: u32, text: &str, opens: bool) -> Rc<Notice> {
+        Rc::new(Notice {
+            id,
+            sender: None,
+            app_name: String::new(),
+            app: None,
+            face: Face::Sign(Icon::Bell),
+            title: format!("Notice {id}"),
+            text: text.into(),
+            opens,
+            buttons: Vec::new(),
+            urgent: false,
+            fleeting: false,
+            stays: false,
+            resident: false,
+            at: SystemTime::UNIX_EPOCH,
+        })
+    }
+
+    #[test]
+    fn notifications_open_and_go() {
+        let model = Model {
+            notices: vec![notice(7, "", true), notice(8, "No click here", false)],
+            ..model()
+        };
+        let mut view = MenuView::new(MenuKind::Notifications);
+        view.rows = view.rows(&model);
+        // Words below the title make a row higher.
+        assert!(view.rows[2].height() > view.rows[1].height());
+        let (w, h) = view.size(&model);
+        let motion = Motion::default();
+        let laid = layout(
+            &view.rows,
+            &motion,
+            (&model.look, &view.fits),
+            1.,
+            (view.width, h as i32),
+            measure(1.),
+            |_| 0.,
+        );
+        view.hits = laid.hits;
+        let right = f64::from(w) - MENU_INSET - 2.;
+        let first = MENU_PADDING + ROW_HEIGHT + 14.;
+        let second = first + view.rows[1].height();
+        let mut click = |x: f64, y: f64| {
+            view.pointer_at(x, y);
+            view.press(x, y);
+            view.release().1
+        };
+        assert_eq!(click(60., first), Some(Action::OpenNotice(7)));
+        assert_eq!(click(right, first), Some(Action::DismissNotice(7)));
+        assert_eq!(click(60., second), None);
+        assert_eq!(click(right, second), Some(Action::DismissNotice(8)));
+        assert_eq!(click(right, 20.), Some(Action::ClearNotices));
+        // Only the word itself clears the list.
+        assert_eq!(click(60., 20.), None);
+    }
+
     #[test]
     fn network_menu_matches_the_mockup() {
         let view = MenuView::new(MenuKind::Network);
@@ -1272,6 +1519,7 @@ mod tests {
                 Row::Password { .. } => "password",
                 Row::Info(_) => "info",
                 Row::Empty(_) => "empty",
+                Row::Notice { .. } => "notice",
             })
             .collect();
         assert_eq!(
@@ -1393,7 +1641,7 @@ mod tests {
         // Linear 120 ms, no stretch.
         assert!((motion.switch_position - 0.5).abs() < 0.1);
         assert_eq!(motion.switch_stretch, 0.);
-        let knobs = layout(&view.rows, &motion, &m.look, 1., (MENU_WIDTH, 300), measure(1.), |_| 0.)
+        let knobs = layout(&view.rows, &motion, (&m.look, &view.fits), 1., (MENU_WIDTH, 300), measure(1.), |_| 0.)
             .placed
             .iter()
             .filter(|p| matches!(p.piece, Piece::Shape { width, height, .. } if width == 14. && height == 14.))

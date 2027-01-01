@@ -172,7 +172,8 @@ pub fn put(
         });
     };
     let tile = |(face, rim): ([Color; 2], [Color; 3])| Piece::Tile {
-        side,
+        width: side,
+        height: side,
         corner,
         face,
         edge: palette.app_tile_edge,
@@ -188,7 +189,8 @@ pub fn put(
 
     if at.glow > 0. {
         let halo = Piece::Halo {
-            side,
+            width: side,
+            height: side,
             corner,
             color: palette.app_tile_glow,
         };

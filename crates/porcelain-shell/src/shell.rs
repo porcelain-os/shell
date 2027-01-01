@@ -1,5 +1,6 @@
-//! The Wayland side shared by the wallpaper, the top bar, the dock and the banner: one connection, one GPU, one seat. The
-//! Wayland handlers live here, once, and pass each event to the panel whose surface it's for.
+//! The Wayland side shared by the wallpaper, the top bar, the dock, the banner and the
+//! notifications: one connection, one GPU, one seat. The Wayland handlers live here, once, and pass
+//! each event to the panel whose surface it's for.
 
 use std::rc::Rc;
 
@@ -42,14 +43,20 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::shell::client::xdg_wm_base;
 
+use crate::bubble::Maker;
+use crate::notices::bus::Bus;
+use crate::notices::{Cards, Notices};
 use crate::wallpaper::Wallpaper;
 use crate::{banner, bar, dock};
 
-/// One of the two panels: the one with the keyboard, or that an event is for.
+mod news;
+
+/// The part that has the keyboard, or that an event is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
     Bar,
     Dock,
+    Notices,
 }
 
 pub struct Shell {
@@ -66,7 +73,14 @@ pub struct Shell {
     wallpaper: Wallpaper,
     pub bar: bar::Panel,
     pub dock: dock::Panel,
+    pub maker: Maker,
     pub banner: banner::Panel,
+    pub cards: Cards,
+    notices: Notices,
+    /// The session bus; without it there are only the shell's own notifications.
+    bus: Option<Bus>,
+    /// The notification about the battery.
+    battery_notice: Option<u32>,
     pub keys: banner::keys::Keys,
     /// niri's layout, for the banner.
     niri: niri::State,
@@ -95,8 +109,13 @@ impl Shell {
             sound,
             handle.clone(),
         )?;
-        let dock = dock::Panel::new(globals, qh, conn, gpu.clone(), handle.clone())?;
-        let banner = banner::Panel::new(globals, qh, gpu, handle.clone())?;
+        let dock = dock::Panel::new(globals, qh, conn.clone(), gpu.clone(), handle.clone())?;
+        let maker = Maker::new(globals, qh, gpu)?;
+        let banner = banner::Panel::new(handle.clone());
+        let cards = Cards::new(conn, handle.clone());
+        let bus = Bus::listen(&handle)
+            .inspect_err(|err| log::warn!("no notifications from apps: {err:#}"))
+            .ok();
         Ok(Self {
             registry_state: RegistryState::new(globals),
             seat_state: SeatState::new(globals, qh),
@@ -111,7 +130,12 @@ impl Shell {
             wallpaper,
             bar,
             dock,
+            maker,
             banner,
+            cards,
+            notices: Notices::default(),
+            bus,
+            battery_notice: None,
             keys: Default::default(),
             niri: Default::default(),
             listening: false,
@@ -135,6 +159,11 @@ impl Shell {
                 self.dock.close_menu();
             }
             Focus::Dock => self.bar.close_menu(),
+            Focus::Notices => {
+                self.bar.close_menu();
+                self.dock.close_search();
+                self.dock.close_menu();
+            }
         }
     }
 
@@ -142,10 +171,11 @@ impl Shell {
     pub fn niri_changed(&mut self, state: niri::State) {
         let switched = state.layouts.switches > self.niri.layouts.switches;
         self.niri = state.clone();
+        self.cards.full_screen(&self.maker, self.niri.full_screen());
         if switched {
             let niri::Layouts { names, current, .. } = state.layouts.clone();
             let content = banner::Content::Languages { names, current };
-            self.banner.show(content, &self.niri);
+            self.banner.show(&self.maker, content, &self.niri);
         }
         self.bar.niri_changed(state.clone());
         self.dock.set_niri(state);
@@ -158,7 +188,7 @@ impl Shell {
             .keys
             .press(name, bar.sound(), |command| bar.send_sound(command));
         if let Some(content) = content {
-            self.banner.show(content, &self.niri);
+            self.banner.show(&self.maker, content, &self.niri);
         }
     }
 
@@ -166,10 +196,14 @@ impl Shell {
     pub fn handle(&mut self, message: bar::Message) {
         if let bar::Message::Microphone(muted) = message {
             let icon = if muted { Icon::MicOff } else { Icon::Mic };
-            self.banner.show(banner::Content::Icon(icon), &self.niri);
+            self.banner
+                .show(&self.maker, banner::Content::Icon(icon), &self.niri);
             return;
         }
         let ready = matches!(message, bar::Message::Audio(_));
+        if let bar::Message::Battery(battery) = message {
+            self.battery_changed(battery);
+        }
         self.bar.handle(message);
         // Until the volume is known, niri's own commands change it.
         if ready && !self.listening {
@@ -210,7 +244,8 @@ impl Shell {
         self.bar.reload_appearance();
         self.dock.reload_config();
         self.dock.reload_appearance();
-        self.banner.reload_appearance();
+        self.banner.reload_appearance(&self.maker);
+        self.cards.reload_appearance(&self.maker);
     }
 
     pub fn apps_changed(&mut self) {
@@ -227,6 +262,7 @@ impl Shell {
         self.dock.set_seat(self.seat.clone());
         self.bar.set_pointer(self.pointer.clone());
         self.dock.set_pointer(self.pointer.clone());
+        self.cards.set_pointer(self.pointer.clone());
     }
 
     fn owner(&self, surface: &wl_surface::WlSurface) -> Option<Focus> {
@@ -234,6 +270,8 @@ impl Shell {
             Some(Focus::Bar)
         } else if self.dock.owns(surface) {
             Some(Focus::Dock)
+        } else if self.cards.owns(surface) {
+            Some(Focus::Notices)
         } else {
             None
         }
@@ -267,7 +305,10 @@ impl CompositorHandler for Shell {
     ) {
         self.bar.scale_factor_changed(surface, factor);
         self.dock.scale_factor_changed(surface, factor);
-        self.banner.scale_factor_changed(surface, factor);
+        self.banner
+            .scale_factor_changed(&self.maker, surface, factor);
+        self.cards
+            .scale_factor_changed(&self.maker, surface, factor);
     }
 
     fn transform_changed(
@@ -289,8 +330,9 @@ impl CompositorHandler for Shell {
         match self.owner(surface) {
             Some(Focus::Bar) => self.bar.frame(surface),
             Some(Focus::Dock) => self.dock.frame(surface),
+            Some(Focus::Notices) => self.cards.frame(&self.maker, surface),
             None if self.wallpaper.owns(surface) => self.wallpaper.frame(),
-            None if self.banner.owns(surface) => self.banner.frame(),
+            None if self.banner.owns(surface) => self.banner.frame(&self.maker),
             None => {}
         }
     }
@@ -354,7 +396,8 @@ impl LayerShellHandler for Shell {
         self.wallpaper.layer_closed(layer);
         self.bar.layer_closed(layer);
         self.dock.layer_closed(layer);
-        self.banner.layer_closed(layer);
+        self.banner.layer_closed(&self.maker, layer);
+        self.cards.layer_closed(&self.maker, layer);
     }
 
     fn configure(
@@ -368,7 +411,10 @@ impl LayerShellHandler for Shell {
         match self.owner(layer.wl_surface()) {
             Some(Focus::Bar) => self.bar.layer_configure(layer, configure),
             Some(Focus::Dock) => self.dock.layer_configure(layer, configure),
-            None if self.banner.owns(layer.wl_surface()) => self.banner.layer_configure(layer),
+            Some(Focus::Notices) => self.cards.layer_configure(&self.maker, layer),
+            None if self.banner.owns(layer.wl_surface()) => {
+                self.banner.layer_configure(&self.maker, layer);
+            }
             None => self.wallpaper.layer_configure(layer, configure),
         }
     }
@@ -385,14 +431,16 @@ impl PopupHandler for Shell {
         match self.owner(popup.wl_surface()) {
             Some(Focus::Bar) => self.bar.popup_configure(popup, config),
             Some(Focus::Dock) => self.dock.popup_configure(popup, config),
-            None => self.banner.popup_configure(popup, config),
+            Some(Focus::Notices) => self.cards.popup_configure(&self.maker, popup),
+            None => self.banner.popup_configure(&self.maker, popup, config),
         }
     }
 
     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
         self.bar.popup_done(popup);
         self.dock.popup_done(popup);
-        self.banner.popup_done(popup);
+        self.banner.popup_done(&self.maker, popup);
+        self.cards.popup_done(&self.maker, popup);
     }
 }
 
@@ -485,6 +533,11 @@ impl PointerHandler for Shell {
             match panel {
                 Focus::Bar => self.bar.pointer_event(event),
                 Focus::Dock => self.dock.pointer_event(event),
+                Focus::Notices => {
+                    if let Some(click) = self.cards.pointer_event(&self.maker, event) {
+                        self.card_clicked(click);
+                    }
+                }
             }
         }
     }
@@ -531,7 +584,8 @@ impl KeyboardHandler for Shell {
         match self.keyboard_focus {
             Some(Focus::Bar) => self.bar.press_key(event),
             Some(Focus::Dock) => self.dock.press_key(event),
-            None => {}
+            // Cards never have the keyboard.
+            Some(Focus::Notices) | None => {}
         }
     }
 
@@ -686,7 +740,12 @@ impl Dispatch2<WpFractionalScaleV1, Shell> for ScaleData {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
             shell.bar.set_fractional_scale(&self.0, scale);
             shell.dock.set_fractional_scale(&self.0, scale);
-            shell.banner.set_fractional_scale(&self.0, scale);
+            shell
+                .banner
+                .set_fractional_scale(&shell.maker, &self.0, scale);
+            shell
+                .cards
+                .set_fractional_scale(&shell.maker, &self.0, scale);
         }
     }
 }
