@@ -69,10 +69,12 @@ try() {
   is "at once" $((SECONDS - start < 40)) 1
   is "only the good one is there" "$(apps)/$(systems)" smallapp/1
   as /usr/libexec/porcelain-apps run "$kind/smallapp" -- sh -c \
-    'smallapp hi; echo x > ~/Documents/mine; cat ~/.ssh/key; touch /usr/x && echo changed'
+    'smallapp hi; echo x > ~/Documents/mine; cat ~/.ssh/key; touch /usr/x && echo changed; unshare --user --map-root-user echo locked in'
   is "it runs" "$(head -1 "/run/user/$id/ran")" "hello hi"
   is "it writes a document" "$(cat "$home/Documents/mine")" x
   is "it sees no keys and changes nothing" "$(grep -cx 'secret\|changed' "/run/user/$id/ran")" 0
+  # Chrome, Discord and many others do this to their own parts, or don't start.
+  is "it can lock in its own parts" "$(grep -cx 'locked in' "/run/user/$id/ran")" 1
   is "a newer one" "$(put "$small/newer.$ending")" '"done"'
   is "is newer" "$(grep -c '"version": "2.0' "$data/apps.json")" 1
   is "updates" "$(as /usr/libexec/porcelain-apps update 2>> "$work/$kind.err" && apps)" smallapp

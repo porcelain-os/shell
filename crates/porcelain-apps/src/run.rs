@@ -110,7 +110,9 @@ fn room(store: &Store, person: &Person, id: &Id, system: &Path) -> anyhow::Resul
     room.show("--ro-bind", system, "/");
     room.show("--dev-bind", "/dev", "/dev");
     // The real one, not of its own: Chrome looks there whether the one that runs is still alive.
-    room.show("--ro-bind", "/proc", "/proc");
+    // And not read-only: Chrome and all that is made from it write there when they lock in their
+    // own parts, and don't start if they can't. It lets nobody do more than they can without it.
+    room.show("--bind", "/proc", "/proc");
     room.show("--ro-bind", "/sys", "/sys");
     room.say(["--tmpfs", "/run", "--tmpfs", "/var/tmp"]);
     room.show("--bind", &make_passing(id)?, "/tmp");

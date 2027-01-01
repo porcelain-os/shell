@@ -278,6 +278,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 %changelog
 * Fri Jan 01 2027 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.25.0-1
 - Notifications: cards at the top right, and the list behind the bell
+- Installed apps made from Chrome start: Chrome itself, Discord, Visual Studio Code and others
 - A new resolution or refresh rate goes back by itself unless it is kept
 - The start screen tells the journal when it can't show the dots
 
