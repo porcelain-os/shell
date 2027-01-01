@@ -57,6 +57,8 @@ struct Splash {
     started: Instant,
     /// When something was first on the screen: the dots fade in.
     shown: Option<Instant>,
+    /// The last thing it said about a screen: it tries again ten times a second.
+    told: String,
 }
 
 impl Splash {
@@ -72,9 +74,18 @@ impl Splash {
             let taken = opened
                 .map_err(Into::into)
                 .and_then(|file| Screens::take(file.into()));
-            if let Ok(screens) = taken {
-                self.screens.push((name, screens));
-                self.shown.get_or_insert_with(Instant::now);
+            // The journal keeps it, for when the screen stayed black.
+            let news = match taken {
+                Ok(screens) => {
+                    self.screens.push((name.clone(), screens));
+                    self.shown.get_or_insert_with(Instant::now);
+                    format!("{name} shows the dots")
+                }
+                Err(err) => format!("{name} can't show the dots yet: {err:#}"),
+            };
+            if news != self.told {
+                eprintln!("{news}");
+                self.told = news;
             }
         }
     }
@@ -88,8 +99,13 @@ impl Splash {
     fn draw(&mut self, strength: f32) {
         let time = self.started.elapsed().as_secs_f64() * 1000.;
         // The firmware's picture is gone once the real driver is there.
-        self.screens
-            .retain_mut(|(_, screens)| screens.draw(time, strength).is_ok());
+        self.screens.retain_mut(|(name, screens)| {
+            let drawn = screens.draw(time, strength);
+            if let Err(err) = &drawn {
+                eprintln!("{name} is gone: {err}");
+            }
+            drawn.is_ok()
+        });
     }
 
     /// Runs until `--quit`, and returns who asked.
@@ -151,6 +167,7 @@ fn run() -> Result<()> {
         screens: Vec::new(),
         started: Instant::now(),
         shown: None,
+        told: String::new(),
     };
     let asked = splash.show()?;
     splash.quit(asked)

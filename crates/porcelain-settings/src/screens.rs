@@ -164,6 +164,18 @@ impl Screen {
         display.refresh_rate = Some((rate * 1000.).round() / 1000.);
     }
 
+    /// What brings back the mode that is in use now, whatever `display` leaves to niri.
+    pub fn as_now(&self, display: &Display) -> Display {
+        let mut before = display.clone();
+        if let Some((width, height)) = self.resolution.map(|i| self.resolutions[i]) {
+            before.resolution = Some(format!("{width}x{height}"));
+        }
+        if let Some(rate) = self.rate {
+            self.pick_rate(rate, &mut before);
+        }
+        before
+    }
+
     pub fn pick_scale(&self, index: usize, display: &mut Display) {
         if let Some(&scale) = self.scales.get(index) {
             display.scale = Some(scale);
@@ -252,6 +264,18 @@ mod tests {
         // A choice that isn't there changes nothing.
         screen.pick_rate(9, &mut display);
         assert_eq!(display.refresh_rate, Some(59.94));
+    }
+
+    #[test]
+    fn going_back_is_going_back_to_what_was_there() {
+        // Nothing was chosen yet: niri took the best mode, at 60 Hz, though there is a faster one.
+        let now = screen("eDP-1", &output(), &Display::default());
+        let before = now.as_now(&Display::default());
+        let mut display = before.clone();
+        now.pick_resolution(1, &mut display);
+        assert_ne!(display, before);
+        let back = screen("eDP-1", &output(), &before);
+        assert_eq!((back.resolution, back.rate), (now.resolution, now.rate));
     }
 
     #[test]

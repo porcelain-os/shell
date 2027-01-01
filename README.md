@@ -2,7 +2,7 @@
 
 The desktop of [Porcelain OS](https://github.com/porcelain-os/porcelain-os): the wallpaper, the top bar and
 the dock; Settings, Files, Disks, Text Editor and Viewer; the login screen, the password window and the
-Terminal commands. The widget column and notifications come later. It is written in Rust on the Wayland layer-shell protocol, so it runs on niri (Porcelain's compositor,
+Terminal commands. The widget column comes later. It is written in Rust on the Wayland layer-shell protocol, so it runs on niri (Porcelain's compositor,
 [porcelain-os/niri](https://github.com/porcelain-os/niri)) and on other wlroots or Smithay
 compositors.
 
@@ -11,7 +11,7 @@ compositors.
 One program draws the wallpaper, the top bar and the dock. They share one Wayland connection, one GPU
 context, one niri event stream and one settings watcher, so together they cost one process's
 memory. Each is still its own set of layer surfaces with its own namespace
-(`porcelain-wallpaper`, `porcelain-bar`, `porcelain-dock`, `porcelain-banner`), so niri styles them
+(`porcelain-wallpaper`, `porcelain-bar`, `porcelain-dock`, `porcelain-banner`, `porcelain-notice`), so niri styles them
 apart.
 
 ```kdl
@@ -53,7 +53,8 @@ Clicking a status icon opens its menu under it (click again, Esc or a click else
   the screen's brightness, the volume (click the speaker to mute), the battery's time left, and
   a way to Settings. What the machine doesn't have is left out: no brightness without a
   built-in screen, and the Ethernet state instead of Wi-Fi without a Wi-Fi card.
-- Notifications: empty until the notification daemon exists.
+- Notifications: the newest ones with how long ago they came; a click opens one, the × removes it
+  and "Clear" all of them. A dot on the bell says that there is something new.
 
 Menus are popups of the bar (xdg_popup), so the compositor closes them on an outside click and
 gives them the keyboard while open. Joining networks goes through NetworkManager, which asks
@@ -162,6 +163,22 @@ as for menus. `banner::Panel::show` takes what to show. With `RUST_LOG=debug`, t
 after the key each banner was drawn and shown. niri logs when it got on the screen, and for how long:
 `popup of porcelain-banner on screen ...` and `... gone after ...`.
 
+## Notifications
+
+Apps send them over D-Bus (`org.freedesktop.Notifications`, the same as on other Linux desktops). Each
+is a card at the top right, in a layer-shell surface of its own (`porcelain-notice`). niri slides it
+in and fades it out, and the shell moves the others.
+
+- A card stays 6 s, longer while the pointer is on it, and until it is answered if the app asks for
+  that or calls it urgent. At most three are there at once.
+- It has the app's icon, the app's own words (no markup) and up to two of its buttons. A click on the
+  card tells the app, or brings its window to the front.
+- Nothing pops up while a menu of the top bar is open or a window fills the whole screen; it goes
+  straight into the list behind the bell. Urgent ones always show.
+- The shell's own: the battery is low (10% and 5%).
+
+To try one: `notify-send -A reply=Reply "Title" "Text"`.
+
 ## The dock
 
 The dock at the bottom of every output: a compact glass bar 12 px above the bottom edge,
@@ -207,7 +224,8 @@ The Settings app, a window drawn with [Slint](https://slint.dev) (its app id is
 
 - Appearance: light or dark, Reduce transparency, Reduce motion.
 - Displays: each connected display's resolution, refresh rate, and text and app size. Sizes that
-  would leave no room for this window aren't offered.
+  would leave no room for this window aren't offered. A new resolution or refresh rate goes back
+  after 15 seconds unless somebody can see to keep it.
 - Night light: on or off, from when to when, and how strong. It says when it comes on or goes off
   next, and which displays can't do it.
 - Dock: the pinned apps. Drag them into order (or Alt with the arrow keys), remove them (the x,

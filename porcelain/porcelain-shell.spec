@@ -10,7 +10,7 @@
 %{!?commit: %global commit unknown}
 
 Name:           porcelain-shell
-Version:        0.24.1
+Version:        0.25.0
 Release:        %{porcelain_release}%{?dist}
 Summary:        The Porcelain OS desktop shell
 
@@ -276,6 +276,11 @@ fc-cache -sf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/fonts/conf.d/62-porcelain-redhat-weights.conf
 
 %changelog
+* Fri Jan 01 2027 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.25.0-1
+- Notifications: cards at the top right, and the list behind the bell
+- A new resolution or refresh rate goes back by itself unless it is kept
+- The start screen tells the journal when it can't show the dots
+
 * Wed Dec 30 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 0.24.1-1
 - The files on the desktop always come up after logging in
 - Files can be dragged out of a window that opened under the mouse

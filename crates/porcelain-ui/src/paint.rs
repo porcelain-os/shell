@@ -96,9 +96,11 @@ pub struct TextStyle {
     pub letter_spacing: f64,
     /// A part in the Medium face, by byte range (search's matched letters).
     pub bold: Option<(usize, usize)>,
+    /// Past `max_width` it goes on in the next line, up to this many; 0 and 1 are one line.
+    pub lines: usize,
 }
 
-/// Draws a single line of text in the interface font.
+/// Draws text in the interface font.
 pub fn text(
     text: &str,
     size: f64,
@@ -125,6 +127,20 @@ pub fn text(
     if let Some(max) = style.max_width {
         layout.set_width(px(max, scale) * pango::SCALE);
         layout.set_ellipsize(pango::EllipsizeMode::End);
+        if style.lines > 1 {
+            // Lets U+2028 start a new line.
+            layout.set_single_paragraph_mode(false);
+            layout.set_wrap(pango::WrapMode::WordChar);
+            // Negative: lines, not a height.
+            layout.set_height(-(style.lines as i32));
+            // What doesn't fit ends up in the last line, where Pango would draw a sign for U+2028.
+            if let Some(last) = layout.line_readonly(style.lines as i32 - 1)
+                && let Some((before, rest)) = text.split_at_checked(last.start_index() as usize)
+                && rest.contains('\u{2028}')
+            {
+                layout.set_text(&format!("{before}{}", rest.replace('\u{2028}', " ")));
+            }
+        }
     }
     let (width, height) = layout.pixel_size();
     ensure!(width > 0 && height > 0, "empty text");
@@ -402,11 +418,11 @@ pub fn tile_margin(scale: f64) -> i32 {
     edge_line(scale) as i32
 }
 
-/// An app's tile: a thin slab of glass with a very soft gradient, a faint line just outside it
-/// and a hairline of light just inside it. The image is larger than the tile by `tile_margin` on
-/// every side.
+/// A thin slab of glass (an app's tile, a button, a notification) with a very soft gradient, a
+/// faint line just outside it and a hairline of light just inside it. The image is larger than the
+/// slab by `tile_margin` on every side.
 pub fn tile(
-    side: f64,
+    (width, height): (f64, f64),
     corner: f64,
     [start, end]: [Color; 2],
     edge: Color,
@@ -414,26 +430,28 @@ pub fn tile(
     scale: f64,
 ) -> anyhow::Result<ImageSurface> {
     let margin = tile_margin(scale);
-    let whole = px(side, scale).max(1);
-    let image = ImageSurface::create(Format::ARgb32, whole + 2 * margin, whole + 2 * margin)?;
+    let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
+    let image = ImageSurface::create(Format::ARgb32, w + 2 * margin, h + 2 * margin)?;
     let cr = Context::new(&image)?;
-    let (side, corner, line) = (f64::from(whole), corner * scale, edge_line(scale));
+    let (w, h, line) = (f64::from(w), f64::from(h), edge_line(scale));
+    // A corner can't be rounder than half the shorter side.
+    let corner = (corner * scale).min(w.min(h) / 2.);
     cr.translate(margin.into(), margin.into());
 
-    rounded_rect(&cr, 0., 0., side, side, corner);
-    cr.set_source(across(side, side, &[(0., start), (1., end)]))?;
+    rounded_rect(&cr, 0., 0., w, h, corner);
+    cr.set_source(across(w, h, &[(0., start), (1., end)]))?;
     cr.fill()?;
 
     cr.set_line_width(line);
     let half = line / 2.;
-    rounded_rect(&cr, -half, -half, side + line, side + line, corner + half);
+    rounded_rect(&cr, -half, -half, w + line, h + line, corner + half);
     set_color(&cr, edge);
     cr.stroke()?;
 
-    rounded_rect(&cr, half, half, side - line, side - line, corner - half);
+    rounded_rect(&cr, half, half, w - line, h - line, corner - half);
     cr.set_source(across(
-        side,
-        side,
+        w,
+        h,
         &[(0., light), (RIM_MIDDLE, middle), (1., last)],
     ))?;
     cr.stroke()?;
@@ -441,23 +459,30 @@ pub fn tile(
     Ok(image)
 }
 
-/// How far the glow around an app's tile reaches past the tile, in physical pixels.
+/// How far the glow around a slab reaches past it, in physical pixels.
 pub fn halo_margin(scale: f64) -> i32 {
     soft_shadow_margin(app_tile::GLOW_RADIUS, app_tile::GLOW_SPREAD, scale)
 }
 
-/// The hover glow around an app's tile: only around it, because the glass would show it through.
-/// The image is larger than the tile by `halo_margin` on every side.
-pub fn halo(side: f64, corner: f64, color: Color, scale: f64) -> anyhow::Result<ImageSurface> {
+/// The hover glow around a slab: only around it, because the glass would show it through. The
+/// image is larger than the slab by `halo_margin` on every side.
+pub fn halo(
+    (width, height): (f64, f64),
+    corner: f64,
+    color: Color,
+    scale: f64,
+) -> anyhow::Result<ImageSurface> {
     let margin = halo_margin(scale);
-    let whole = px(side, scale).max(1);
-    let mut image = ImageSurface::create(Format::ARgb32, whole + 2 * margin, whole + 2 * margin)?;
-    let (at, side) = (f64::from(margin), f64::from(whole));
+    let (w, h) = (px(width, scale).max(1), px(height, scale).max(1));
+    let mut image = ImageSurface::create(Format::ARgb32, w + 2 * margin, h + 2 * margin)?;
+    let (at, w, h) = (f64::from(margin), f64::from(w), f64::from(h));
+    let corner = (corner * scale).min(w.min(h) / 2.);
     let spread = app_tile::GLOW_SPREAD * scale;
     {
         let cr = Context::new(&image)?;
-        let (start, wide) = (at - spread, side + 2. * spread);
-        rounded_rect(&cr, start, start, wide, wide, corner * scale + spread);
+        let start = at - spread;
+        let (wide, high) = (w + 2. * spread, h + 2. * spread);
+        rounded_rect(&cr, start, start, wide, high, corner + spread);
         set_color(&cr, color);
         cr.fill()?;
     }
@@ -465,7 +490,7 @@ pub fn halo(side: f64, corner: f64, color: Color, scale: f64) -> anyhow::Result<
     blur(&mut image, radius as usize)?;
     let cr = Context::new(&image)?;
     cr.set_operator(Operator::DestOut);
-    rounded_rect(&cr, at, at, side, side, corner * scale);
+    rounded_rect(&cr, at, at, w, h, corner);
     cr.set_source_rgb(0., 0., 0.);
     cr.fill()?;
     drop(cr);

@@ -70,6 +70,9 @@ struct State {
     sudo: bool,
     /// What the sliders, switches and times were set to.
     controls: Option<Controls>,
+    /// The display that has a new resolution or refresh rate that nobody kept yet, and what it was
+    /// like before.
+    screen_before: Option<(String, config::Display)>,
     /// They were changed in the window, and the file doesn't say so yet.
     unsaved: Timer,
     /// Rewrites the line that says when night light changes next.
@@ -132,6 +135,7 @@ pub fn run() -> anyhow::Result<()> {
         may_sudo: helper::may_offer(),
         sudo: false,
         controls: None,
+        screen_before: None,
         unsaved: Timer::default(),
         night: Timer::default(),
         all_languages: Vec::new(),
@@ -173,6 +177,8 @@ pub fn run() -> anyhow::Result<()> {
 
     watch(&window, &state)?;
     window.run().context("the window stopped")?;
+    // Closed without an answer.
+    undo_mode(&window, &state);
     // Closed right after a change.
     if state.borrow().unsaved.running() {
         save_controls(&window, &state);
@@ -241,15 +247,30 @@ fn connect_changes(window: &ui::SettingsWindow, state: &Shared) {
             settings.text_editor.save_after = *time;
         }
     });
-    on!(on_set_resolution, |settings, state, id, index| {
-        state.pick(settings, &id, |screen, display| {
-            screen.pick_resolution(index as usize, display);
-        })
+    let page = window.global::<ui::Settings>();
+    let (weak, shared) = (window.as_weak(), state.clone());
+    page.on_set_resolution(move |id, index| {
+        if let Some(window) = weak.upgrade() {
+            change_mode(&window, &shared, &id, |screen, display| {
+                screen.pick_resolution(index as usize, display);
+            });
+        }
     });
-    on!(on_set_rate, |settings, state, id, index| {
-        state.pick(settings, &id, |screen, display| {
-            screen.pick_rate(index as usize, display);
-        })
+    let (weak, shared) = (window.as_weak(), state.clone());
+    page.on_set_rate(move |id, index| {
+        if let Some(window) = weak.upgrade() {
+            change_mode(&window, &shared, &id, |screen, display| {
+                screen.pick_rate(index as usize, display);
+            });
+        }
+    });
+    let shared = state.clone();
+    page.on_screen_kept(move || shared.borrow_mut().screen_before = None);
+    let (weak, shared) = (window.as_weak(), state.clone());
+    page.on_screen_undone(move || {
+        if let Some(window) = weak.upgrade() {
+            undo_mode(&window, &shared);
+        }
     });
     on!(on_set_size, |settings, state, id, index| {
         state.pick(settings, &id, |screen, display| {
@@ -677,6 +698,41 @@ fn change(window: &ui::SettingsWindow, state: &Shared, edit: impl FnOnce(&mut Se
     }
     state.borrow_mut().settings = settings;
     show(window, state);
+}
+
+/// Changes a display's resolution or refresh rate, and asks whether to keep it: nobody could
+/// change it back on a screen that stays black.
+fn change_mode(
+    window: &ui::SettingsWindow,
+    state: &Shared,
+    id: &str,
+    choose: impl FnOnce(&Screen, &mut config::Display),
+) {
+    let snapshot = state.borrow().shown();
+    let mut before = None;
+    change(window, state, |settings| {
+        snapshot.pick(settings, id, |screen, display| {
+            let now = screen.as_now(display);
+            choose(screen, display);
+            if now != *display {
+                before = Some(now);
+            }
+        });
+    });
+    if let Some(before) = before {
+        state.borrow_mut().screen_before = Some((id.to_owned(), before));
+        window.global::<ui::Settings>().set_asks_to_keep(true);
+    }
+}
+
+/// Brings back the resolution and refresh rate from before a change that nobody kept.
+fn undo_mode(window: &ui::SettingsWindow, state: &Shared) {
+    let before = state.borrow_mut().screen_before.take();
+    if let Some((id, before)) = before {
+        change(window, state, |settings| {
+            settings.displays.insert(id, before);
+        });
+    }
 }
 
 fn list<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {

@@ -14,6 +14,7 @@ const NAME_STYLE: TextStyle = TextStyle {
     max_width: Some(BANNER_NAME_WIDEST),
     letter_spacing: 0., // not a design value: as the font has it
     bold: None,
+    lines: 1,
 };
 
 /// Room for the shadow on every side, in logical pixels.

@@ -315,6 +315,22 @@ impl Panel {
     }
 
     /// An app was installed or uninstalled.
+    /// An installed app, by its desktop entry's id.
+    pub fn app(&self, id: &str) -> Option<&DesktopApp> {
+        self.apps.get(id)
+    }
+
+    /// The app that calls itself this: by its desktop entry, or else by its name.
+    pub fn find_app(&self, entry: Option<&str>, name: &str) -> Option<&DesktopApp> {
+        let entry = entry.map(|entry| entry.strip_suffix(".desktop").unwrap_or(entry));
+        let by_entry = |entry: &str| self.apps.values().find(|app| app.owns(entry));
+        let by_name = || {
+            let same = |app: &&DesktopApp| app.name.eq_ignore_ascii_case(name) || app.owns(name);
+            self.apps.values().find(same).filter(|_| !name.is_empty())
+        };
+        entry.and_then(by_entry).or_else(by_name)
+    }
+
     pub fn reload_apps(&mut self) {
         let apps = apps::load_all();
         if apps == self.apps {

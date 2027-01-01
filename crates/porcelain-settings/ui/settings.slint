@@ -2,7 +2,7 @@
 //
 // A new page takes three things: its own file next to this one, a line in `pages` (src/pages.rs),
 // and a line under "The pages". What it shows and asks for goes into `Settings` (state.slint).
-import { PorcelainWindow, Art, Theme, Colors, Shades, Tokens, Picks, Choice, Scroller, UprightLine, Tips } from "@porcelain";
+import { Dialog, PorcelainWindow, Art, Theme, Colors, Shades, Tokens, Picks, Choice, Scroller, UprightLine, Tips } from "@porcelain";
 import { Settings } from "state.slint";
 import { AppearancePage } from "appearance.slint";
 import { DisplaysPage } from "displays.slint";
@@ -127,6 +127,36 @@ export component SettingsWindow inherits PorcelainWindow {
                         root.show("");
                         list.focus();
                     }
+                }
+            }
+        }
+    }
+
+    keep := Dialog {
+        property <int> left;
+        open <=> Settings.asks-to-keep;
+        icon: "monitor";
+        title: "Keep these display settings?";
+        text: "They go back in " + self.left + (self.left == 1 ? " second." : " seconds.");
+        buttons: [{ text: "Go back" }, { text: "Keep", main: true }];
+        opened => {
+            self.left = 15;
+        }
+        answered(button) => {
+            if button == 1 {
+                Settings.screen-kept();
+            } else {
+                Settings.screen-undone();
+            }
+        }
+        Timer {
+            interval: 1s; // not a design value
+            running: keep.open;
+            triggered => {
+                keep.left -= 1;
+                if keep.left <= 0 {
+                    keep.open = false;
+                    Settings.screen-undone();
                 }
             }
         }

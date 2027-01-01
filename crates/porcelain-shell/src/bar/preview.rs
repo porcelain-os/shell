@@ -3,6 +3,8 @@
 //! also blurred by niri.
 
 use std::fs::File;
+use std::rc::Rc;
+use std::time::{Duration, SystemTime};
 
 use cairo::{Context, Format, ImageSurface, LinearGradient};
 
@@ -12,10 +14,11 @@ use crate::bar::menu::{self, MenuKind};
 use crate::bar::sound::{Output, Sound};
 use crate::bar::system::{Battery, Network, NetworkDetails, WifiNetwork};
 use crate::bar::view::{BarTarget, Model, layout, shown};
+use crate::notices::{Face, Incoming, Notice, Notices};
 use porcelain_ui::canvas::{Piece, Size};
 use porcelain_ui::niri::Workspace;
-use porcelain_ui::paint::px;
-use porcelain_ui::theme::{Appearance, BAR_HEIGHT, Look, MENU_GAP};
+use porcelain_ui::paint::{Icon, px};
+use porcelain_ui::theme::{Appearance, BAR_HEIGHT, Look, MENU_GAP, MENU_WIDTH};
 
 pub struct Options {
     pub dark: bool,
@@ -97,6 +100,8 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         time: "13:41".into(),
         workspaces: vec![ws(1, true), ws(2, false), ws(3, false), ws(4, false)],
         occupied: vec![1, 2, 3],
+        notices: sample_notices(),
+        news: true,
         network: Network::Wifi,
         network_details: Some(sample_networks()),
         sound: Some(Sound {
@@ -139,12 +144,15 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
     };
     let hover = options.hover;
     let menu = options.menu.map(|kind| match kind {
-        MenuKind::Control => control::preview(&model, scale, size_of, hover),
+        MenuKind::Control => {
+            let (placed, height) = control::preview(&model, scale, size_of, hover);
+            (placed, (px(MENU_WIDTH, scale), height))
+        }
         _ => menu::preview(kind, &model, scale, size_of, hover.then_some(4)),
     });
     // The bar and a strip of desktop under it (and the menu).
     let height = match &menu {
-        Some((_, h)) => bar_height + px(MENU_GAP, scale) + h + bar_height,
+        Some((_, (_, h))) => bar_height + px(MENU_GAP, scale) + h + bar_height,
         None => bar_height * 3,
     };
     let image = ImageSurface::create(Format::ARgb32, width, height)?;
@@ -217,7 +225,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
         cr.set_source_surface(&image, liquid.rect.x.into(), liquid.rect.y.into())?;
         cr.paint()?;
     }
-    if let (Some((placed, _)), Some(kind)) = (menu, open) {
+    if let (Some((placed, (menu_width, _))), Some(kind)) = (menu, open) {
         // Hung under its icon, its right edge at the icon's, as the compositor places it.
         let anchor = laid
             .anchors
@@ -225,7 +233,7 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
             .find(|(k, _)| *k == kind)
             .map(|(_, r)| *r)
             .expect("the icon is on the bar");
-        let x = f64::from(anchor.x + anchor.w - px(porcelain_ui::theme::MENU_WIDTH, scale));
+        let x = f64::from(anchor.x + anchor.w - menu_width);
         let y = f64::from(bar_height + px(MENU_GAP, scale));
         for p in placed {
             let painted = p.piece.paint(scale)?;
@@ -237,6 +245,28 @@ pub fn write(path: &str, options: &Options) -> anyhow::Result<()> {
 
     image.write_to_png(&mut File::create(path)?)?;
     Ok(())
+}
+
+fn sample_notices() -> Vec<Rc<Notice>> {
+    let mut notices = Notices::default();
+    for (minutes, title, text) in [
+        (190, "Backup finished", "412 files"),
+        (
+            4,
+            "Ada Lovelace",
+            "Are we still on for lunch? I found a place near the river.",
+        ),
+        (0, "Download finished", "holiday-pictures.zip"),
+    ] {
+        let incoming = Incoming {
+            title: title.into(),
+            text: text.into(),
+            ..Incoming::default()
+        };
+        let at = SystemTime::now() - Duration::from_secs(minutes * 60);
+        notices.add(incoming, None, Face::Sign(Icon::Bell), at);
+    }
+    notices.listed()
 }
 
 fn sample_networks() -> NetworkDetails {

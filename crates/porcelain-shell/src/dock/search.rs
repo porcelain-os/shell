@@ -270,6 +270,7 @@ pub fn layout(
                 max_width: max,
                 letter_spacing: spacing,
                 bold: None,
+                lines: 1,
             },
         };
     // Content scrolls under the panel; pieces wholly outside it aren't drawn.

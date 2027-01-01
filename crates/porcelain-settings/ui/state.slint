@@ -111,6 +111,10 @@ export global Settings {
     callback set-resolution(screen: string, index: int);
     callback set-rate(screen: string, index: int);
     callback set-size(screen: string, index: int);
+    // A new resolution or refresh rate goes back by itself, unless somebody can see to keep it.
+    in-out property <bool> asks-to-keep;
+    callback screen-kept;
+    callback screen-undone;
 
     // Dock: the apps in it, and those that could be.
     in property <[SortItem]> dock;
