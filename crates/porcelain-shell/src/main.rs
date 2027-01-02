@@ -9,6 +9,7 @@
 mod banner;
 mod bar;
 mod bubble;
+mod bus;
 mod dock;
 mod notices;
 mod shell;

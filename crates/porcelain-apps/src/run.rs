@@ -66,12 +66,12 @@ pub fn run(store: &Store, person: &Person, id: &Id, words: &[OsString]) -> anyho
 }
 
 fn unit(id: &Id, start: u32) -> String {
-    format!("porcelain-app-{}-{start}", id.file())
+    format!("{}{}-{start}", running::SERVICE, id.file())
 }
 
 /// Closes it, with all that belongs to it. It gets the time to put its things in order.
 pub fn quit(id: &Id) -> anyhow::Result<()> {
-    let which = format!("porcelain-app-{}-*.service", id.file());
+    let which = format!("{}{}-*.service", running::SERVICE, id.file());
     let done = Command::new("/usr/bin/systemctl")
         .args(["--user", "stop", "--", &which])
         .stdin(Stdio::null())

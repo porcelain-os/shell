@@ -21,6 +21,7 @@ use super::{DockTarget, Panel};
 use crate::bar::menu::{Action, Choice, Key, MenuView};
 use crate::bar::popup::PopupView;
 use crate::bar::view::Model as BarModel;
+use crate::dock::tray::{Click, Tray};
 use crate::dock::view::{Tile, tile_id};
 use crate::shell::Ignore;
 
@@ -31,6 +32,8 @@ enum Do {
     /// The pinned apps from now on.
     Pin(Vec<String>),
     CloseWindows(Vec<u64>),
+    /// Something that the app offers itself.
+    Tray(Click),
     Nothing,
 }
 
@@ -60,8 +63,9 @@ impl OpenMenu {
 
 fn row(icon: Icon, label: &str, does: Do) -> Option<(Choice, Do)> {
     let choice = Choice {
-        icon,
+        icon: Some(icon),
         label: label.into(),
+        check: false,
         off: does == Do::Nothing,
     };
     Some((choice, does))
@@ -84,7 +88,23 @@ fn logo_rows() -> Rows {
 const QUITS: [&str; 2] = ["/usr/libexec/porcelain-apps", "quit"];
 const UNINSTALLS: [&str; 2] = ["porcelain-files", "--uninstall"];
 
-fn app_rows(tile: &Tile, pinned: &[String]) -> Rows {
+/// What the app offers itself, as rows.
+fn offered(tray: &Tray, tile: &Tile) -> Rows {
+    let all = tile.installed.as_deref().map(|app| tray.of(app));
+    let rows = all.into_iter().flatten().map(|row| {
+        let (entry, click) = row?;
+        let choice = Choice {
+            icon: entry.icon,
+            label: entry.label,
+            check: entry.check,
+            off: entry.off,
+        };
+        Some((choice, Do::Tray(click)))
+    });
+    rows.collect()
+}
+
+fn app_rows(tile: &Tile, pinned: &[String], offered: Rows) -> Rows {
     let mut rows = Vec::new();
     let open = !tile.windows.is_empty();
     let does = |program: [&str; 2], app: &String| {
@@ -115,6 +135,13 @@ fn app_rows(tile: &Tile, pinned: &[String]) -> Rows {
             row(Icon::Pin, "Keep in dock", Do::Pin(pinned))
         });
     }
+    // In the background the app's own come right after opening it, as the reason to be here.
+    let in_background = tile.in_background && !rows.is_empty();
+    if !offered.is_empty() {
+        let at = if in_background { 1 } else { rows.len() };
+        let line = (at > 0).then_some(None);
+        rows.splice(at..at, line.into_iter().chain(offered));
+    }
     if open {
         if !rows.is_empty() {
             rows.push(None);
@@ -127,7 +154,7 @@ fn app_rows(tile: &Tile, pinned: &[String]) -> Rows {
     }
     match &tile.installed {
         Some(app) if tile.in_background => {
-            rows.insert(1, None);
+            rows.insert(rows.len() - 1, None);
             rows.push(row(Icon::Power, "Quit", does(QUITS, app)));
         }
         Some(app) => {
@@ -140,6 +167,13 @@ fn app_rows(tile: &Tile, pinned: &[String]) -> Rows {
 }
 
 impl Panel {
+    fn rows_of(&self, tile: &Tile) -> Rows {
+        if let Some(app) = &tile.installed {
+            self.tray.shown(app);
+        }
+        app_rows(tile, &self.pinned, offered(&self.tray, tile))
+    }
+
     pub(super) fn open_menu(&mut self, index: usize, of: DockTarget, serial: u32) {
         let rows = match of {
             DockTarget::Launcher => logo_rows(),
@@ -147,7 +181,7 @@ impl Panel {
             DockTarget::Tile(id) => {
                 let mut tiles = self.model.tiles.iter();
                 match tiles.find(|tile| tile_id(&tile.key) == id) {
-                    Some(tile) => app_rows(tile, &self.pinned),
+                    Some(tile) => self.rows_of(tile),
                     None => return,
                 }
             }
@@ -166,8 +200,8 @@ impl Panel {
         let mut tiles = self.model.tiles.iter();
         let tile = tiles.find(|tile| tile.id.as_ref() == Some(&app.id));
         let rows = match tile {
-            Some(tile) => app_rows(tile, &self.pinned),
-            None => app_rows(&Tile::closed(app), &self.pinned),
+            Some(tile) => self.rows_of(tile),
+            None => self.rows_of(&Tile::closed(app)),
         };
         self.open_rows(index, DockTarget::Search, rows, Place::At(at), serial);
     }
@@ -389,6 +423,7 @@ impl Panel {
             Do::Run(command) => niri::spawn_command(command),
             Do::Pin(pinned) => self.pin(pinned),
             Do::CloseWindows(windows) => windows.into_iter().for_each(niri::close_window),
+            Do::Tray(click) => self.tray.click(&click),
             Do::Nothing => {}
         }
     }
@@ -470,11 +505,11 @@ mod tests {
     #[test]
     fn an_apps_menu_fits_what_it_does_now() {
         let pinned = ["files".to_owned(), "foot".to_owned()];
-        let rows = app_rows(&tile("foot", &[]), &pinned);
+        let rows = app_rows(&tile("foot", &[]), &pinned, Rows::new());
         assert_eq!(labels(&rows), ["Open", "Remove from dock"]);
         assert_eq!(rows[1].as_ref().unwrap().1, Do::Pin(vec!["files".into()]));
 
-        let rows = app_rows(&tile("mpv", &[4, 7]), &pinned);
+        let rows = app_rows(&tile("mpv", &[4, 7]), &pinned, Rows::new());
         let expected = ["New window", "Keep in dock", "-", "Close all windows"];
         assert_eq!(labels(&rows), expected);
         let all = ["files", "foot", "mpv"].map(str::to_owned).to_vec();
@@ -487,7 +522,7 @@ mod tests {
             id: None,
             ..tile("window:x", &[1])
         };
-        assert_eq!(labels(&app_rows(&unknown, &pinned)), ["Close"]);
+        assert_eq!(labels(&app_rows(&unknown, &pinned, Rows::new())), ["Close"]);
     }
 
     #[test]
@@ -497,15 +532,42 @@ mod tests {
             ..tile("discord", &[])
         };
         let pinned = ["discord".to_owned()];
-        let rows = app_rows(&discord, &pinned);
+        let rows = app_rows(&discord, &pinned, Rows::new());
         let expected = ["Open", "Remove from dock", "-", "Uninstall"];
         assert_eq!(labels(&rows), expected);
         let words = ["porcelain-files", "--uninstall", "debian/discord"].map(str::to_owned);
         assert_eq!(rows[3].as_ref().unwrap().1, Do::Run(words.to_vec()));
         // Without a window it can only be quit here.
         discord.in_background = true;
-        let rows = app_rows(&discord, &pinned);
+        let rows = app_rows(&discord, &pinned, Rows::new());
         assert_eq!(labels(&rows), ["Open", "-", "Remove from dock", "Quit"]);
+        let offers = || ["Mute", "Deafen"].map(|label| row(Icon::MicOff, label, Do::Nothing));
+        let rows = app_rows(&discord, &pinned, offers().to_vec());
+        let expected = [
+            "Open",
+            "-",
+            "Mute",
+            "Deafen",
+            "-",
+            "Remove from dock",
+            "Quit",
+        ];
+        assert_eq!(labels(&rows), expected);
+        // With a window they come before what ends it.
+        (discord.in_background, discord.windows) = (false, vec![3]);
+        let rows = app_rows(&discord, &pinned, offers().to_vec());
+        let expected = [
+            "New window",
+            "Remove from dock",
+            "-",
+            "Mute",
+            "Deafen",
+            "-",
+            "Close",
+            "-",
+            "Uninstall",
+        ];
+        assert_eq!(labels(&rows), expected);
     }
 
     #[test]

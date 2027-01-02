@@ -10,6 +10,9 @@ use crate::store::Id;
 /// Where the folders are, inside of the person's folder for running programs.
 pub const NAME: &str = "porcelain-apps";
 
+/// How the name of an app's service starts.
+pub const SERVICE: &str = "porcelain-app-";
+
 pub fn folder() -> Option<PathBuf> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|folder| !folder.is_empty())?;
     Some(PathBuf::from(runtime).join(NAME))
@@ -46,6 +49,20 @@ pub fn apps() -> Vec<Id> {
     apps
 }
 
+/// Which app this program is a part of. Its service says so, which the program can't change.
+pub fn of(program: u32) -> Option<Id> {
+    of_group(&fs::read_to_string(format!("/proc/{program}/cgroup")).ok()?)
+}
+
+fn of_group(text: &str) -> Option<Id> {
+    let service = text
+        .trim_end()
+        .rsplit('/')
+        .find_map(|part| part.strip_prefix(SERVICE)?.strip_suffix(".service"))?;
+    let (app, _start) = service.rsplit_once('-')?;
+    Id::read(&app.replacen('.', "/", 1))
+}
+
 /// Whether something runs in this system.
 pub fn uses(kind: Kind, system: &str) -> bool {
     let all = all();
@@ -62,7 +79,10 @@ mod tests {
         let id = Id::read("fedora/org.gnome.Boxes").unwrap();
         let name = name(&id, "12", 0xab);
         assert_eq!(name, "fedora.org.gnome.Boxes.12.ab");
-        assert_eq!(read(&name), Some((id, "12")));
+        assert_eq!(read(&name), Some((id.clone(), "12")));
         assert_eq!(read("x"), None);
+        let group = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/porcelain-app-fedora.org.gnome.Boxes-71.service\n";
+        assert_eq!(of_group(group), Some(id));
+        assert_eq!(of_group("0::/user.slice/app.slice/foot-3.scope\n"), None);
     }
 }
