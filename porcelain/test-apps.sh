@@ -10,6 +10,8 @@ work=$(mktemp -d /var/tmp/test-apps.XXXX)
 chmod 755 "$work"
 trap 'rm -rf "$work"' EXIT
 install -m755 "$programs"/porcelain-{apps,package-reader} /usr/libexec/
+install -Dm755 "$here/../data/app-room/xdg-open" -t /usr/share/porcelain/app-room
+install -Dm644 "$here"/../data/app-room/{porcelain-open.desktop,mimeinfo.cache} -t /usr/share/porcelain/app-room
 python3 "$here/small-packages.py" "$work/small"
 # Containers lose these.
 setcap cap_setuid=ep /usr/bin/newuidmap
@@ -75,6 +77,16 @@ try() {
   is "it sees no keys and changes nothing" "$(grep -cx 'secret\|changed' "/run/user/$id/ran")" 0
   # Chrome, Discord and many others do this to their own parts, or don't start.
   is "it can lock in its own parts" "$(grep -cx 'locked in' "/run/user/$id/ran")" 1
+  # A link asks the desktop, though an app for it is installed in there.
+  as dbus-daemon --session --address="unix:path=/run/user/$id/bus" --fork
+  as DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$id/bus" python3 "$here/fake-open-uri.py" "/run/user/$id/links" &
+  until [ -e "/run/user/$id/links" ]; do sleep .1; done
+  as DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$id/bus" /usr/libexec/porcelain-apps run "$kind/smallapp" -- sh -c \
+    'xdg-open smallapp:hello; xdg-open https://example.org/; echo x > ~/Documents/letter.txt; xdg-open ~/Documents/letter.txt
+     gio open https://example.org/2; gio open ~/Documents/letter.txt; ls /usr/share/applications'
+  is "links and files open outside" "$(xargs < "/run/user/$id/links")" \
+    "smallapp:hello https://example.org/ file https://example.org/2 file"
+  is "it sees itself among the apps" "$(grep '\.desktop$' "/run/user/$id/ran" | xargs)" "porcelain-open.desktop smallapp.desktop"
   is "a newer one" "$(put "$small/newer.$ending")" '"done"'
   is "is newer" "$(grep -c '"version": "2.0' "$data/apps.json")" 1
   is "updates" "$(as /usr/libexec/porcelain-apps update 2>> "$work/$kind.err" && apps)" smallapp

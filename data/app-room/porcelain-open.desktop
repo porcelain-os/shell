@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Open
+Exec=/usr/bin/xdg-open %u
+NoDisplay=true

@@ -15,7 +15,10 @@ use std::process::{Command, Stdio};
 use anyhow::{Context as _, bail, ensure};
 
 use crate::running;
-use crate::store::{Id, Person, Store};
+use crate::store::{Id, Installed, Person, Store};
+
+/// What we put into the small systems while an app runs.
+const ROOM: &str = "/usr/share/porcelain/app-room";
 
 const FOLDERS: [&str; 5] = ["DOCUMENTS", "PICTURES", "MUSIC", "VIDEOS", "DOWNLOAD"];
 
@@ -32,7 +35,10 @@ const TOLD: [&str; 7] = [
 
 pub fn run(store: &Store, person: &Person, id: &Id, words: &[OsString]) -> anyhow::Result<()> {
     ensure!(!words.is_empty(), "nothing to start");
-    ensure!(store.load()?.find(id).is_some(), "{id} isn't installed");
+    let state = store.load()?;
+    let app = state
+        .find(id)
+        .with_context(|| format!("{id} isn't installed"))?;
     let system = store.system(id.kind).context("it has no system")?;
     let number = system.file_name().context("no name")?.to_string_lossy();
     // Two starts at the same moment are two programs.
@@ -49,7 +55,7 @@ pub fn run(store: &Store, person: &Person, id: &Id, words: &[OsString]) -> anyho
         ))
         .arg("--")
         .arg("/usr/bin/bwrap")
-        .args(room(store, person, id, &system)?)
+        .args(room(store, person, app, &system)?)
         .args(words);
     let done = service
         .stdin(Stdio::null())
@@ -97,7 +103,13 @@ fn make_passing(id: &Id) -> anyhow::Result<PathBuf> {
 }
 
 /// What bubblewrap is told.
-fn room(store: &Store, person: &Person, id: &Id, system: &Path) -> anyhow::Result<Vec<OsString>> {
+fn room(
+    store: &Store,
+    person: &Person,
+    app: &Installed,
+    system: &Path,
+) -> anyhow::Result<Vec<OsString>> {
+    let id = &app.id;
     let own = store.home(id);
     let fonts = own.join(".local/share/fonts");
     fs::create_dir_all(&fonts)?;
@@ -122,6 +134,30 @@ fn room(store: &Store, person: &Person, id: &Id, system: &Path) -> anyhow::Resul
         room.show("--ro-bind-try", place, place);
     }
     room.show("--bind-try", "/run/media", "/run/media");
+    // Of all apps in there it sees only itself. So a link, or a file of another kind, opens in the app
+    // that people chose for it, and not in one that happens to share this system.
+    let entries = Path::new("/usr/share/applications");
+    room.say(["--tmpfs", "/usr/share/applications"]);
+    for name in own_entries(app) {
+        let its = system.join("usr/share/applications").join(&name);
+        if its.symlink_metadata().is_ok_and(|about| about.is_file()) {
+            room.show("--ro-bind", its, entries.join(name));
+        }
+    }
+    // Most ask xdg-open. The others look for an app themselves, and find one that asks it.
+    let ours = Path::new(ROOM);
+    for name in ["porcelain-open.desktop", "mimeinfo.cache"] {
+        room.show("--ro-bind-try", ours.join(name), entries.join(name));
+    }
+    for place in ["usr/bin/xdg-open", "usr/local/bin/xdg-open"] {
+        if system.join(place).is_file() {
+            room.show(
+                "--ro-bind-try",
+                ours.join("xdg-open"),
+                Path::new("/").join(place),
+            );
+        }
+    }
     for file in ["resolv.conf", "hosts", "hostname", "machine-id", "dconf"] {
         let file = Path::new("/etc").join(file);
         room.show("--ro-bind-try", &file, &file);
@@ -168,13 +204,26 @@ fn room(store: &Store, person: &Person, id: &Id, system: &Path) -> anyhow::Resul
     if let Some(zone) = zone() {
         room.set("TZ", zone);
     }
-    // Links and files open with the real system's apps, and windows are Wayland's own.
+    // GTK's windows for files are the desktop's, and windows are Wayland's own.
     room.set("GTK_USE_PORTAL", "1");
     room.set("ELECTRON_OZONE_PLATFORM_HINT", "auto");
     room.say(["--chdir"]);
     room.0.push(home.into());
     room.say(["--"]);
     Ok(room.0)
+}
+
+/// What its entries are called in its own system: among the person's, some have a longer name.
+fn own_entries(app: &Installed) -> Vec<String> {
+    let longer = format!("{}.", app.id.file());
+    let names = app
+        .files
+        .iter()
+        .filter_map(|file| file.file_name()?.to_str());
+    let entries = names.filter(|name| name.ends_with(".desktop"));
+    entries
+        .map(|name| name.strip_prefix(&longer).unwrap_or(name).to_owned())
+        .collect()
 }
 
 #[derive(Default)]
@@ -255,6 +304,29 @@ fn zone() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_sees_its_own_entries() {
+        let app = Installed {
+            id: Id::read("debian/discord").unwrap(),
+            name: "Discord".into(),
+            version: "1".into(),
+            bytes: 0,
+            files: [
+                "/home/anna/.local/share/applications/debian.discord.discord.desktop",
+                "/home/anna/.local/share/applications/discord-links.desktop",
+                "/home/anna/.local/share/porcelain-apps/pictures/discord.png",
+            ]
+            .map(PathBuf::from)
+            .to_vec(),
+            opens: None,
+            newest: String::new(),
+        };
+        assert_eq!(
+            own_entries(&app),
+            ["discord.desktop", "discord-links.desktop"]
+        );
+    }
 
     #[test]
     fn only_folders_for_files_are_shown() {

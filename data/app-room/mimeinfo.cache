@@ -1,0 +1,7 @@
+[MIME Cache]
+application/octet-stream=porcelain-open.desktop;
+text/plain=porcelain-open.desktop;
+inode/directory=porcelain-open.desktop;
+x-scheme-handler/http=porcelain-open.desktop;
+x-scheme-handler/https=porcelain-open.desktop;
+x-scheme-handler/mailto=porcelain-open.desktop;
