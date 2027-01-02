@@ -176,6 +176,8 @@ install -Dpm0644 data/systemd-user/porcelain-file-window.service -t %{buildroot}
 # some of them.
 install -Dpm0755 target/release/porcelain-apps target/release/porcelain-package-reader -t %{buildroot}%{_libexecdir}
 install -Dpm0644 data/apps/*.txt -t %{buildroot}%{_datadir}/porcelain/apps
+install -Dpm0755 data/app-room/xdg-open -t %{buildroot}%{_datadir}/porcelain/app-room
+install -Dpm0644 data/app-room/{porcelain-open.desktop,mimeinfo.cache} -t %{buildroot}%{_datadir}/porcelain/app-room
 install -Dpm0644 data/systemd-user/porcelain-apps.{service,timer} -t %{buildroot}%{_userunitdir}
 install -dm0755 %{buildroot}%{_userunitdir}/timers.target.wants
 ln -s ../porcelain-apps.timer %{buildroot}%{_userunitdir}/timers.target.wants/
@@ -227,6 +229,7 @@ fc-cache -sf >/dev/null 2>&1 || :
 %{_libexecdir}/porcelain-apps
 %{_libexecdir}/porcelain-package-reader
 %{_datadir}/porcelain/apps/
+%{_datadir}/porcelain/app-room/
 %{_userunitdir}/porcelain-apps.service
 %{_userunitdir}/porcelain-apps.timer
 %{_userunitdir}/timers.target.wants/porcelain-apps.timer

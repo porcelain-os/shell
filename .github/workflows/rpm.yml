@@ -169,8 +169,8 @@ jobs:
           # Ubuntu lets only programs it knows make rooms of their own. Porcelain OS lets all.
           sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
           docker run --rm --privileged -v "$PWD:/src" -w /src quay.io/fedora/fedora:45 bash -c '
-            dnf5 -y -q install --setopt=install_weak_deps=False bubblewrap cargo curl desktop-file-utils gcc \
-              libcap python3 rpm-build shadow-utils skopeo util-linux &&
+            dnf5 -y -q install --setopt=install_weak_deps=False bubblewrap cargo curl dbus-daemon desktop-file-utils gcc \
+              libcap python3-gobject-base rpm-build shadow-utils skopeo util-linux &&
             cargo build --locked -p porcelain-apps && porcelain/test-apps.sh target/debug'
 
   # Files' engine on real disks: every kind, full ones, and one that is pulled out in the middle.

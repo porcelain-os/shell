@@ -538,15 +538,13 @@ pub fn fits(kind: Kind, machine: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// For both: the places that a running app finds the real system's files in, the person, and a
-/// way for links and files to open in the real system's apps.
+/// For both: the places that a running app finds the real system's files in, and the
+/// person.
 const COMMON: &str = r#"
 mkdir -p /etc/dconf /var/home /usr/local/bin /usr/share/zoneinfo
 rm -f /etc/hosts /etc/hostname /etc/machine-id
 touch /etc/hosts /etc/hostname /etc/machine-id
 rmdir /home 2>/dev/null && ln -s var/home /home
-printf '%s\n' '#!/bin/sh' 'exec gio open "$@"' > /usr/local/bin/xdg-open
-chmod 755 /usr/local/bin/xdg-open
 echo "$PERSON:x:$NUMBER:$GROUP::/home/$PERSON:/bin/sh" >> /etc/passwd
 grep -q "^[^:]*:[^:]*:$GROUP:" /etc/group || echo "$PERSON:x:$GROUP:" >> /etc/group
 mkdir -p "/var/home/$PERSON"

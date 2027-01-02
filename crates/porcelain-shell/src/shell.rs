@@ -109,7 +109,10 @@ impl Shell {
             sound,
             handle.clone(),
         )?;
-        let dock = dock::Panel::new(globals, qh, conn.clone(), gpu.clone(), handle.clone())?;
+        let mut dock = dock::Panel::new(globals, qh, conn.clone(), gpu.clone(), handle.clone())?;
+        if let Err(err) = dock.tray.listen(&handle) {
+            log::warn!("apps without a window can't offer anything: {err:#}");
+        }
         let maker = Maker::new(globals, qh, gpu)?;
         let banner = banner::Panel::new(handle.clone());
         let cards = Cards::new(conn, handle.clone());

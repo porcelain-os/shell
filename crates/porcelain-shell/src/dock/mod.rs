@@ -9,7 +9,8 @@ pub mod preview;
 pub mod search;
 pub mod tile;
 mod tile_files;
-pub mod used;
+pub mod tray;
+mod used;
 pub mod view;
 
 use std::path::PathBuf;

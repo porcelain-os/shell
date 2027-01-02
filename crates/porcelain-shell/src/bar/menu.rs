@@ -38,8 +38,10 @@ pub enum MenuKind {
 /// One of a list to choose from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
-    pub icon: Icon,
+    pub icon: Option<Icon>,
     pub label: String,
+    /// It is on.
+    pub check: bool,
     /// It can be seen, but not chosen.
     pub off: bool,
 }
@@ -106,7 +108,7 @@ enum Row {
         action: Option<RowAction>,
     },
     Item {
-        icon: Icon,
+        icon: Option<Icon>,
         label: String,
         sub: Option<String>,
         check: bool,
@@ -390,7 +392,7 @@ impl MenuView {
                         icon: choice.icon,
                         label: choice.label.clone(),
                         sub: None,
-                        check: false,
+                        check: choice.check,
                         trailing: None,
                         action: (!choice.off).then_some(RowAction::Choose(i)),
                         off: choice.off,
@@ -471,7 +473,7 @@ impl MenuView {
                         None
                     };
                     rows.push(Row::Item {
-                        icon: Icon::Wifi,
+                        icon: Some(Icon::Wifi),
                         label: network.ssid.clone(),
                         sub,
                         check: network.connected,
@@ -502,7 +504,7 @@ impl MenuView {
                 "Not connected"
             };
             rows.push(Row::Item {
-                icon: Icon::Ethernet,
+                icon: Some(Icon::Ethernet),
                 label: "Ethernet".into(),
                 sub: Some(state.into()),
                 check: false,
@@ -533,7 +535,7 @@ impl MenuView {
                     Icon::Speaker
                 };
                 rows.push(Row::Item {
-                    icon,
+                    icon: Some(icon),
                     label: output.label.clone(),
                     sub: None,
                     check: output.active,
@@ -1128,7 +1130,9 @@ fn layout(
                 } else {
                     palette.text
                 };
-                put(&mut placed, icon(*row_icon, words), x0, iy, strength, 1.);
+                if let Some(row_icon) = row_icon {
+                    put(&mut placed, icon(*row_icon, words), x0, iy, strength, 1.);
+                }
                 let mut right = x1;
                 let end_icon = if *check { Some(Icon::Check) } else { *trailing };
                 if let Some(end) = end_icon {

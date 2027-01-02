@@ -1,18 +1,12 @@
 //! The notifications of apps: `org.freedesktop.Notifications` on the session bus, as the Desktop
-//! Notifications Specification describes it. Its socket is watched by the main loop.
+//! Notifications Specification describes it.
 
-use std::os::fd::{AsFd, BorrowedFd};
-use std::rc::Rc;
-use std::time::Duration;
-
-use anyhow::Context as _;
-use calloop::generic::Generic;
-use calloop::{Interest, LoopHandle, Mode, PostAction};
+use calloop::LoopHandle;
 use dbus::Message;
 use dbus::arg::{PropMap, RefArg, prop_cast};
-use dbus::channel::{BusType, Channel};
 use dbus::message::MessageType;
 
+use crate::bus;
 use crate::notices::{Gone, Incoming};
 use crate::shell::Shell;
 
@@ -21,9 +15,6 @@ const PATH: &str = "/org/freedesktop/Notifications";
 
 /// What the server can do. Words only, no markup: apps then send plain text.
 const ABILITIES: &[&str] = &["actions", "body", "icon-static", "persistence"];
-
-/// How long the bus may take to answer at the start.
-const CALL_TIMEOUT: Duration = Duration::from_secs(5); // not a design value
 
 const URGENT: u8 = 2;
 
@@ -46,92 +37,12 @@ pub enum Request {
 
 /// The connection to the bus, to answer on.
 #[derive(Clone)]
-pub struct Bus(Rc<Channel>);
-
-/// Its socket, for the main loop.
-struct Socket(Bus);
-
-impl AsFd for Socket {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        // SAFETY: the channel keeps its socket open as long as it lives.
-        unsafe { BorrowedFd::borrow_raw(self.0.0.watch().fd) }
-    }
-}
+pub struct Bus(bus::Bus);
 
 impl Bus {
     /// Becomes the one that shows notifications.
     pub fn listen(handle: &LoopHandle<'static, Shell>) -> anyhow::Result<Self> {
-        let mut channel = Channel::get_private(BusType::Session).context("no session bus")?;
-        channel.set_watch_enabled(true);
-        /// Fail rather than wait for another program to give the name up.
-        const DO_NOT_QUEUE: u32 = 4;
-        const OWNER: u32 = 1;
-        let request = Message::call_with_args(
-            "org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "RequestName",
-            (NAME, DO_NOT_QUEUE),
-        );
-        let answer = channel.send_with_reply_and_block(request, CALL_TIMEOUT)?;
-        anyhow::ensure!(
-            answer.get1::<u32>() == Some(OWNER),
-            "another program shows notifications"
-        );
-        let bus = Self(Rc::new(channel));
-        let socket = Generic::new(Socket(bus.clone()), Interest::READ, Mode::Level);
-        handle
-            .insert_source(socket, |_, socket, shell: &mut Shell| {
-                let bus = socket.0.clone();
-                if bus.0.read_write(Some(Duration::ZERO)).is_err() {
-                    log::warn!("the session bus is gone: no more notifications from apps");
-                    return Ok(PostAction::Remove);
-                }
-                bus.answer(shell);
-                Ok(PostAction::Continue)
-            })
-            .map_err(|err| anyhow::anyhow!("{}", err.error))?;
-        // Whoever was faster than the watch.
-        let early = bus.clone();
-        handle.insert_idle(move |shell| early.answer(shell));
-        Ok(bus)
-    }
-
-    fn answer(&self, shell: &mut Shell) {
-        while let Some(message) = self.0.pop_message() {
-            if message.msg_type() != MessageType::MethodCall {
-                continue;
-            }
-            let answer = match read(&message) {
-                Ok(Some(Request::Notify(incoming))) => {
-                    message.return_with_args((shell.notify(*incoming),))
-                }
-                Ok(Some(Request::Close(id))) => {
-                    shell.take_back_notice(id);
-                    message.method_return()
-                }
-                Ok(None) => {
-                    match facts(&message).or_else(|| dbus::channel::default_reply(&message)) {
-                        Some(answer) => answer,
-                        None => continue,
-                    }
-                }
-                Err(err) => message.error(
-                    &"org.freedesktop.DBus.Error.InvalidArgs".into(),
-                    &std::ffi::CString::new(err.to_string()).unwrap_or_default(),
-                ),
-            };
-            if !message.get_no_reply() {
-                self.send(answer);
-            }
-        }
-    }
-
-    fn send(&self, message: Message) {
-        if self.0.send(message).is_err() {
-            log::warn!("can't answer an app on the session bus");
-        }
-        self.0.flush();
+        bus::Bus::listen(handle, NAME, heard).map(Self)
     }
 
     /// Tells the app that sent it, and nobody else.
@@ -144,7 +55,7 @@ impl Bus {
         };
         message.set_destination(Some(to));
         message.append_all(args);
-        self.send(message);
+        self.0.send(message);
     }
 
     pub fn closed(&self, sender: &str, id: u32, why: Gone) {
@@ -154,6 +65,28 @@ impl Bus {
     pub fn invoked(&self, sender: &str, id: u32, action: &str) {
         self.tell(sender, "ActionInvoked", (id, action));
     }
+}
+
+fn heard(shell: &mut Shell, bus: &bus::Bus, message: Message) {
+    if message.msg_type() != MessageType::MethodCall {
+        return;
+    }
+    let answer = match read(&message) {
+        Ok(Some(Request::Notify(incoming))) => message.return_with_args((shell.notify(*incoming),)),
+        Ok(Some(Request::Close(id))) => {
+            shell.take_back_notice(id);
+            message.method_return()
+        }
+        Ok(None) => match facts(&message).or_else(|| dbus::channel::default_reply(&message)) {
+            Some(answer) => answer,
+            None => return,
+        },
+        Err(err) => message.error(
+            &"org.freedesktop.DBus.Error.InvalidArgs".into(),
+            &std::ffi::CString::new(err.to_string()).unwrap_or_default(),
+        ),
+    };
+    bus.answer(&message, answer);
 }
 
 /// Reads a call that changes what is shown; `None` for any other.

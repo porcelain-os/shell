@@ -44,6 +44,7 @@ use crate::bar::menu::Key;
 use crate::dock::apps::{self, App as DesktopApp};
 use crate::dock::search::{self, PANEL_WIDTH, Search};
 use crate::dock::tile_files;
+use crate::dock::tray::Tray;
 use crate::dock::used::{self, Used};
 use crate::dock::view::{
     self, DockView, LABEL_DELAY_MS, LABEL_GAP, LABEL_HEIGHT, Model, SEARCH_X, Target as DockTarget,
@@ -166,6 +167,8 @@ pub struct Panel {
     unknown: HashSet<String>,
     /// The apps that people installed and that run now, with or without a window.
     running: Vec<String>,
+    /// What they offer in their menus.
+    pub tray: Tray,
     model: Model,
 }
 
@@ -234,6 +237,7 @@ impl Panel {
             apps,
             unknown: HashSet::new(),
             running: running(),
+            tray: Tray::default(),
             model: Model {
                 look: Look::of(appearance),
                 reduce_motion: appearance.reduce_motion,

@@ -1,0 +1,4 @@
+#!/bin/sh
+# What an app opens, a link or a file, the desktop opens: in the app that the person chose for it.
+# In here gio would look for one first. It finds none this way, and asks.
+exec env GIO_USE_PORTALS=1 XDG_DATA_DIRS=/none XDG_DATA_HOME=/none XDG_CONFIG_HOME=/none gio open "$@"
